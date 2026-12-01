@@ -21,6 +21,7 @@ import com.example.model.AiProvider
 import com.example.model.AppLanguage
 import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
+import com.example.vision.ScreenFrameBus
 import com.example.voice.VoiceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +60,10 @@ data class JarvisUiState(
     val liveStatusDetail: String = "",
     val diagnosticLogs: List<String> = emptyList(),
     val isRunningDiagnostics: Boolean = false,
-    val networkLabel: String = ""
+    val networkLabel: String = "",
+    val isCameraLiveActive: Boolean = false,
+    val useFrontCamera: Boolean = false,
+    val isScreenSharing: Boolean = false
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -91,7 +95,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val liveStatusDetail: String = "",
         val diagnosticLogs: List<String> = emptyList(),
         val isRunningDiagnostics: Boolean = false,
-        val networkLabel: String = ""
+        val networkLabel: String = "",
+        val isCameraLiveActive: Boolean = false,
+        val useFrontCamera: Boolean = false
     )
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
@@ -100,8 +106,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         prefsRepo.preferencesFlow,
         repository.allNotesFlow,
         repository.allMessagesFlow,
-        runtimeState
-    ) { prefs, notes, messages, runtime ->
+        runtimeState,
+        ScreenFrameBus.isSharing
+    ) { prefs, notes, messages, runtime, screenSharing ->
         JarvisUiState(
             activeProvider = prefs.activeProvider,
             language = prefs.language,
@@ -126,7 +133,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             liveStatusDetail = runtime.liveStatusDetail,
             diagnosticLogs = runtime.diagnosticLogs,
             isRunningDiagnostics = runtime.isRunningDiagnostics,
-            networkLabel = runtime.networkLabel
+            networkLabel = runtime.networkLabel,
+            isCameraLiveActive = runtime.isCameraLiveActive,
+            useFrontCamera = runtime.useFrontCamera,
+            isScreenSharing = screenSharing
         )
     }.stateIn(
         scope = viewModelScope,
@@ -140,6 +150,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
+        ScreenFrameBus.onFrameCaptured = { bytes ->
+            geminiLiveClient.sendImageFrame(bytes)
+        }
         appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
         checkForUpdates(autoDownloadIfAvailable = false)
     }
@@ -205,20 +218,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
+                        partialTranscript = "",
                         statusBanner = AppStrings.forLanguage(uiState.value.language).liveSessionActive,
                         errorMessage = null
                     )
                 }
             }
         },
+        onUserTranscriptPartial = { partial ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { it.copy(partialTranscript = partial) }
+            }
+        },
         onUserTranscript = { transcript ->
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
+                runtimeState.update { it.copy(partialTranscript = "") }
                 val extracted = repository.extractMemoryNoteIfPresent(transcript)
                 if (extracted != null) {
                     repository.addNote(extracted, source = "voice_live")
                     runtimeState.update {
-                        it.copy(statusBanner = AppStrings.forLanguage(state.language).memorySavedToast)
+                        it.copy(statusBanner = "${AppStrings.forLanguage(state.language).memorySavedToast}: $extracted")
                     }
                 }
                 repository.addMessage(
@@ -247,10 +267,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onSessionEnded = {
             viewModelScope.launch(Dispatchers.Main) {
+                ScreenFrameBus.stopSharing(getApplication())
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.IDLE,
-                        audioAmplitude = 0f
+                        partialTranscript = "",
+                        audioAmplitude = 0f,
+                        isCameraLiveActive = false
                     )
                 }
             }
@@ -258,12 +281,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onFallbackToRest = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
                 val lang = uiState.value.language
+                ScreenFrameBus.stopSharing(getApplication())
                 appendDiagnostic("Fallback: $reason")
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LISTENING,
+                        partialTranscript = "",
                         statusBanner = reason,
-                        audioAmplitude = 0f
+                        audioAmplitude = 0f,
+                        isCameraLiveActive = false
                     )
                 }
                 voiceController.startListening(lang)
@@ -402,9 +428,79 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun sendMessage(rawText: String, fromVoice: Boolean = false) {
+    fun setCameraLiveActive(enabled: Boolean) {
+        runtimeState.update { it.copy(isCameraLiveActive = enabled) }
+        if (enabled && uiState.value.voiceState == VoiceSessionState.IDLE) {
+            ensureGeminiLiveStartedForVision()
+        }
+    }
+
+    fun toggleFrontCamera() {
+        runtimeState.update { it.copy(useFrontCamera = !it.useFrontCamera) }
+    }
+
+    fun onCameraPermissionDenied() {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        runtimeState.update { it.copy(errorMessage = strings.cameraPermissionNeeded) }
+    }
+
+    fun onScreenShareStarted() {
+        if (uiState.value.voiceState == VoiceSessionState.IDLE) {
+            ensureGeminiLiveStartedForVision()
+        }
+    }
+
+    fun sendLiveVisionFrame(jpegBytes: ByteArray) {
+        geminiLiveClient.sendImageFrame(jpegBytes)
+    }
+
+    private fun ensureGeminiLiveStartedForVision() {
+        val state = uiState.value
+        val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
+        if (geminiKey.isBlank()) {
+            runtimeState.update {
+                it.copy(errorMessage = AppStrings.forLanguage(state.language).noKeySubtitle)
+            }
+            return
+        }
+        viewModelScope.launch {
+            if (state.activeProvider != AiProvider.GEMINI) {
+                prefsRepo.setActiveProvider(AiProvider.GEMINI)
+            }
+            if (!state.useGeminiLive) {
+                prefsRepo.setUseGeminiLive(true)
+            }
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.LIVE_CONNECTING,
+                    errorMessage = null,
+                    statusBanner = AppStrings.forLanguage(state.language).connectingLive
+                )
+            }
+            val notes = repository.getAllNotesSnapshot()
+            val recent = repository.getRecentMessages(12)
+            val sysPrompt = repository.buildSystemPrompt(
+                language = state.language,
+                notes = notes,
+                recentCrossProviderContext = recent
+            )
+            geminiLiveClient.startSession(
+                apiKey = geminiKey,
+                preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
+                systemInstruction = sysPrompt,
+                voiceName = state.selectedVoice.apiVoiceName
+            )
+        }
+    }
+
+    fun sendMessage(
+        rawText: String,
+        fromVoice: Boolean = false,
+        imageBase64: String? = null
+    ) {
         val text = rawText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && imageBase64.isNullOrBlank()) return
+        val promptText = text.ifEmpty { "Read any text in this image and explain what is shown." }
 
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
@@ -423,13 +519,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             // 1. Check if user asked Jarvis to remember a note
-            val extractedNote = repository.extractMemoryNoteIfPresent(text)
+            val extractedNote = repository.extractMemoryNoteIfPresent(promptText)
             if (extractedNote != null) {
                 repository.addNote(
                     content = extractedNote,
                     source = if (fromVoice) "voice" else "chat"
                 )
-                runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
+                runtimeState.update {
+                    it.copy(statusBanner = "${strings.memorySavedToast}: $extractedNote")
+                }
             }
 
             // 2. Snapshot all saved notes + recent cross-provider chat history BEFORE adding current turn
@@ -437,9 +535,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val recentHistory = repository.getRecentMessages(limit = 18)
 
             // 3. Persist user turn locally
+            val storedUserText = if (!imageBase64.isNullOrBlank()) {
+                "[Image] $promptText"
+            } else {
+                promptText
+            }
             repository.addMessage(
                 role = "user",
-                content = text,
+                content = storedUserText,
                 providerId = provider.id,
                 modelName = model,
                 languageCode = state.language.code
@@ -459,7 +562,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 customBaseUrl = state.customBaseUrl,
                 systemPrompt = systemPrompt,
                 recentHistory = recentHistory,
-                userMessage = text
+                userMessage = promptText,
+                imageBase64 = imageBase64
             )
 
             result.fold(
@@ -624,7 +728,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addMemoryNote(content: String) {
         viewModelScope.launch {
-            repository.addNote(content, source = "manual")
+            repository.addNote(content, source = "bookmark")
+            val strings = AppStrings.forLanguage(uiState.value.language)
+            runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
         }
     }
 
@@ -664,6 +770,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        ScreenFrameBus.onFrameCaptured = null
+        ScreenFrameBus.stopSharing(getApplication())
         geminiLiveClient.stopSession(notifyEnded = false)
         voiceController.release()
     }

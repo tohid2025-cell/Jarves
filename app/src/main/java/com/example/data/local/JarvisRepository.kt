@@ -69,9 +69,9 @@ class JarvisRepository(private val dao: JarvisDao) {
     }
 
     /**
-     * Extracts memory note content when the user speaks or types phrases like
-     * "Remember that ...", "Remember ...", "Don't forget that ...", or Bengali
-     * "মনে রাখো ...", "মনে রাখবে ...", "নোট করো ...".
+     * Extracts memory note content when the user speaks or types memory commands in English or Bengali,
+     * supporting prefixes ("Remember that...", "মনে করে রাখো..."), suffixes ("...মনে রাখো", "...সেভ করো"),
+     * and natural spoken phrasing.
      */
     fun extractMemoryNoteIfPresent(input: String): String? {
         val trimmed = input.trim()
@@ -80,38 +80,125 @@ class JarvisRepository(private val dao: JarvisDao) {
         val englishPrefixes = listOf(
             "jarvis remember that ",
             "hey jarvis remember that ",
+            "jarvis remember ",
+            "hey jarvis remember ",
             "please remember that ",
+            "please remember ",
             "remember that ",
+            "remember this:",
+            "remember this ",
             "don't forget that ",
             "do not forget that ",
+            "don't forget ",
             "save this note:",
+            "save this to memory:",
+            "save to memory:",
             "save note:",
+            "bookmark this:",
+            "bookmark ",
             "note that ",
+            "keep in mind that ",
             "remember "
         )
 
         val lower = trimmed.lowercase(Locale.ENGLISH)
         for (prefix in englishPrefixes) {
             if (lower.startsWith(prefix)) {
-                val extracted = trimmed.substring(prefix.length).trim()
+                val extracted = trimmed.substring(prefix.length).trim(' ', ':', ',', '-', '.', '।')
+                if (extracted.length >= 2) return extracted
+            }
+        }
+
+        val englishSuffixes = listOf(
+            ", remember that",
+            " remember that",
+            ", remember this",
+            " remember this",
+            ", save this to memory",
+            " save to memory",
+            ", don't forget",
+            " don't forget"
+        )
+        for (suffix in englishSuffixes) {
+            if (lower.endsWith(suffix) && trimmed.length > suffix.length + 2) {
+                val extracted = trimmed.substring(0, trimmed.length - suffix.length)
+                    .trim(' ', ':', ',', '-', '.', '।')
                 if (extracted.length >= 2) return extracted
             }
         }
 
         val bengaliPrefixes = listOf(
+            "জারভিস মনে করে রাখো যে ",
+            "জারভিস মনে করে রাখো ",
+            "জারভিস মনে রাখো যে ",
             "জারভিস মনে রাখো ",
             "জারভিস মনে রাখবে ",
+            "জারভিস সেভ করে রাখো ",
+            "দয়া করে মনে রাখো ",
+            "মনে করে রাখো যে ",
+            "মনে করে রাখবে যে ",
+            "মনে করে রাখো ",
+            "মনে করে রাখবে ",
+            "মনে করে রাখবেন ",
+            "মনে করে রাখিস ",
             "মনে রাখো যে ",
+            "মনে রেখো যে ",
             "মনে রাখবে যে ",
+            "মনে রাখবেন যে ",
             "মনে রাখো ",
+            "মনে রেখো ",
             "মনে রাখবে ",
+            "মনে রাখবেন ",
+            "মনে রাখিস ",
+            "এটা মনে রাখো যে ",
+            "এটা মনে করে রাখো ",
+            "এটা মনে রাখো ",
+            "এটা মনে রেখো ",
+            "এটা সেভ করে রাখো ",
+            "এটা সেভ করো ",
+            "সেভ করে রাখো যে ",
+            "সেভ করে রাখো ",
+            "সেভ করো ",
             "নোট করে রাখো ",
             "নোট করো ",
-            "সেভ করে রাখো "
+            "বুকমার্ক করে রাখো ",
+            "বুকমার্ক করো ",
+            "মেমোরিতে সেভ করো ",
+            "মেমোরিতে রাখো "
         )
         for (prefix in bengaliPrefixes) {
             if (trimmed.startsWith(prefix)) {
-                val extracted = trimmed.removePrefix(prefix).trim()
+                val extracted = trimmed.removePrefix(prefix).trim(' ', ':', ',', '-', '.', '।')
+                if (extracted.length >= 2) return extracted
+            }
+        }
+
+        val bengaliSuffixes = listOf(
+            "এটা মনে করে রাখো",
+            "এটা মনে রাখো",
+            "এটা মনে রেখো",
+            "এটা মনে রাখবে",
+            "এটা সেভ করে রাখো",
+            "এটা সেভ করো",
+            "মনে করে রাখো",
+            "মনে করে রাখবে",
+            "মনে করে রাখবেন",
+            "মনে করে রাখিস",
+            "মনে রাখো",
+            "মনে রেখো",
+            "মনে রাখবে",
+            "মনে রাখবেন",
+            "মনে রাখিস",
+            "সেভ করে রাখো",
+            "নোট করে রাখো",
+            "বুকমার্ক করে রাখো",
+            "মেমোরিতে রাখো"
+        )
+        val stripped = trimmed.trimEnd(' ', '.', '।', '!', '?')
+        for (suffix in bengaliSuffixes) {
+            if (stripped.endsWith(suffix) && stripped.length > suffix.length + 2) {
+                val extracted = stripped.substring(0, stripped.length - suffix.length)
+                    .trim(' ', ':', ',', '-', '.', '।')
                 if (extracted.length >= 2) return extracted
             }
         }
@@ -130,9 +217,9 @@ class JarvisRepository(private val dao: JarvisDao) {
     ): String {
         val langInstruction = when (language) {
             AppLanguage.ENGLISH ->
-                "Respond in clear, natural English. Keep spoken replies concise and helpful unless asked for detail."
+                "Respond immediately in natural, concise spoken English (1-3 short sentences unless more detail is requested)."
             AppLanguage.BENGALI ->
-                "Always respond in natural, conversational Bengali (বাংলা). Keep spoken replies concise and helpful unless asked for detail."
+                "Always respond immediately in natural, conversational Bengali (বাংলা), keeping spoken replies short and direct (1-3 sentences unless more detail is requested)."
         }
 
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
@@ -146,13 +233,14 @@ class JarvisRepository(private val dao: JarvisDao) {
         }
 
         val builder = StringBuilder()
-        builder.appendLine("You are Jarvis, a personal, attentive voice assistant running on the user's phone.")
+        builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant like Gemini Live on the user's Android phone.")
         builder.appendLine(langInstruction)
+        builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
         builder.appendLine()
         builder.appendLine("=== USER'S SAVED MEMORY NOTES (ALWAYS CONSULT BEFORE ANSWERING) ===")
         builder.appendLine(notesBlock)
         builder.appendLine("==================================================================")
-        builder.appendLine("If the user just asked you to remember something, briefly confirm you noted it and answer naturally.")
+        builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it and answer naturally.")
 
         if (recentCrossProviderContext.isNotEmpty()) {
             builder.appendLine()

@@ -39,6 +39,14 @@ class ExampleUnitTest {
             "আমার মিটিং কাল সকাল ১০টায়",
             repo.extractMemoryNoteIfPresent("মনে রাখো আমার মিটিং কাল সকাল ১০টায়")
         )
+        assertEquals(
+            "আমার পিন ৯৯৮৮",
+            repo.extractMemoryNoteIfPresent("মনে করে রাখো আমার পিন ৯৯৮৮")
+        )
+        assertEquals(
+            "আমার বাসা মিরপুরে",
+            repo.extractMemoryNoteIfPresent("আমার বাসা মিরপুরে, এটা মনে করে রাখো")
+        )
         assertNull(repo.extractMemoryNoteIfPresent("What is on my schedule?"))
     }
 
@@ -91,13 +99,13 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 11
-              versionName = "2.0"
+              versionCode = 12
+              versionName = "2.1"
             }
             """.trimIndent()
         )
-        assertEquals(11, parsed.first)
-        assertEquals("2.0", parsed.second)
+        assertEquals(12, parsed.first)
+        assertEquals("2.1", parsed.second)
     }
 
     @Test

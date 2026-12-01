@@ -241,9 +241,17 @@ fun JarvisApp(
                                 onPermissionGranted = viewModel::onPermissionGrantedStartVoice,
                                 onPermissionDenied = viewModel::onPermissionDenied,
                                 onStopSpeaking = viewModel::stopSpeaking,
-                                onSendText = { txt -> viewModel.sendMessage(txt, fromVoice = false) },
+                                onSendText = { txt, imgB64 ->
+                                    viewModel.sendMessage(txt, fromVoice = false, imageBase64 = imgB64)
+                                },
                                 onSelectProvider = viewModel::selectProvider,
                                 onSelectVoice = viewModel::setSelectedVoice,
+                                onToggleCamera = viewModel::setCameraLiveActive,
+                                onFlipCamera = viewModel::toggleFrontCamera,
+                                onCameraPermissionDenied = viewModel::onCameraPermissionDenied,
+                                onScreenShareStarted = viewModel::onScreenShareStarted,
+                                onSendLiveVisionFrame = viewModel::sendLiveVisionFrame,
+                                onAddBookmarkNote = viewModel::addMemoryNote,
                                 onPinMessageToMemory = viewModel::pinMessageToMemory,
                                 onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },

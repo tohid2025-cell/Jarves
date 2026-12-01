@@ -95,7 +95,17 @@ data class JarvisStrings(
     val noDiagnosticsYet: String,
     val voiceStyleLabel: String,
     val voiceStyleDesc: String,
-    val chooseVoiceTitle: String
+    val chooseVoiceTitle: String,
+    val liveCameraLabel: String,
+    val liveScreenLabel: String,
+    val liveScreenActiveBanner: String,
+    val stopSharing: String,
+    val cameraPermissionNeeded: String,
+    val quickBookmarkTitle: String,
+    val quickBookmarkHint: String,
+    val bookmarkLastReply: String,
+    val attachPhotoDesc: String,
+    val photoAttachedBadge: String
 )
 
 object AppStrings {
@@ -192,7 +202,17 @@ object AppStrings {
         noDiagnosticsYet = "Tap Test Connection to verify internet, Gemini API, and update access.",
         voiceStyleLabel = "Jarvis Voice",
         voiceStyleDesc = "Changes Gemini Live voice and adjusts device speech tone.",
-        chooseVoiceTitle = "Choose Jarvis Voice"
+        chooseVoiceTitle = "Choose Jarvis Voice",
+        liveCameraLabel = "Camera",
+        liveScreenLabel = "Screen",
+        liveScreenActiveBanner = "Screen sharing live — Jarvis can see & read your screen",
+        stopSharing = "Stop",
+        cameraPermissionNeeded = "Camera permission is required for live vision.",
+        quickBookmarkTitle = "Bookmark to Memory",
+        quickBookmarkHint = "Save a fact, note, or anything you want Jarvis to always remember...",
+        bookmarkLastReply = "Bookmark last message",
+        attachPhotoDesc = "Attach screenshot or photo",
+        photoAttachedBadge = "Image attached"
     )
 
     private val bengali = JarvisStrings(
@@ -288,7 +308,17 @@ object AppStrings {
         noDiagnosticsYet = "কেন কাজ করছে না দেখতে টেস্ট বাটনে চাপ দিন — এখানে লাইভ কারণ দেখাবে।",
         voiceStyleLabel = "জারভিসের ভয়েস",
         voiceStyleDesc = "Gemini Live ভয়েস পরিবর্তন করে এবং ডিভাইস TTS সুর সেট করে।",
-        chooseVoiceTitle = "জারভিসের ভয়েস বেছে নিন"
+        chooseVoiceTitle = "জারভিসের ভয়েস বেছে নিন",
+        liveCameraLabel = "ক্যামেরা",
+        liveScreenLabel = "স্ক্রিন",
+        liveScreenActiveBanner = "স্ক্রিন শেয়ার চালু — জারভিস আপনার স্ক্রিন দেখে কথা বলতে পারছে",
+        stopSharing = "বন্ধ",
+        cameraPermissionNeeded = "লাইভ ভিডিওর জন্য ক্যামেরার অনুমতি প্রয়োজন।",
+        quickBookmarkTitle = "মেমোরিতে বুকমার্ক করুন",
+        quickBookmarkHint = "যা মনে রাখতে চান তা লিখুন বা পেস্ট করুন...",
+        bookmarkLastReply = "শেষ কথাটি বুকমার্ক করুন",
+        attachPhotoDesc = "স্ক্রিনশট বা ছবি যুক্ত করুন",
+        photoAttachedBadge = "ছবি যুক্ত হয়েছে"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

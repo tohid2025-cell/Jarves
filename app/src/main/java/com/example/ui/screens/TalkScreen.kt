@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -46,8 +51,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
@@ -56,8 +64,12 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,6 +91,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,6 +133,12 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAccent
+import com.example.vision.LiveCameraPreview
+import com.example.vision.ScreenFrameBus
+import com.example.vision.encodeImageUriToJpegBase64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun TalkScreen(
@@ -128,9 +147,15 @@ fun TalkScreen(
     onPermissionGranted: () -> Unit,
     onPermissionDenied: () -> Unit,
     onStopSpeaking: () -> Unit,
-    onSendText: (String) -> Unit,
+    onSendText: (String, String?) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
+    onToggleCamera: (Boolean) -> Unit,
+    onFlipCamera: () -> Unit,
+    onCameraPermissionDenied: () -> Unit,
+    onScreenShareStarted: () -> Unit,
+    onSendLiveVisionFrame: (ByteArray) -> Unit,
+    onAddBookmarkNote: (String) -> Unit,
     onPinMessageToMemory: (ChatMessageEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -141,11 +166,15 @@ fun TalkScreen(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val strings = AppStrings.forLanguage(uiState.language)
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
+    var showBookmarkDialog by remember { mutableStateOf(false) }
+    var bookmarkDraft by remember { mutableStateOf("") }
     var draftText by rememberSaveable { mutableStateOf("") }
+    var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val inputFocusRequester = remember { FocusRequester() }
 
@@ -156,6 +185,48 @@ fun TalkScreen(
             onPermissionGranted()
         } else {
             onPermissionDenied()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleCamera(true)
+        } else {
+            onCameraPermissionDenied()
+        }
+    }
+
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            ScreenFrameBus.startSharing(context, result.resultCode, result.data!!)
+            onScreenShareStarted()
+        }
+    }
+
+    val notificationThenScreenLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val b64 = withContext(Dispatchers.IO) {
+                    encodeImageUriToJpegBase64(context, uri)
+                }
+                if (b64 != null) {
+                    attachedImageBase64 = b64
+                    showTextInput = true
+                }
+            }
         }
     }
 
@@ -269,8 +340,33 @@ fun TalkScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Surface(
+                        onClick = {
+                            bookmarkDraft = ""
+                            showBookmarkDialog = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = CyanPulse.copy(alpha = 0.14f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_bookmark_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = strings.quickBookmarkTitle,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
                     Surface(
                         onClick = onOpenMemory,
                         shape = RoundedCornerShape(50),
@@ -281,9 +377,9 @@ fun TalkScreen(
                             .testTag("memory_count_chip")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Psychology,
@@ -300,34 +396,6 @@ fun TalkScreen(
                     }
 
                     Surface(
-                        onClick = { showVoicePicker = true },
-                        shape = RoundedCornerShape(50),
-                        color = SurfaceCard,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("quick_voice_picker_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.RecordVoiceOver,
-                                contentDescription = strings.voiceStyleLabel,
-                                tint = CyanPulse,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = uiState.selectedVoice.apiVoiceName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = CyanPulse
-                            )
-                        }
-                    }
-
-                    Surface(
                         shape = RoundedCornerShape(50),
                         color = SurfaceCard,
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
@@ -339,13 +407,13 @@ fun TalkScreen(
                             text = if (uiState.language == AppLanguage.BENGALI) "বাং" else "EN",
                             style = MaterialTheme.typography.labelMedium,
                             color = SkyAccent,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         )
                     }
                 }
             }
 
-            // Quick Provider Switcher Row
+            // Quick Provider & Voice Switcher Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -353,6 +421,34 @@ fun TalkScreen(
                     .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    onClick = { showVoicePicker = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("quick_voice_picker_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.RecordVoiceOver,
+                            contentDescription = strings.voiceStyleLabel,
+                            tint = CyanPulse,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = uiState.selectedVoice.apiVoiceName,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanPulse
+                        )
+                    }
+                }
+
                 AiProvider.entries.forEach { provider ->
                     val isSelected = provider == uiState.activeProvider
                     val hasKey = uiState.hasKeyByProvider[provider] == true
@@ -489,6 +585,138 @@ fun TalkScreen(
                 }
             }
 
+            // Live Screen Share Active Banner
+            AnimatedVisibility(visible = uiState.isScreenSharing) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CyanPulse.copy(alpha = 0.16f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ScreenShare,
+                                contentDescription = null,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.liveScreenActiveBanner,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyanPulse
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { ScreenFrameBus.stopSharing(context) },
+                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("stop_screen_share_button")
+                        ) {
+                            Text(strings.stopSharing, color = RoseAlert)
+                        }
+                    }
+                }
+            }
+
+            // Live Camera Viewfinder (Gemini Live Video Vision)
+            AnimatedVisibility(visible = uiState.isCameraLiveActive && !isImeVisible) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, CyanPulse.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(185.dp)
+                        .padding(vertical = 6.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LiveCameraPreview(
+                            useFrontCamera = uiState.useFrontCamera,
+                            onFrameCaptured = onSendLiveVisionFrame
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = BgObsidian.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(RoseAlert)
+                                )
+                                Text(
+                                    text = "LIVE VISION",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = onFlipCamera,
+                                shape = CircleShape,
+                                color = BgObsidian.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("flip_camera_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Cameraswitch,
+                                        contentDescription = "Switch camera",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { onToggleCamera(false) },
+                                shape = CircleShape,
+                                color = BgObsidian.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("close_camera_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = strings.stopSharing,
+                                        tint = RoseAlert,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Missing API key setup prompt (hidden while typing so keyboard never covers input)
             if (!uiState.hasActiveKey && !isImeVisible) {
                 Card(
@@ -615,7 +843,7 @@ fun TalkScreen(
                             Surface(
                                 onClick = {
                                     if (uiState.hasActiveKey) {
-                                        onSendText(prompt)
+                                        onSendText(prompt, null)
                                     } else {
                                         onOpenSettings()
                                     }
@@ -660,7 +888,7 @@ fun TalkScreen(
                 VoiceSessionState.IDLE -> strings.tapToSpeak
                 VoiceSessionState.LISTENING -> uiState.partialTranscript.ifBlank { strings.tapToStop }
                 VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
-                VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
+                VoiceSessionState.LIVE_ACTIVE -> uiState.partialTranscript.ifBlank { strings.tapToEndLive }
                 VoiceSessionState.THINKING -> "${uiState.activeProvider.displayName}: ${strings.thinking}"
                 VoiceSessionState.SPEAKING -> strings.speaking
             }
@@ -691,70 +919,244 @@ fun TalkScreen(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Optional quick text input bar
-                AnimatedVisibility(visible = showTextInput) {
+                // Gemini-style Live Vision Dock (Camera, Screen Share, Screenshot/Photo)
+                AnimatedVisibility(visible = !isImeVisible) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = draftText,
-                            onValueChange = { draftText = it },
-                            placeholder = {
-                                Text(
-                                    text = strings.typeMessageHint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = CyanPulse,
-                                unfocusedBorderColor = BorderSubtle,
-                                focusedContainerColor = SurfaceCard,
-                                unfocusedContainerColor = SurfaceCard,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            ),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    if (draftText.isNotBlank()) {
-                                        onSendText(draftText)
-                                        draftText = ""
-                                    }
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(inputFocusRequester)
-                                .testTag("chat_text_input")
-                        )
                         Surface(
                             onClick = {
-                                if (draftText.isNotBlank()) {
-                                    onSendText(draftText)
-                                    draftText = ""
+                                if (uiState.isCameraLiveActive) {
+                                    onToggleCamera(false)
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onToggleCamera(true)
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
                                 }
                             },
-                            shape = CircleShape,
-                            color = CyanPulse,
+                            shape = RoundedCornerShape(50),
+                            color = if (uiState.isCameraLiveActive) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (uiState.isCameraLiveActive) CyanPulse else BorderSubtle
+                            ),
                             modifier = Modifier
-                                .size(52.dp)
-                                .testTag("send_text_button")
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_camera_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isCameraLiveActive) {
+                                        Icons.Filled.VideocamOff
+                                    } else {
+                                        Icons.Filled.Videocam
+                                    },
+                                    contentDescription = strings.liveCameraLabel,
+                                    tint = if (uiState.isCameraLiveActive) CyanPulse else TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.liveCameraLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (uiState.isCameraLiveActive) CyanPulse else TextPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        Surface(
+                            onClick = {
+                                if (uiState.isScreenSharing) {
+                                    ScreenFrameBus.stopSharing(context)
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationThenScreenLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                            as MediaProjectionManager
+                                        screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = if (uiState.isScreenSharing) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (uiState.isScreenSharing) CyanPulse else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_screen_share_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isScreenSharing) {
+                                        Icons.Filled.StopScreenShare
+                                    } else {
+                                        Icons.Filled.ScreenShare
+                                    },
+                                    contentDescription = strings.liveScreenLabel,
+                                    tint = if (uiState.isScreenSharing) CyanPulse else TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.liveScreenLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (uiState.isScreenSharing) CyanPulse else TextPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        Surface(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = CircleShape,
+                            color = if (attachedImageBase64 != null) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (attachedImageBase64 != null) CyanPulse else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("attach_photo_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = strings.send,
-                                    tint = BgObsidian
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = strings.attachPhotoDesc,
+                                    tint = if (attachedImageBase64 != null) CyanPulse else TextSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Optional quick text input bar
+                AnimatedVisibility(visible = showTextInput) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (attachedImageBase64 != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = CyanPulse.copy(alpha = 0.16f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.5f)),
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.photoAttachedBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyanPulse
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = strings.cancel,
+                                        tint = RoseAlert,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { attachedImageBase64 = null }
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = draftText,
+                                onValueChange = { draftText = it },
+                                placeholder = {
+                                    Text(
+                                        text = strings.typeMessageHint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = CyanPulse,
+                                    unfocusedBorderColor = BorderSubtle,
+                                    focusedContainerColor = SurfaceCard,
+                                    unfocusedContainerColor = SurfaceCard,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                ),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (draftText.isNotBlank() || attachedImageBase64 != null) {
+                                            onSendText(draftText, attachedImageBase64)
+                                            draftText = ""
+                                            attachedImageBase64 = null
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(inputFocusRequester)
+                                    .testTag("chat_text_input")
+                            )
+                            Surface(
+                                onClick = {
+                                    if (draftText.isNotBlank() || attachedImageBase64 != null) {
+                                        onSendText(draftText, attachedImageBase64)
+                                        draftText = ""
+                                        attachedImageBase64 = null
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = CyanPulse,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .testTag("send_text_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = strings.send,
+                                        tint = BgObsidian
+                                    )
+                                }
                             }
                         }
                     }
@@ -767,86 +1169,177 @@ fun TalkScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                    // Keyboard toggle button
-                    Surface(
-                        onClick = { showTextInput = !showTextInput },
-                        shape = CircleShape,
-                        color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (showTextInput) CyanPulse else BorderSubtle
-                        ),
-                        modifier = Modifier
-                            .size(54.dp)
-                            .testTag("toggle_keyboard_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Keyboard,
-                                contentDescription = strings.typeMessageHint,
-                                tint = if (showTextInput) CyanPulse else TextSecondary
-                            )
-                        }
-                    }
-
-                    // Giant Glowing Microphone Button
-                    BigVoiceMicOrb(
-                        voiceState = uiState.voiceState,
-                        amplitude = uiState.audioAmplitude,
-                        contentDescription = statusLabel,
-                        onClick = {
-                            val granted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            onMicTapped(granted) {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                    )
-
-                    // Stop Speaking or Quick Settings button
-                    if (uiState.voiceState == VoiceSessionState.SPEAKING) {
+                        // Keyboard toggle button
                         Surface(
-                            onClick = onStopSpeaking,
+                            onClick = { showTextInput = !showTextInput },
                             shape = CircleShape,
-                            color = RoseAlert.copy(alpha = 0.2f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                            color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (showTextInput) CyanPulse else BorderSubtle
+                            ),
                             modifier = Modifier
                                 .size(54.dp)
-                                .testTag("stop_speaking_button")
+                                .testTag("toggle_keyboard_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.VolumeOff,
-                                    contentDescription = strings.stopSpeaking,
-                                    tint = RoseAlert
+                                    imageVector = Icons.Filled.Keyboard,
+                                    contentDescription = strings.typeMessageHint,
+                                    tint = if (showTextInput) CyanPulse else TextSecondary
                                 )
                             }
                         }
-                    } else {
-                        Surface(
-                            onClick = onOpenSettings,
-                            shape = CircleShape,
-                            color = SurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                            modifier = Modifier
-                                .size(54.dp)
-                                .testTag("quick_settings_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Settings,
-                                    contentDescription = strings.navSettings,
-                                    tint = TextSecondary
-                                )
+
+                        // Giant Glowing Microphone Button
+                        BigVoiceMicOrb(
+                            voiceState = uiState.voiceState,
+                            amplitude = uiState.audioAmplitude,
+                            contentDescription = statusLabel,
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                onMicTapped(granted) {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        )
+
+                        // Stop Speaking or Quick Settings button
+                        if (uiState.voiceState == VoiceSessionState.SPEAKING) {
+                            Surface(
+                                onClick = onStopSpeaking,
+                                shape = CircleShape,
+                                color = RoseAlert.copy(alpha = 0.2f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .testTag("stop_speaking_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VolumeOff,
+                                        contentDescription = strings.stopSpeaking,
+                                        tint = RoseAlert
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                onClick = onOpenSettings,
+                                shape = CircleShape,
+                                color = SurfaceCard,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .testTag("quick_settings_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = strings.navSettings,
+                                        tint = TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
-                }
                 }
             }
         }
+    }
+
+    if (showBookmarkDialog) {
+        val lastMsg = uiState.chatMessages.lastOrNull()?.content.orEmpty()
+        AlertDialog(
+            onDismissRequest = { showBookmarkDialog = false },
+            containerColor = SurfaceCard,
+            title = {
+                Text(
+                    text = strings.quickBookmarkTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (lastMsg.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onAddBookmarkNote(lastMsg)
+                                showBookmarkDialog = false
+                            },
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bookmark_last_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = null,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = strings.bookmarkLastReply,
+                                color = CyanPulse,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = bookmarkDraft,
+                        onValueChange = { bookmarkDraft = it },
+                        placeholder = { Text(strings.quickBookmarkHint) },
+                        minLines = 3,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanPulse,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedContainerColor = SurfaceElevated,
+                            unfocusedContainerColor = SurfaceElevated,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_bookmark_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (bookmarkDraft.isNotBlank()) {
+                            onAddBookmarkNote(bookmarkDraft)
+                            showBookmarkDialog = false
+                        }
+                    },
+                    enabled = bookmarkDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    modifier = Modifier.testTag("save_quick_bookmark_button")
+                ) {
+                    Text(strings.save)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showBookmarkDialog = false },
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(strings.cancel, color = TextPrimary)
+                }
+            }
+        )
     }
 
     if (showVoicePicker) {

@@ -30,7 +30,9 @@ class AiProviderClient(context: Context? = null) {
         customBaseUrl: String,
         systemPrompt: String,
         recentHistory: List<ChatMessageEntity>,
-        userMessage: String
+        userMessage: String,
+        imageBase64: String? = null,
+        imageMimeType: String = "image/jpeg"
     ): Result<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
@@ -44,7 +46,9 @@ class AiProviderClient(context: Context? = null) {
                     model = model.trim().ifEmpty { provider.defaultModel },
                     systemPrompt = systemPrompt,
                     recentHistory = recentHistory,
-                    userMessage = userMessage
+                    userMessage = userMessage,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType
                 )
                 AiProvider.CLAUDE -> callClaude(
                     apiKey = apiKey.trim(),
@@ -80,20 +84,40 @@ class AiProviderClient(context: Context? = null) {
         model: String,
         systemPrompt: String,
         recentHistory: List<ChatMessageEntity>,
-        userMessage: String
+        userMessage: String,
+        imageBase64: String? = null,
+        imageMimeType: String = "image/jpeg"
     ): Result<String> {
         val cleanModel = model.removePrefix("models/")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
 
         val turns = buildMergedAlternatingTurns(recentHistory, userMessage)
         val contentsArray = JSONArray()
-        for ((role, text) in turns) {
+        for ((index, turn) in turns.withIndex()) {
+            val (role, text) = turn
             val geminiRole = if (role == "assistant") "model" else "user"
-            val part = JSONObject().put("text", text)
+            val parts = JSONArray().put(JSONObject().put("text", text))
+            if (index == turns.lastIndex && role == "user" && !imageBase64.isNullOrBlank()) {
+                parts.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", imageMimeType)
+                            .put("data", imageBase64)
+                    )
+                )
+            }
             val obj = JSONObject()
                 .put("role", geminiRole)
-                .put("parts", JSONArray().put(part))
+                .put("parts", parts)
             contentsArray.put(obj)
+        }
+
+        val genConfig = JSONObject().put("temperature", 0.7)
+        if (cleanModel.contains("2.5-flash", ignoreCase = true) &&
+            !cleanModel.contains("native-audio", ignoreCase = true)
+        ) {
+            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
 
         val bodyJson = JSONObject()
@@ -102,10 +126,7 @@ class AiProviderClient(context: Context? = null) {
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             )
             .put("contents", contentsArray)
-            .put(
-                "generationConfig",
-                JSONObject().put("temperature", 0.7)
-            )
+            .put("generationConfig", genConfig)
 
         val request = Request.Builder()
             .url(url)

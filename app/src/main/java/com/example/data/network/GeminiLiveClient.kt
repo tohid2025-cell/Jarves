@@ -7,7 +7,10 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Process
 import android.util.Base64
 import okhttp3.Request
 import okhttp3.Response
@@ -16,19 +19,21 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /**
- * Bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
- * Handles both UTF-8 text frames and binary ByteString JSON frames (which Gemini Live uses),
- * includes a setup watchdog timeout so the UI never hangs on "Connecting...",
- * and emits real-time diagnostic logs for troubleshooting.
+ * Low-latency bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
+ * Supports real-time PCM16 audio streaming with hardware AEC/NS, non-blocking AudioTrack queue,
+ * live JPEG camera/screen frame streaming, and complete-turn transcript emission.
  */
 class GeminiLiveClient(
     private val context: Context? = null,
     private val onSetupReady: () -> Unit,
+    private val onUserTranscriptPartial: (String) -> Unit = {},
     private val onUserTranscript: (String) -> Unit,
     private val onAssistantTurnComplete: (String) -> Unit,
     private val onAmplitudeChanged: (Float) -> Unit,
@@ -53,11 +58,17 @@ class GeminiLiveClient(
     private val sessionSeq = AtomicInteger(0)
 
     private var audioRecord: AudioRecord? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
     private var recordThread: Thread? = null
+    private var playbackThread: Thread? = null
+    private val playbackQueue = LinkedBlockingQueue<ByteArray>()
 
     private val pendingInputTranscript = StringBuilder()
     private val pendingOutputTranscript = StringBuilder()
+
+    fun isLiveActive(): Boolean = isRunning && setupCompleted
 
     fun startSession(
         apiKey: String,
@@ -81,11 +92,11 @@ class GeminiLiveClient(
         setupCompleted = false
         pendingInputTranscript.clear()
         pendingOutputTranscript.clear()
+        playbackQueue.clear()
 
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
         onDiagnosticEvent("Opening Live WS ($liveModel, voice=$voiceName) via $netName")
 
-        // Watchdog so UI never stays stuck on "Connecting Gemini Live..."
         thread(start = true, isDaemon = true, name = "GeminiLiveWatchdog") {
             try {
                 Thread.sleep(12_000)
@@ -125,13 +136,13 @@ class GeminiLiveClient(
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 if (sessionSeq.get() != currentSessionId) return
-                // Gemini Live API sends JSON payloads inside binary WebSocket frames!
                 handleServerMessage(bytes.utf8())
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
+                flushRemainingUserTranscript()
                 cleanupAudio()
                 isRunning = false
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
@@ -146,6 +157,7 @@ class GeminiLiveClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
+                flushRemainingUserTranscript()
                 cleanupAudio()
                 isRunning = false
                 val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
@@ -158,6 +170,30 @@ class GeminiLiveClient(
                 }
             }
         })
+    }
+
+    /**
+     * Streams a compressed JPEG frame from camera or screen capture into the active Gemini Live session.
+     * Drops the frame cleanly if the socket send queue is busy so audio latency stays unaffected.
+     */
+    fun sendImageFrame(jpegBytes: ByteArray) {
+        val socket = webSocket ?: return
+        if (!isRunning || !setupCompleted || jpegBytes.isEmpty()) return
+        if (socket.queueSize() > 512_000L) return
+
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val payload = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "mediaChunks",
+                JSONArray().put(
+                    JSONObject()
+                        .put("mimeType", "image/jpeg")
+                        .put("data", b64)
+                )
+            )
+        )
+        socket.send(payload.toString())
     }
 
     private fun handleServerMessage(raw: String) {
@@ -178,7 +214,7 @@ class GeminiLiveClient(
 
             if (json.has("setupComplete")) {
                 setupCompleted = true
-                onDiagnosticEvent("Live ready! Starting 16kHz mic & 24kHz speaker")
+                onDiagnosticEvent("Live ready! Low-latency 16kHz mic + 24kHz speaker")
                 initAudioPlayback()
                 startAudioCapture()
                 onSetupReady()
@@ -197,6 +233,7 @@ class GeminiLiveClient(
                 .orEmpty()
             if (inputTranscript.isNotBlank()) {
                 pendingInputTranscript.append(inputTranscript)
+                onUserTranscriptPartial(pendingInputTranscript.toString().trim())
             }
 
             val outputTranscript = serverContent.optJSONObject("outputTranscription")
@@ -219,20 +256,13 @@ class GeminiLiveClient(
                     val mimeType = inlineData?.optString("mimeType").orEmpty()
                     val base64Audio = inlineData?.optString("data").orEmpty()
                     if (mimeType.startsWith("audio/pcm") && base64Audio.isNotEmpty()) {
-                        if (pendingInputTranscript.isNotBlank()) {
-                            onUserTranscript(pendingInputTranscript.toString().trim())
-                            pendingInputTranscript.clear()
-                        }
-                        playPcmAudio(Base64.decode(base64Audio, Base64.DEFAULT))
+                        enqueuePcmAudio(Base64.decode(base64Audio, Base64.DEFAULT))
                     }
                 }
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
-                if (pendingInputTranscript.isNotBlank()) {
-                    onUserTranscript(pendingInputTranscript.toString().trim())
-                    pendingInputTranscript.clear()
-                }
+                flushRemainingUserTranscript()
                 val reply = pendingOutputTranscript.toString().trim()
                 pendingOutputTranscript.clear()
                 if (reply.isNotEmpty()) {
@@ -241,6 +271,14 @@ class GeminiLiveClient(
             }
         } catch (e: Exception) {
             onDiagnosticEvent("Frame parse note: ${e.message}")
+        }
+    }
+
+    private fun flushRemainingUserTranscript() {
+        val spoken = pendingInputTranscript.toString().trim()
+        pendingInputTranscript.clear()
+        if (spoken.isNotEmpty()) {
+            onUserTranscript(spoken)
         }
     }
 
@@ -254,6 +292,7 @@ class GeminiLiveClient(
         ).coerceAtLeast(2560)
 
         val recorder = listOf(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC
         ).firstNotNullOfOrNull { source ->
@@ -284,11 +323,29 @@ class GeminiLiveClient(
             return
         }
 
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
+                    enabled = true
+                }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
+                    enabled = true
+                }
+            }
+        } catch (_: Exception) {
+        }
+
         audioRecord = recorder
         recorder.startRecording()
 
         recordThread = thread(start = true, name = "JarvisLiveMic") {
-            val buffer = ByteArray(1280) // 40ms chunks at 16kHz PCM16 mono for faster VAD response
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            } catch (_: Exception) {
+            }
+            val buffer = ByteArray(1280) // 40ms chunks at 16kHz PCM16 mono
             while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
@@ -325,7 +382,7 @@ class GeminiLiveClient(
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -343,23 +400,42 @@ class GeminiLiveClient(
             builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         }
 
-        audioTrack = builder.build().also { it.play() }
+        val track = builder.build().also { it.play() }
+        audioTrack = track
+        playbackQueue.clear()
+
+        playbackThread = thread(start = true, name = "JarvisLiveSpeaker") {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            } catch (_: Exception) {
+            }
+            while (isRunning) {
+                try {
+                    val chunk = playbackQueue.poll(120, TimeUnit.MILLISECONDS) ?: continue
+                    if (!isRunning) break
+                    track.write(chunk, 0, chunk.size)
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun enqueuePcmAudio(bytes: ByteArray) {
+        if (isRunning && bytes.isNotEmpty()) {
+            playbackQueue.offer(bytes)
+        }
     }
 
     private fun flushAudioPlayback() {
+        playbackQueue.clear()
         try {
             audioTrack?.let { track ->
                 track.pause()
                 track.flush()
                 track.play()
             }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun playPcmAudio(bytes: ByteArray) {
-        try {
-            audioTrack?.write(bytes, 0, bytes.size)
         } catch (_: Exception) {
         }
     }
@@ -383,6 +459,7 @@ class GeminiLiveClient(
         sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
+        flushRemainingUserTranscript()
         try {
             webSocket?.close(1000, "User ended session")
         } catch (_: Exception) {
@@ -395,6 +472,25 @@ class GeminiLiveClient(
     }
 
     private fun cleanupAudio() {
+        playbackQueue.clear()
+        try {
+            playbackThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        playbackThread = null
+
+        try {
+            echoCanceler?.release()
+        } catch (_: Exception) {
+        }
+        echoCanceler = null
+
+        try {
+            noiseSuppressor?.release()
+        } catch (_: Exception) {
+        }
+        noiseSuppressor = null
+
         try {
             audioRecord?.stop()
         } catch (_: Exception) {
@@ -451,8 +547,8 @@ class GeminiLiveClient(
                 .put("disabled", false)
                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                .put("prefixPaddingMs", 100)
-                .put("silenceDurationMs", 320)
+                .put("prefixPaddingMs", 80)
+                .put("silenceDurationMs", 220)
 
             return JSONObject().put(
                 "setup",
