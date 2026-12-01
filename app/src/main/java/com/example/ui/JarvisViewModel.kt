@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -110,6 +111,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             maskedKeysByProvider = runtimeState.value.maskedKeysByProvider
         )
     )
+
+    init {
+        viewModelScope.launch {
+            val savedRepo = prefsRepo.preferencesFlow.first().githubRepo
+            if (savedRepo.isNotBlank()) {
+                checkForUpdates(savedRepo)
+            }
+        }
+    }
 
     private val voiceController = VoiceController(
         context = application,

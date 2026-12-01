@@ -142,12 +142,14 @@ fun JarvisApp(
             containerColor = BgObsidian,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
-                SnackbarHost(hostState = snackbarHostState) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = SurfaceCard,
-                        contentColor = CyanPulse
-                    )
+                if (currentRoute != JarvisRoutes.TALK) {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = SurfaceCard,
+                            contentColor = CyanPulse
+                        )
+                    }
                 }
             },
             bottomBar = {

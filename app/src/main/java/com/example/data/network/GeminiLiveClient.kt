@@ -107,7 +107,7 @@ class GeminiLiveClient(
                 cleanupAudio()
                 isRunning = false
                 if (!wasSetup) {
-                    onFallbackToRest("Gemini Live unavailable ($code). Using Speech + REST mode.")
+                    onFallbackToRest("Using Speech + Gemini voice mode.")
                 } else {
                     onSessionEnded()
                 }
@@ -118,7 +118,7 @@ class GeminiLiveClient(
                 cleanupAudio()
                 isRunning = false
                 if (!wasSetup) {
-                    onFallbackToRest("Gemini Live unavailable. Switched to Speech + REST mode.")
+                    onFallbackToRest("Switched to Speech + Gemini voice mode.")
                 } else {
                     onSessionEnded()
                 }
@@ -338,13 +338,12 @@ class GeminiLiveClient(
 
     private fun resolveLiveModel(preferred: String): String {
         val clean = preferred.removePrefix("models/").trim()
-        return if (clean.contains("exp", ignoreCase = true) ||
-            clean.contains("live", ignoreCase = true) ||
+        return if (clean.contains("live", ignoreCase = true) ||
             clean.contains("native-audio", ignoreCase = true)
         ) {
             clean
         } else {
-            "gemini-2.0-flash-exp"
+            "gemini-2.5-flash-native-audio-preview-12-2025"
         }
     }
 }

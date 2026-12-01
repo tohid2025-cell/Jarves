@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Keyboard
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.local.ChatMessageEntity
+import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -144,6 +146,13 @@ fun TalkScreen(
     LaunchedEffect(uiState.chatMessages.size) {
         if (uiState.chatMessages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.chatMessages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(uiState.statusBanner) {
+        if (uiState.statusBanner != null) {
+            kotlinx.coroutines.delay(3500)
+            onDismissBanner()
         }
     }
 
@@ -342,6 +351,63 @@ fun TalkScreen(
                             color = EmeraldOk,
                             modifier = Modifier.padding(12.dp)
                         )
+                    }
+                }
+            }
+
+            val availableUpdate = uiState.updateCheckResult as? UpdateCheckResult.UpdateAvailable
+            AnimatedVisibility(visible = availableUpdate != null) {
+                availableUpdate?.let { update ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CyanPulse.copy(alpha = 0.14f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = String.format(strings.updateAvailableTitle, update.latestVersionName),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CyanPulse,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val intent = Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse(update.downloadUrl)
+                                    ).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyanPulse,
+                                    contentColor = BgObsidian
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("home_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Update")
+                            }
+                        }
                     }
                 }
             }
