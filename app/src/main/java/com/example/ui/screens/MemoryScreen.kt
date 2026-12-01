@@ -1,0 +1,586 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.MemoryNoteEntity
+import com.example.i18n.AppStrings
+import com.example.model.AiProvider
+import com.example.ui.JarvisUiState
+import com.example.ui.theme.BgObsidian
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.SurfaceNavy
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAccent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun MemoryScreen(
+    uiState: JarvisUiState,
+    onAddNote: (String) -> Unit,
+    onUpdateNote: (MemoryNoteEntity, String) -> Unit,
+    onDeleteNote: (Long) -> Unit,
+    onClearChatHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = AppStrings.forLanguage(uiState.language)
+    var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Notes, 1 = Chat History
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    var editingNote by remember { mutableStateOf<MemoryNoteEntity?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var noteDraft by remember { mutableStateOf("") }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    val filteredNotes = remember(uiState.memoryNotes, searchQuery) {
+        if (searchQuery.isBlank()) {
+            uiState.memoryNotes
+        } else {
+            uiState.memoryNotes.filter {
+                it.content.contains(searchQuery.trim(), ignoreCase = true)
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BgObsidian),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 700.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = strings.memoryPageTitle,
+                style = MaterialTheme.typography.headlineMedium,
+                color = TextPrimary
+            )
+            Spacer(Modifier.height(8.dp))
+
+            // Cross-provider continuity banner
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = VioletAccent.copy(alpha = 0.12f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, VioletAccent.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Sync,
+                        contentDescription = null,
+                        tint = VioletAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = strings.contextCarryoverBanner,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Sub-tab segmented row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { selectedSubTab = 0 },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selectedSubTab == 0) CyanPulse else SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (selectedSubTab == 0) CyanPulse else BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("tab_saved_notes")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "${strings.savedNotesTab} (${uiState.memoryNotes.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selectedSubTab == 0) BgObsidian else TextPrimary
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { selectedSubTab = 1 },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selectedSubTab == 1) CyanPulse else SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (selectedSubTab == 1) CyanPulse else BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("tab_chat_history")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "${strings.chatHistoryTab} (${uiState.chatMessages.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selectedSubTab == 1) BgObsidian else TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            if (selectedSubTab == 0) {
+                // Search + Add Note row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchNotesHint) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = TextSecondary
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanPulse,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedContainerColor = SurfaceCard,
+                            unfocusedContainerColor = SurfaceCard,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("search_notes_input")
+                    )
+
+                    Button(
+                        onClick = {
+                            noteDraft = ""
+                            showCreateDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("add_note_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = strings.addNote
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.addNote)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                if (filteredNotes.isEmpty()) {
+                    EmptyPlaceholderCard(
+                        icon = Icons.Filled.Psychology,
+                        title = strings.emptyNotesTitle,
+                        subtitle = strings.emptyNotesSubtitle,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(filteredNotes, key = { it.id }) { note ->
+                            MemoryNoteCard(
+                                note = note,
+                                editDescription = strings.editNote,
+                                deleteDescription = strings.delete,
+                                onEdit = {
+                                    editingNote = note
+                                    noteDraft = note.content
+                                },
+                                onDelete = { onDeleteNote(note.id) }
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Full Chat History Sub-Tab
+                if (uiState.chatMessages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = { showClearConfirm = true },
+                            modifier = Modifier.testTag("clear_history_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = null,
+                                tint = RoseAlert
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.clearHistory, color = RoseAlert)
+                        }
+                    }
+                }
+
+                if (uiState.chatMessages.isEmpty()) {
+                    EmptyPlaceholderCard(
+                        icon = Icons.Filled.Forum,
+                        title = strings.emptyHistoryTitle,
+                        subtitle = strings.emptyHistorySubtitle,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(uiState.chatMessages.reversed(), key = { it.id }) { msg ->
+                            HistoryMessageCard(message = msg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Add or Edit Note Dialog
+    if (showCreateDialog || editingNote != null) {
+        val isEditing = editingNote != null
+        AlertDialog(
+            onDismissRequest = {
+                showCreateDialog = false
+                editingNote = null
+            },
+            containerColor = SurfaceNavy,
+            title = {
+                Text(
+                    text = if (isEditing) strings.editNote else strings.addNote,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    placeholder = { Text(strings.notePlaceholder) },
+                    minLines = 3,
+                    maxLines = 6,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanPulse,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedContainerColor = SurfaceCard,
+                        unfocusedContainerColor = SurfaceCard,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("note_dialog_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = editingNote
+                        if (target != null) {
+                            onUpdateNote(target, noteDraft)
+                        } else {
+                            onAddNote(noteDraft)
+                        }
+                        showCreateDialog = false
+                        editingNote = null
+                    },
+                    enabled = noteDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    modifier = Modifier.testTag("note_dialog_save")
+                ) {
+                    Text(strings.save)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCreateDialog = false
+                        editingNote = null
+                    }
+                ) {
+                    Text(strings.cancel, color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = SurfaceNavy,
+            title = { Text(strings.clearHistory, color = TextPrimary) },
+            text = { Text(strings.emptyHistorySubtitle, color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearChatHistory()
+                        showClearConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RoseAlert,
+                        contentColor = BgObsidian
+                    )
+                ) {
+                    Text(strings.delete)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text(strings.cancel, color = TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MemoryNoteCard(
+    note: MemoryNoteEntity,
+    editDescription: String,
+    deleteDescription: String,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dateText = remember(note.updatedAt) {
+        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(note.updatedAt))
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("memory_note_card_${note.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = note.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = CyanPulse.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = note.source,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanPulse,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Text(
+                        text = dateText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            }
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = editDescription,
+                    tint = CyanPulse
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = deleteDescription,
+                    tint = RoseAlert
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryMessageCard(message: ChatMessageEntity) {
+    val dateText = remember(message.createdAt) {
+        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(message.createdAt))
+    }
+    val isUser = message.role == "user"
+    val provider = AiProvider.fromId(message.providerId)
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isUser) SurfaceElevated else SurfaceCard
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isUser) "You -> ${provider.displayName}" else "${provider.displayName} (${message.modelName})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isUser) CyanPulse else VioletAccent
+                )
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = message.content,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyPlaceholderCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = CyanPulse.copy(alpha = 0.7f),
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+        }
+    }
+}

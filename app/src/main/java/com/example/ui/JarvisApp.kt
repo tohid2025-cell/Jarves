@@ -1,0 +1,278 @@
+package com.example.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.i18n.AppStrings
+import com.example.ui.screens.GuideScreen
+import com.example.ui.screens.MemoryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TalkScreen
+import com.example.ui.theme.BgObsidian
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceNavy
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+object JarvisRoutes {
+    const val TALK = "talk"
+    const val MEMORY = "memory"
+    const val GUIDE = "guide"
+    const val SETTINGS = "settings"
+}
+
+private data class NavDestinationItem(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@Composable
+fun JarvisApp(
+    viewModel: JarvisViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = AppStrings.forLanguage(uiState.language)
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.statusBanner) {
+        val banner = uiState.statusBanner
+        if (banner != null) {
+            snackbarHostState.showSnackbar(banner)
+            viewModel.dismissBanner()
+        }
+    }
+
+    val destinations = listOf(
+        NavDestinationItem(
+            route = JarvisRoutes.TALK,
+            label = strings.navTalk,
+            selectedIcon = Icons.Filled.Mic,
+            unselectedIcon = Icons.Outlined.MicNone,
+            testTag = "nav_talk"
+        ),
+        NavDestinationItem(
+            route = JarvisRoutes.MEMORY,
+            label = strings.navMemory,
+            selectedIcon = Icons.Filled.Psychology,
+            unselectedIcon = Icons.Outlined.Psychology,
+            testTag = "nav_memory"
+        ),
+        NavDestinationItem(
+            route = JarvisRoutes.GUIDE,
+            label = strings.navGuide,
+            selectedIcon = Icons.Filled.HelpOutline,
+            unselectedIcon = Icons.Outlined.HelpOutline,
+            testTag = "nav_guide"
+        ),
+        NavDestinationItem(
+            route = JarvisRoutes.SETTINGS,
+            label = strings.navSettings,
+            selectedIcon = Icons.Filled.Settings,
+            unselectedIcon = Icons.Outlined.Settings,
+            testTag = "nav_settings"
+        )
+    )
+
+    fun navigateTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgObsidian)
+    ) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = BgObsidian,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = SurfaceCard,
+                        contentColor = CyanPulse
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = SurfaceNavy,
+                        tonalElevation = 0.dp
+                    ) {
+                        destinations.forEach { item ->
+                            val selected = currentRoute == item.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = item.label
+                                    )
+                                },
+                                label = { Text(item.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = BgObsidian,
+                                    selectedTextColor = CyanPulse,
+                                    indicatorColor = CyanPulse,
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(
+                        containerColor = SurfaceNavy
+                    ) {
+                        destinations.forEach { item ->
+                            val selected = currentRoute == item.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = item.label
+                                    )
+                                },
+                                label = { Text(item.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = BgObsidian,
+                                    selectedTextColor = CyanPulse,
+                                    indicatorColor = CyanPulse,
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = JarvisRoutes.TALK
+                    ) {
+                        composable(JarvisRoutes.TALK) {
+                            TalkScreen(
+                                uiState = uiState,
+                                onMicTapped = { hasPerm, requestPerm ->
+                                    viewModel.onMicTapped(hasPerm, requestPerm)
+                                },
+                                onPermissionGranted = viewModel::onPermissionGrantedStartVoice,
+                                onPermissionDenied = viewModel::onPermissionDenied,
+                                onStopSpeaking = viewModel::stopSpeaking,
+                                onSendText = { txt -> viewModel.sendMessage(txt, fromVoice = false) },
+                                onSelectProvider = viewModel::selectProvider,
+                                onPinMessageToMemory = viewModel::pinMessageToMemory,
+                                onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
+                                onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
+                                onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
+                                onDismissBanner = viewModel::dismissBanner,
+                                onDismissError = viewModel::dismissError
+                            )
+                        }
+                        composable(JarvisRoutes.MEMORY) {
+                            MemoryScreen(
+                                uiState = uiState,
+                                onAddNote = viewModel::addMemoryNote,
+                                onUpdateNote = viewModel::updateMemoryNote,
+                                onDeleteNote = viewModel::deleteMemoryNote,
+                                onClearChatHistory = viewModel::clearChatHistory
+                            )
+                        }
+                        composable(JarvisRoutes.GUIDE) {
+                            GuideScreen(
+                                uiState = uiState,
+                                onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
+                                onOpenTalk = { navigateTo(JarvisRoutes.TALK) }
+                            )
+                        }
+                        composable(JarvisRoutes.SETTINGS) {
+                            SettingsScreen(
+                                uiState = uiState,
+                                onSelectLanguage = viewModel::setLanguage,
+                                onSelectProvider = viewModel::selectProvider,
+                                onSaveApiKey = viewModel::saveApiKey,
+                                onRemoveApiKey = viewModel::removeApiKey,
+                                onUpdateModel = viewModel::updateModelForProvider,
+                                onUpdateCustomBaseUrl = viewModel::updateCustomBaseUrl,
+                                onToggleGeminiLive = viewModel::setUseGeminiLive,
+                                onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
+                                onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

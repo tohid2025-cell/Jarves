@@ -1,0 +1,841 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.data.local.ChatMessageEntity
+import com.example.i18n.AppStrings
+import com.example.model.AiProvider
+import com.example.model.AppLanguage
+import com.example.model.VoiceSessionState
+import com.example.ui.JarvisUiState
+import com.example.ui.theme.BgObsidian
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.CyanDeep
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.SkyAccent
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.SurfaceNavy
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletAccent
+
+@Composable
+fun TalkScreen(
+    uiState: JarvisUiState,
+    onMicTapped: (hasPermission: Boolean, requestPermission: () -> Unit) -> Unit,
+    onPermissionGranted: () -> Unit,
+    onPermissionDenied: () -> Unit,
+    onStopSpeaking: () -> Unit,
+    onSendText: (String) -> Unit,
+    onSelectProvider: (AiProvider) -> Unit,
+    onPinMessageToMemory: (ChatMessageEntity) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onDismissBanner: () -> Unit,
+    onDismissError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val strings = AppStrings.forLanguage(uiState.language)
+    var showTextInput by rememberSaveable { mutableStateOf(false) }
+    var draftText by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onPermissionGranted()
+        } else {
+            onPermissionDenied()
+        }
+    }
+
+    LaunchedEffect(uiState.chatMessages.size) {
+        if (uiState.chatMessages.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.chatMessages.lastIndex)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(BgObsidian, SurfaceNavy.copy(alpha = 0.7f), BgObsidian)
+                )
+            ),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 700.dp)
+                .padding(horizontal = 16.dp)
+        ) {
+            // Header row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(listOf(CyanPulse, CyanDeep, SurfaceCard))
+                            )
+                            .border(1.5.dp, CyanPulse.copy(alpha = 0.8f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Jarvis logo",
+                            tint = BgObsidian,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = strings.appTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "${uiState.activeProvider.displayName} • ${uiState.activeModel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyanPulse,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 200.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenMemory,
+                        shape = RoundedCornerShape(50),
+                        color = SurfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("memory_count_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Psychology,
+                                contentDescription = strings.navMemory,
+                                tint = VioletAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${uiState.memoryNotes.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = SurfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenSettings)
+                    ) {
+                        Text(
+                            text = if (uiState.language == AppLanguage.BENGALI) "বাং" else "EN",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SkyAccent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            // Quick Provider Switcher Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AiProvider.entries.forEach { provider ->
+                    val isSelected = provider == uiState.activeProvider
+                    val hasKey = uiState.hasKeyByProvider[provider] == true
+                    Surface(
+                        onClick = { onSelectProvider(provider) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) CyanPulse.copy(alpha = 0.18f) else SurfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) CyanPulse else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_provider_${provider.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (hasKey) EmeraldOk else TextMuted)
+                            )
+                            Text(
+                                text = provider.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) CyanPulse else TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Status / Error Banner
+            AnimatedVisibility(visible = uiState.errorMessage != null) {
+                uiState.errorMessage?.let { err ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = RoseAlert.copy(alpha = 0.16f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable { onDismissError() }
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = uiState.statusBanner != null) {
+                uiState.statusBanner?.let { info ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = EmeraldOk.copy(alpha = 0.14f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable { onDismissBanner() }
+                    ) {
+                        Text(
+                            text = info,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = EmeraldOk,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
+            // Missing API key setup prompt
+            if (!uiState.hasActiveKey) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = null,
+                                tint = CyanPulse
+                            )
+                            Text(
+                                text = strings.noKeyTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                        }
+                        Text(
+                            text = strings.noKeySubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onOpenSettings,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyanPulse,
+                                    contentColor = BgObsidian
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("open_settings_cta")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.openSettings)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenGuide,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("open_guide_cta")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HelpOutline,
+                                    contentDescription = null,
+                                    tint = SkyAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.viewGuide, color = TextPrimary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Chat timeline or starter prompts
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (uiState.chatMessages.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 12.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = strings.starterTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        listOf(
+                            strings.starterPrompt1,
+                            strings.starterPrompt2,
+                            strings.starterPrompt3
+                        ).forEachIndexed { idx, prompt ->
+                            Surface(
+                                onClick = {
+                                    if (uiState.hasActiveKey) {
+                                        onSendText(prompt)
+                                    } else {
+                                        onOpenSettings()
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = SurfaceCard,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .testTag("starter_prompt_$idx")
+                            ) {
+                                Text(
+                                    text = "“$prompt”",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(uiState.chatMessages, key = { it.id }) { msg ->
+                            ChatBubbleItem(
+                                message = msg,
+                                pinContentDescription = strings.pinToMemory,
+                                onPinClick = { onPinMessageToMemory(msg) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live partial transcript or active state indicator
+            val statusLabel = when (uiState.voiceState) {
+                VoiceSessionState.IDLE -> strings.tapToSpeak
+                VoiceSessionState.LISTENING -> uiState.partialTranscript.ifBlank { strings.tapToStop }
+                VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
+                VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
+                VoiceSessionState.THINKING -> "${uiState.activeProvider.displayName}: ${strings.thinking}"
+                VoiceSessionState.SPEAKING -> strings.speaking
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (uiState.voiceState == VoiceSessionState.IDLE) TextSecondary else CyanPulse,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                // Optional quick text input bar
+                AnimatedVisibility(visible = showTextInput) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            placeholder = {
+                                Text(
+                                    text = strings.typeMessageHint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanPulse,
+                                unfocusedBorderColor = BorderSubtle,
+                                focusedContainerColor = SurfaceCard,
+                                unfocusedContainerColor = SurfaceCard,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (draftText.isNotBlank()) {
+                                        onSendText(draftText)
+                                        draftText = ""
+                                    }
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("chat_text_input")
+                        )
+                        Surface(
+                            onClick = {
+                                if (draftText.isNotBlank()) {
+                                    onSendText(draftText)
+                                    draftText = ""
+                                }
+                            },
+                            shape = CircleShape,
+                            color = CyanPulse,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .testTag("send_text_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = strings.send,
+                                    tint = BgObsidian
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Big Mic Orb Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    // Keyboard toggle button
+                    Surface(
+                        onClick = { showTextInput = !showTextInput },
+                        shape = CircleShape,
+                        color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (showTextInput) CyanPulse else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .size(54.dp)
+                            .testTag("toggle_keyboard_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Keyboard,
+                                contentDescription = strings.typeMessageHint,
+                                tint = if (showTextInput) CyanPulse else TextSecondary
+                            )
+                        }
+                    }
+
+                    // Giant Glowing Microphone Button
+                    BigVoiceMicOrb(
+                        voiceState = uiState.voiceState,
+                        amplitude = uiState.audioAmplitude,
+                        contentDescription = statusLabel,
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            onMicTapped(granted) {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    )
+
+                    // Stop Speaking or Quick Settings button
+                    if (uiState.voiceState == VoiceSessionState.SPEAKING) {
+                        Surface(
+                            onClick = onStopSpeaking,
+                            shape = CircleShape,
+                            color = RoseAlert.copy(alpha = 0.2f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                            modifier = Modifier
+                                .size(54.dp)
+                                .testTag("stop_speaking_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.VolumeOff,
+                                    contentDescription = strings.stopSpeaking,
+                                    tint = RoseAlert
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = onOpenSettings,
+                            shape = CircleShape,
+                            color = SurfaceCard,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier
+                                .size(54.dp)
+                                .testTag("quick_settings_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = strings.navSettings,
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BigVoiceMicOrb(
+    voiceState: VoiceSessionState,
+    amplitude: Float,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val isActive = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.LIVE_ACTIVE ||
+        voiceState == VoiceSessionState.SPEAKING
+
+    val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
+    val idleBreath by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breath"
+    )
+    val dynamicScale by animateFloatAsState(
+        targetValue = if (isActive) 1.08f + (amplitude * 0.28f) else idleBreath,
+        animationSpec = spring(stiffness = 300f),
+        label = "ampScale"
+    )
+
+    val orbColor = when (voiceState) {
+        VoiceSessionState.LISTENING,
+        VoiceSessionState.LIVE_ACTIVE -> RoseAlert
+        VoiceSessionState.LIVE_CONNECTING,
+        VoiceSessionState.THINKING -> VioletAccent
+        VoiceSessionState.SPEAKING -> EmeraldOk
+        VoiceSessionState.IDLE -> CyanPulse
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(124.dp)
+    ) {
+        // Outer glow ring
+        Box(
+            modifier = Modifier
+                .size(116.dp)
+                .scale(dynamicScale)
+                .clip(CircleShape)
+                .background(orbColor.copy(alpha = if (isActive) 0.22f else 0.10f))
+                .border(1.dp, orbColor.copy(alpha = 0.35f), CircleShape)
+        )
+
+        // Primary 92dp touch target button
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = orbColor,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .size(90.dp)
+                .testTag("mic_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                when (voiceState) {
+                    VoiceSessionState.THINKING,
+                    VoiceSessionState.LIVE_CONNECTING -> {
+                        CircularProgressIndicator(
+                            color = BgObsidian,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    VoiceSessionState.LISTENING,
+                    VoiceSessionState.LIVE_ACTIVE -> {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = contentDescription,
+                            tint = BgObsidian,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    VoiceSessionState.SPEAKING -> {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = contentDescription,
+                            tint = BgObsidian,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    VoiceSessionState.IDLE -> {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = contentDescription,
+                            tint = BgObsidian,
+                            modifier = Modifier.size(42.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubbleItem(
+    message: ChatMessageEntity,
+    pinContentDescription: String,
+    onPinClick: () -> Unit
+) {
+    val isUser = message.role == "user"
+    val providerName = AiProvider.fromId(message.providerId).displayName
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isUser) 18.dp else 4.dp,
+                bottomEnd = if (isUser) 4.dp else 18.dp
+            ),
+            color = if (isUser) CyanDeep.copy(alpha = 0.28f) else SurfaceElevated,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (isUser) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
+            ),
+            modifier = Modifier.widthIn(max = 520.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isUser) "You" else "$providerName • ${message.modelName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isUser) CyanPulse else VioletAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    IconButton(
+                        onClick = onPinClick,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BookmarkAdd,
+                            contentDescription = pinContentDescription,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextPrimary
+                )
+            }
+        }
+    }
+}

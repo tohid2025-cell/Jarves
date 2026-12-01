@@ -1,0 +1,529 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.JarvisDatabase
+import com.example.data.local.JarvisPreferencesSnapshot
+import com.example.data.local.JarvisRepository
+import com.example.data.local.MemoryNoteEntity
+import com.example.data.local.PreferencesRepository
+import com.example.data.local.SecureKeyVault
+import com.example.data.network.AiProviderClient
+import com.example.data.network.GeminiLiveClient
+import com.example.i18n.AppStrings
+import com.example.model.AiProvider
+import com.example.model.AppLanguage
+import com.example.model.VoiceSessionState
+import com.example.voice.VoiceController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class JarvisUiState(
+    val activeProvider: AiProvider = AiProvider.GEMINI,
+    val language: AppLanguage = AppLanguage.ENGLISH,
+    val modelsByProvider: Map<AiProvider, String> = AiProvider.entries.associateWith { it.defaultModel },
+    val customBaseUrl: String = JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
+    val useGeminiLive: Boolean = true,
+    val autoSpeakReplies: Boolean = true,
+    val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
+    val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
+    val memoryNotes: List<MemoryNoteEntity> = emptyList(),
+    val chatMessages: List<ChatMessageEntity> = emptyList(),
+    val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
+    val partialTranscript: String = "",
+    val audioAmplitude: Float = 0f,
+    val statusBanner: String? = null,
+    val errorMessage: String? = null
+) {
+    val activeModel: String
+        get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
+
+    val hasActiveKey: Boolean
+        get() = hasKeyByProvider[activeProvider] == true
+}
+
+class JarvisViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = JarvisDatabase.getInstance(application)
+    private val repository = JarvisRepository(database.jarvisDao())
+    private val prefsRepo = PreferencesRepository(application)
+    private val keyVault = SecureKeyVault(application)
+    private val aiClient = AiProviderClient()
+
+    private data class RuntimeState(
+        val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
+        val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
+        val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
+        val partialTranscript: String = "",
+        val audioAmplitude: Float = 0f,
+        val statusBanner: String? = null,
+        val errorMessage: String? = null
+    )
+
+    private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
+
+    val uiState: StateFlow<JarvisUiState> = combine(
+        prefsRepo.preferencesFlow,
+        repository.allNotesFlow,
+        repository.allMessagesFlow,
+        runtimeState
+    ) { prefs, notes, messages, runtime ->
+        JarvisUiState(
+            activeProvider = prefs.activeProvider,
+            language = prefs.language,
+            modelsByProvider = prefs.modelsByProvider,
+            customBaseUrl = prefs.customBaseUrl,
+            useGeminiLive = prefs.useGeminiLive,
+            autoSpeakReplies = prefs.autoSpeakReplies,
+            hasKeyByProvider = runtime.hasKeyByProvider,
+            maskedKeysByProvider = runtime.maskedKeysByProvider,
+            memoryNotes = notes,
+            chatMessages = messages,
+            voiceState = runtime.voiceState,
+            partialTranscript = runtime.partialTranscript,
+            audioAmplitude = runtime.audioAmplitude,
+            statusBanner = runtime.statusBanner,
+            errorMessage = runtime.errorMessage
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = JarvisUiState(
+            hasKeyByProvider = runtimeState.value.hasKeyByProvider,
+            maskedKeysByProvider = runtimeState.value.maskedKeysByProvider
+        )
+    )
+
+    private val voiceController = VoiceController(
+        context = application,
+        onPartialResult = { partial ->
+            runtimeState.update { it.copy(partialTranscript = partial) }
+        },
+        onFinalResult = { transcript ->
+            runtimeState.update {
+                it.copy(
+                    partialTranscript = "",
+                    audioAmplitude = 0f,
+                    voiceState = VoiceSessionState.IDLE
+                )
+            }
+            sendMessage(transcript, fromVoice = true)
+        },
+        onRmsChanged = { amp ->
+            runtimeState.update { it.copy(audioAmplitude = amp) }
+        },
+        onRecognitionError = { message ->
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.IDLE,
+                    partialTranscript = "",
+                    audioAmplitude = 0f,
+                    errorMessage = message
+                )
+            }
+        },
+        onSpeakingStateChanged = { speaking ->
+            runtimeState.update { state ->
+                val nextVoiceState = when {
+                    speaking -> VoiceSessionState.SPEAKING
+                    state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
+                    else -> state.voiceState
+                }
+                state.copy(voiceState = nextVoiceState)
+            }
+        }
+    )
+
+    private val geminiLiveClient = GeminiLiveClient(
+        onSetupReady = {
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LIVE_ACTIVE,
+                        statusBanner = AppStrings.forLanguage(uiState.value.language).liveSessionActive,
+                        errorMessage = null
+                    )
+                }
+            }
+        },
+        onUserTranscript = { transcript ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val state = uiState.value
+                val extracted = repository.extractMemoryNoteIfPresent(transcript)
+                if (extracted != null) {
+                    repository.addNote(extracted, source = "voice_live")
+                    runtimeState.update {
+                        it.copy(statusBanner = AppStrings.forLanguage(state.language).memorySavedToast)
+                    }
+                }
+                repository.addMessage(
+                    role = "user",
+                    content = transcript,
+                    providerId = AiProvider.GEMINI.id,
+                    modelName = state.activeModel,
+                    languageCode = state.language.code
+                )
+            }
+        },
+        onAssistantTurnComplete = { reply ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val state = uiState.value
+                repository.addMessage(
+                    role = "assistant",
+                    content = reply,
+                    providerId = AiProvider.GEMINI.id,
+                    modelName = state.activeModel,
+                    languageCode = state.language.code
+                )
+            }
+        },
+        onAmplitudeChanged = { amp ->
+            runtimeState.update { it.copy(audioAmplitude = amp) }
+        },
+        onSessionEnded = {
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        audioAmplitude = 0f
+                    )
+                }
+            }
+        },
+        onFallbackToRest = { reason ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val lang = uiState.value.language
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LISTENING,
+                        statusBanner = reason,
+                        audioAmplitude = 0f
+                    )
+                }
+                voiceController.startListening(lang)
+            }
+        }
+    )
+
+    private fun loadInitialKeyMetadata(): RuntimeState {
+        return RuntimeState(
+            hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
+            maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) }
+        )
+    }
+
+    private fun refreshKeyMetadata() {
+        runtimeState.update {
+            it.copy(
+                hasKeyByProvider = AiProvider.entries.associateWith { p -> keyVault.hasApiKey(p) },
+                maskedKeysByProvider = AiProvider.entries.associateWith { p -> keyVault.getSavedKeyMask(p) }
+            )
+        }
+    }
+
+    fun onMicTapped(hasAudioPermission: Boolean, onRequestPermission: () -> Unit) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+
+        when (state.voiceState) {
+            VoiceSessionState.LISTENING -> {
+                voiceController.stopListening()
+                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
+                return
+            }
+            VoiceSessionState.LIVE_CONNECTING,
+            VoiceSessionState.LIVE_ACTIVE -> {
+                geminiLiveClient.stopSession(notifyEnded = true)
+                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
+                return
+            }
+            VoiceSessionState.SPEAKING -> {
+                voiceController.stopSpeaking()
+                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
+                return
+            }
+            VoiceSessionState.THINKING -> return
+            VoiceSessionState.IDLE -> Unit
+        }
+
+        if (!state.hasActiveKey) {
+            runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+            return
+        }
+
+        if (!hasAudioPermission) {
+            onRequestPermission()
+            return
+        }
+
+        startVoiceCapture()
+    }
+
+    fun onPermissionGrantedStartVoice() {
+        if (uiState.value.hasActiveKey) {
+            startVoiceCapture()
+        }
+    }
+
+    fun onPermissionDenied() {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        runtimeState.update { it.copy(errorMessage = strings.micPermissionNeeded) }
+    }
+
+    private fun startVoiceCapture() {
+        val state = uiState.value
+        val apiKey = keyVault.getApiKey(state.activeProvider)
+        if (apiKey.isBlank()) {
+            runtimeState.update {
+                it.copy(errorMessage = AppStrings.forLanguage(state.language).noKeySubtitle)
+            }
+            return
+        }
+
+        voiceController.stopSpeaking()
+
+        if (state.activeProvider == AiProvider.GEMINI && state.useGeminiLive) {
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.LIVE_CONNECTING,
+                    errorMessage = null,
+                    statusBanner = AppStrings.forLanguage(state.language).connectingLive
+                )
+            }
+            viewModelScope.launch {
+                val notes = repository.getAllNotesSnapshot()
+                val recent = repository.getRecentMessages(12)
+                val sysPrompt = repository.buildSystemPrompt(
+                    language = state.language,
+                    notes = notes,
+                    recentCrossProviderContext = recent
+                )
+                geminiLiveClient.startSession(
+                    apiKey = apiKey,
+                    preferredModel = state.activeModel,
+                    systemInstruction = sysPrompt
+                )
+            }
+        } else {
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.LISTENING,
+                    partialTranscript = "",
+                    errorMessage = null
+                )
+            }
+            voiceController.startListening(state.language)
+        }
+    }
+
+    fun stopSpeaking() {
+        voiceController.stopSpeaking()
+        runtimeState.update {
+            if (it.voiceState == VoiceSessionState.SPEAKING) {
+                it.copy(voiceState = VoiceSessionState.IDLE)
+            } else {
+                it
+            }
+        }
+    }
+
+    fun sendMessage(rawText: String, fromVoice: Boolean = false) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        val provider = state.activeProvider
+        val model = state.activeModel
+        val apiKey = keyVault.getApiKey(provider)
+
+        if (apiKey.isBlank()) {
+            runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+            return
+        }
+
+        viewModelScope.launch {
+            runtimeState.update {
+                it.copy(voiceState = VoiceSessionState.THINKING, errorMessage = null)
+            }
+
+            // 1. Check if user asked Jarvis to remember a note
+            val extractedNote = repository.extractMemoryNoteIfPresent(text)
+            if (extractedNote != null) {
+                repository.addNote(
+                    content = extractedNote,
+                    source = if (fromVoice) "voice" else "chat"
+                )
+                runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
+            }
+
+            // 2. Snapshot all saved notes + recent cross-provider chat history BEFORE adding current turn
+            val allNotes = repository.getAllNotesSnapshot()
+            val recentHistory = repository.getRecentMessages(limit = 18)
+
+            // 3. Persist user turn locally
+            repository.addMessage(
+                role = "user",
+                content = text,
+                providerId = provider.id,
+                modelName = model,
+                languageCode = state.language.code
+            )
+
+            // 4. Build system prompt containing ALL saved memory notes
+            val systemPrompt = repository.buildSystemPrompt(
+                language = state.language,
+                notes = allNotes
+            )
+
+            // 5. Call active AI provider
+            val result = aiClient.sendMessage(
+                provider = provider,
+                apiKey = apiKey,
+                model = model,
+                customBaseUrl = state.customBaseUrl,
+                systemPrompt = systemPrompt,
+                recentHistory = recentHistory,
+                userMessage = text
+            )
+
+            result.fold(
+                onSuccess = { reply ->
+                    repository.addMessage(
+                        role = "assistant",
+                        content = reply,
+                        providerId = provider.id,
+                        modelName = model,
+                        languageCode = state.language.code
+                    )
+                    if (state.autoSpeakReplies) {
+                        runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
+                        voiceController.speak(reply, state.language)
+                    } else {
+                        runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
+                    }
+                },
+                onFailure = { error ->
+                    runtimeState.update {
+                        it.copy(
+                            voiceState = VoiceSessionState.IDLE,
+                            errorMessage = error.message ?: "Request failed."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun selectProvider(provider: AiProvider) {
+        if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
+        ) {
+            geminiLiveClient.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setActiveProvider(provider)
+        }
+    }
+
+    fun saveApiKey(provider: AiProvider, rawKey: String) {
+        keyVault.saveApiKey(provider, rawKey)
+        refreshKeyMetadata()
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        runtimeState.update { it.copy(statusBanner = strings.keySavedToast, errorMessage = null) }
+    }
+
+    fun removeApiKey(provider: AiProvider) {
+        keyVault.removeApiKey(provider)
+        refreshKeyMetadata()
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        runtimeState.update { it.copy(statusBanner = strings.keyRemovedToast) }
+    }
+
+    fun updateModelForProvider(provider: AiProvider, modelName: String) {
+        viewModelScope.launch {
+            prefsRepo.setModelForProvider(provider, modelName)
+        }
+    }
+
+    fun updateCustomBaseUrl(url: String) {
+        viewModelScope.launch {
+            prefsRepo.setCustomBaseUrl(url)
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            prefsRepo.setLanguage(language)
+        }
+    }
+
+    fun setUseGeminiLive(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setUseGeminiLive(enabled)
+        }
+    }
+
+    fun setAutoSpeakReplies(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setAutoSpeakReplies(enabled)
+        }
+        if (!enabled) {
+            voiceController.stopSpeaking()
+        }
+    }
+
+    fun addMemoryNote(content: String) {
+        viewModelScope.launch {
+            repository.addNote(content, source = "manual")
+        }
+    }
+
+    fun updateMemoryNote(note: MemoryNoteEntity, newContent: String) {
+        viewModelScope.launch {
+            repository.updateNote(note, newContent)
+        }
+    }
+
+    fun deleteMemoryNote(id: Long) {
+        viewModelScope.launch {
+            repository.deleteNoteById(id)
+        }
+    }
+
+    fun pinMessageToMemory(message: ChatMessageEntity) {
+        viewModelScope.launch {
+            repository.addNote(message.content, source = "pinned")
+            val strings = AppStrings.forLanguage(uiState.value.language)
+            runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
+        }
+    }
+
+    fun clearChatHistory() {
+        viewModelScope.launch {
+            repository.clearChatHistory()
+        }
+    }
+
+    fun dismissBanner() {
+        runtimeState.update { it.copy(statusBanner = null) }
+    }
+
+    fun dismissError() {
+        runtimeState.update { it.copy(errorMessage = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        geminiLiveClient.stopSession(notifyEnded = false)
+        voiceController.release()
+    }
+}

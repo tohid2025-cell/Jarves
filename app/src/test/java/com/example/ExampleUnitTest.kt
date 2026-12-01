@@ -1,0 +1,66 @@
+package com.example
+
+import com.example.data.local.ChatMessageEntity
+import com.example.data.local.JarvisDao
+import com.example.data.local.JarvisRepository
+import com.example.data.local.MemoryNoteEntity
+import com.example.model.AiProvider
+import com.example.model.AppLanguage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ExampleUnitTest {
+
+    private class FakeJarvisDao : JarvisDao {
+        override fun observeAllNotes(): Flow<List<MemoryNoteEntity>> = flowOf(emptyList())
+        override suspend fun getAllNotesSnapshot(): List<MemoryNoteEntity> = emptyList()
+        override suspend fun insertNote(note: MemoryNoteEntity): Long = 1L
+        override suspend fun updateNote(note: MemoryNoteEntity) {}
+        override suspend fun deleteNoteById(id: Long) {}
+        override fun observeAllMessages(): Flow<List<ChatMessageEntity>> = flowOf(emptyList())
+        override suspend fun getRecentMessages(limit: Int): List<ChatMessageEntity> = emptyList()
+        override suspend fun insertMessage(message: ChatMessageEntity): Long = 1L
+        override suspend fun clearAllMessages() {}
+    }
+
+    @Test
+    fun memoryExtractionSupportsEnglishAndBengali() {
+        val repo = JarvisRepository(FakeJarvisDao())
+
+        assertEquals(
+            "my flight is at 8 PM",
+            repo.extractMemoryNoteIfPresent("Remember that my flight is at 8 PM")
+        )
+        assertEquals(
+            "আমার মিটিং কাল সকাল ১০টায়",
+            repo.extractMemoryNoteIfPresent("মনে রাখো আমার মিটিং কাল সকাল ১০টায়")
+        )
+        assertNull(repo.extractMemoryNoteIfPresent("What is on my schedule?"))
+    }
+
+    @Test
+    fun systemPromptIncludesSavedNotesAndCrossProviderContext() {
+        val repo = JarvisRepository(FakeJarvisDao())
+        val prompt = repo.buildSystemPrompt(
+            language = AppLanguage.BENGALI,
+            notes = listOf(MemoryNoteEntity(id = 1, content = "Favorite tea is masala chai")),
+            recentCrossProviderContext = listOf(
+                ChatMessageEntity(
+                    role = "user",
+                    content = "Hello Gemini",
+                    providerId = AiProvider.GEMINI.id,
+                    modelName = "gemini-2.5-flash",
+                    languageCode = "bn"
+                )
+            )
+        )
+
+        assertTrue(prompt.contains("Favorite tea is masala chai"))
+        assertTrue(prompt.contains("বাংলা"))
+        assertTrue(prompt.contains("Hello Gemini"))
+    }
+}
