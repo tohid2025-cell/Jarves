@@ -40,23 +40,47 @@ class AppUpdateChecker {
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val ownerRepo = parseGithubOwnerRepo(repoInput)
             ?: return@withContext UpdateCheckResult.Error(
-                "Enter a valid GitHub repo (e.g. $DEFAULT_REPO)."
+                "Invalid repository configuration ($repoInput)."
             )
 
         val token = githubToken.trim()
 
         try {
-            // 1. Check GitHub Releases first if the user created a Release with an APK asset
+            // 1. Direct raw CDN check first (avoids GitHub REST API 60/hr IP rate limits)
+            for (branch in listOf("main", "master")) {
+                val directGradle = fetchDirectRawFile(ownerRepo, branch, "app/build.gradle.kts")
+                if (directGradle != null) {
+                    val remoteVersion = parseRemoteVersion(directGradle)
+                    val remoteCode = remoteVersion.first
+                    val remoteName = remoteVersion.second ?: "latest"
+                    val apkDownloadUrl = "https://raw.githubusercontent.com/$ownerRepo/$branch/apk/Jarvis.apk"
+
+                    return@withContext if (remoteCode != null && remoteCode > currentVersionCode) {
+                        UpdateCheckResult.UpdateAvailable(
+                            latestVersionName = remoteName,
+                            latestVersionCode = remoteCode,
+                            downloadUrl = apkDownloadUrl,
+                            sourceLabel = "GitHub ($branch)"
+                        )
+                    } else {
+                        UpdateCheckResult.UpToDate(
+                            currentVersionName = currentVersionName,
+                            repoUrl = "https://github.com/$ownerRepo"
+                        )
+                    }
+                }
+            }
+
+            // 2. Fallback to GitHub Releases & Repo API
             val releaseResult = checkLatestRelease(ownerRepo, currentVersionName, token)
             if (releaseResult != null) {
                 return@withContext releaseResult
             }
 
-            // 2. Inspect repo metadata & app/build.gradle.kts via GitHub Contents API (works for public & private w/ token)
-            val repoInfo = fetchRepoInfo(ownerRepo, token)
+            val (repoInfo, repoError) = fetchRepoInfo(ownerRepo, token)
             if (repoInfo == null) {
                 return@withContext UpdateCheckResult.Error(
-                    "Repo '$ownerRepo' is Private or unreachable. Make it Public in GitHub Settings, or paste a GitHub Token below."
+                    repoError ?: "Could not reach GitHub. Check your internet connection."
                 )
             }
 
@@ -64,14 +88,13 @@ class AppUpdateChecker {
             val defaultBranch = repoInfo.optString("default_branch").takeIf { it.isNotBlank() } ?: "main"
             val gradleText = fetchRawFileViaApi(ownerRepo, "app/build.gradle.kts", defaultBranch, token)
                 ?: return@withContext UpdateCheckResult.Error(
-                    "Could not read app/build.gradle.kts from '$ownerRepo'."
+                    "Could not read update info from '$ownerRepo'."
                 )
 
             val remoteVersion = parseRemoteVersion(gradleText)
             val remoteCode = remoteVersion.first
             val remoteName = remoteVersion.second ?: "latest"
 
-            // Public repos use direct raw.githubusercontent.com so Chrome starts downloading Jarvis.apk immediately
             val apkDownloadUrl = if (!isPrivate) {
                 "https://raw.githubusercontent.com/$ownerRepo/$defaultBranch/apk/Jarvis.apk"
             } else {
@@ -92,7 +115,29 @@ class AppUpdateChecker {
                 )
             }
         } catch (e: Exception) {
-            UpdateCheckResult.Error(e.message ?: "Update check failed.")
+            UpdateCheckResult.Error(
+                "No internet connection or network error (${e.javaClass.simpleName})."
+            )
+        }
+    }
+
+    private fun fetchDirectRawFile(
+        ownerRepo: String,
+        branch: String,
+        path: String
+    ): String? {
+        val request = Request.Builder()
+            .url("https://raw.githubusercontent.com/$ownerRepo/$branch/$path")
+            .addHeader("Cache-Control", "no-cache")
+            .addHeader("User-Agent", "Jarvis-Android-App")
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.string()
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -109,41 +154,46 @@ class AppUpdateChecker {
             builder.addHeader("Authorization", "Bearer $token")
         }
 
-        client.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body?.string().orEmpty()
-            if (body.isBlank()) return null
+        return try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string().orEmpty()
+                if (body.isBlank()) return null
 
-            val json = JSONObject(body)
-            val tagName = json.optString("tag_name").trim().removePrefix("v")
-            val htmlUrl = json.optString("html_url").trim()
-            val assets = json.optJSONArray("assets")
+                val json = JSONObject(body)
+                val tagName = json.optString("tag_name").trim().removePrefix("v")
+                val htmlUrl = json.optString("html_url").trim()
+                val assets = json.optJSONArray("assets")
 
-            var apkUrl: String? = null
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url")
-                        break
+                var apkUrl: String? = null
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = asset.optString("browser_download_url")
+                            break
+                        }
                     }
                 }
-            }
 
-            if (tagName.isNotBlank() && isNewerVersionName(tagName, currentVersionName)) {
-                return UpdateCheckResult.UpdateAvailable(
-                    latestVersionName = tagName,
-                    latestVersionCode = null,
-                    downloadUrl = apkUrl ?: htmlUrl,
-                    sourceLabel = "GitHub Release"
-                )
+                if (tagName.isNotBlank() && isNewerVersionName(tagName, currentVersionName)) {
+                    UpdateCheckResult.UpdateAvailable(
+                        latestVersionName = tagName,
+                        latestVersionCode = null,
+                        downloadUrl = apkUrl ?: htmlUrl,
+                        sourceLabel = "GitHub Release"
+                    )
+                } else {
+                    null
+                }
             }
-            return null
+        } catch (_: Exception) {
+            null
         }
     }
 
-    private fun fetchRepoInfo(ownerRepo: String, token: String): JSONObject? {
+    private fun fetchRepoInfo(ownerRepo: String, token: String): Pair<JSONObject?, String?> {
         val builder = Request.Builder()
             .url("https://api.github.com/repos/$ownerRepo")
             .addHeader("Accept", "application/vnd.github+json")
@@ -154,12 +204,19 @@ class AppUpdateChecker {
 
         return try {
             client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) return null
+                if (!response.isSuccessful) {
+                    val errorMsg = when (response.code) {
+                        403 -> "GitHub API rate limit (HTTP 403). Please try again in a minute."
+                        404 -> "Repo '$ownerRepo' is Private or not found (HTTP 404). Make sure it is Public."
+                        else -> "GitHub error (HTTP ${response.code}). Check internet and try again."
+                    }
+                    return null to errorMsg
+                }
                 val body = response.body?.string().orEmpty()
-                if (body.isBlank()) null else JSONObject(body)
+                if (body.isBlank()) (null to "Empty response from GitHub.") else (JSONObject(body) to null)
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            null to "No internet connection. Turn off Airplane mode or connect Wi-Fi/Data."
         }
     }
 
