@@ -19,6 +19,7 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.voice.VoiceController
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ data class JarvisUiState(
     val customBaseUrl: String = JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
+    val selectedVoice: JarvisVoice = JarvisVoice.PUCK,
     val githubRepo: String = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
     val githubTokenMask: String = "",
     val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -107,6 +109,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             customBaseUrl = prefs.customBaseUrl,
             useGeminiLive = prefs.useGeminiLive,
             autoSpeakReplies = prefs.autoSpeakReplies,
+            selectedVoice = prefs.selectedVoice,
             githubRepo = prefs.githubRepo,
             githubTokenMask = runtime.githubTokenMask,
             hasKeyByProvider = runtime.hasKeyByProvider,
@@ -372,7 +375,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 geminiLiveClient.startSession(
                     apiKey = apiKey,
                     preferredModel = state.activeModel,
-                    systemInstruction = sysPrompt
+                    systemInstruction = sysPrompt,
+                    voiceName = state.selectedVoice.apiVoiceName
                 )
             }
         } else {
@@ -469,7 +473,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     if (state.autoSpeakReplies) {
                         runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
-                        voiceController.speak(reply, state.language)
+                        voiceController.speak(reply, state.language, state.selectedVoice)
                     } else {
                         runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
                     }
@@ -542,6 +546,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) {
             voiceController.stopSpeaking()
         }
+    }
+
+    fun setSelectedVoice(voice: JarvisVoice) {
+        if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
+        ) {
+            geminiLiveClient.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setSelectedVoice(voice)
+        }
+        appendDiagnostic("Voice set to ${voice.apiVoiceName}")
     }
 
     fun checkForUpdates(autoDownloadIfAvailable: Boolean = true) {

@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.util.Base64
 import okhttp3.Request
 import okhttp3.Response
@@ -61,7 +62,8 @@ class GeminiLiveClient(
     fun startSession(
         apiKey: String,
         preferredModel: String,
-        systemInstruction: String
+        systemInstruction: String,
+        voiceName: String = "Puck"
     ) {
         stopSession(notifyEnded = false)
         if (apiKey.isBlank()) {
@@ -81,7 +83,7 @@ class GeminiLiveClient(
         pendingOutputTranscript.clear()
 
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
-        onDiagnosticEvent("Opening Live WS ($liveModel) via $netName")
+        onDiagnosticEvent("Opening Live WS ($liveModel, voice=$voiceName) via $netName")
 
         // Watchdog so UI never stays stuck on "Connecting Gemini Live..."
         thread(start = true, isDaemon = true, name = "GeminiLiveWatchdog") {
@@ -108,26 +110,10 @@ class GeminiLiveClient(
                 if (sessionSeq.get() != currentSessionId) return
                 onDiagnosticEvent("WS connected (HTTP ${response.code}), sending setup...")
 
-                val setupPayload = JSONObject().put(
-                    "setup",
-                    JSONObject()
-                        .put("model", "models/$liveModel")
-                        .put(
-                            "generationConfig",
-                            JSONObject().put(
-                                "responseModalities",
-                                JSONArray().put("AUDIO")
-                            )
-                        )
-                        .put("inputAudioTranscription", JSONObject())
-                        .put("outputAudioTranscription", JSONObject())
-                        .put(
-                            "systemInstruction",
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", systemInstruction))
-                            )
-                        )
+                val setupPayload = buildSetupPayload(
+                    liveModel = liveModel,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName
                 )
                 webSocket.send(setupPayload.toString())
             }
@@ -201,6 +187,11 @@ class GeminiLiveClient(
 
             val serverContent = json.optJSONObject("serverContent") ?: return
 
+            if (serverContent.optBoolean("interrupted", false)) {
+                flushAudioPlayback()
+                pendingOutputTranscript.clear()
+            }
+
             val inputTranscript = serverContent.optJSONObject("inputTranscription")
                 ?.optString("text")
                 .orEmpty()
@@ -260,7 +251,7 @@ class GeminiLiveClient(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(3200)
+        ).coerceAtLeast(2560)
 
         val recorder = listOf(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -272,7 +263,7 @@ class GeminiLiveClient(
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf * 2
+                    minBuf
                 )
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
                     candidate
@@ -297,7 +288,7 @@ class GeminiLiveClient(
         recorder.startRecording()
 
         recordThread = thread(start = true, name = "JarvisLiveMic") {
-            val buffer = ByteArray(3200) // ~100ms at 16kHz PCM16 mono
+            val buffer = ByteArray(1280) // 40ms chunks at 16kHz PCM16 mono for faster VAD response
             while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
@@ -329,9 +320,9 @@ class GeminiLiveClient(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4800)
+        ).coerceAtLeast(3840)
 
-        audioTrack = AudioTrack.Builder()
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -345,10 +336,25 @@ class GeminiLiveClient(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-            .also { it.play() }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+
+        audioTrack = builder.build().also { it.play() }
+    }
+
+    private fun flushAudioPlayback() {
+        try {
+            audioTrack?.let { track ->
+                track.pause()
+                track.flush()
+                track.play()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun playPcmAudio(bytes: ByteArray) {
@@ -419,6 +425,54 @@ class GeminiLiveClient(
             clean
         } else {
             "gemini-2.5-flash-native-audio-preview-12-2025"
+        }
+    }
+
+    companion object {
+        fun buildSetupPayload(
+            liveModel: String,
+            systemInstruction: String,
+            voiceName: String = "Puck"
+        ): JSONObject {
+            val generationConfig = JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put(
+                    "speechConfig",
+                    JSONObject().put(
+                        "voiceConfig",
+                        JSONObject().put(
+                            "prebuiltVoiceConfig",
+                            JSONObject().put("voiceName", voiceName)
+                        )
+                    )
+                )
+
+            val vadConfig = JSONObject()
+                .put("disabled", false)
+                .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                .put("prefixPaddingMs", 100)
+                .put("silenceDurationMs", 320)
+
+            return JSONObject().put(
+                "setup",
+                JSONObject()
+                    .put("model", "models/$liveModel")
+                    .put("generationConfig", generationConfig)
+                    .put(
+                        "realtimeInputConfig",
+                        JSONObject().put("automaticActivityDetection", vadConfig)
+                    )
+                    .put("inputAudioTranscription", JSONObject())
+                    .put("outputAudioTranscription", JSONObject())
+                    .put(
+                        "systemInstruction",
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", systemInstruction))
+                        )
+                    )
+            )
         }
     }
 }

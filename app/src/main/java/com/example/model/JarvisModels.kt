@@ -113,3 +113,36 @@ enum class VoiceSessionState {
     THINKING,
     SPEAKING
 }
+
+enum class JarvisVoice(
+    val apiVoiceName: String,
+    val labelEn: String,
+    val labelBn: String,
+    val isFemale: Boolean,
+    val ttsPitch: Float,
+    val ttsRate: Float
+) {
+    PUCK("Puck", "Puck • Upbeat Male", "Puck • প্রাণবন্ত পুরুষ", false, 1.0f, 1.05f),
+    CHARON("Charon", "Charon • Deep Male", "Charon • গম্ভীর পুরুষ", false, 0.85f, 0.98f),
+    FENRIR("Fenrir", "Fenrir • Bold Male", "Fenrir • জোরালো পুরুষ", false, 0.92f, 1.06f),
+    ORUS("Orus", "Orus • Calm Male", "Orus • শান্ত পুরুষ", false, 0.96f, 1.0f),
+    AOEDE("Aoede", "Aoede • Warm Female", "Aoede • উষ্ণ নারী কণ্ঠ", true, 1.08f, 1.02f),
+    KORE("Kore", "Kore • Clear Female", "Kore • স্পষ্ট নারী কণ্ঠ", true, 1.15f, 1.04f),
+    ZEPHYR("Zephyr", "Zephyr • Bright Female", "Zephyr • উজ্জ্বল নারী কণ্ঠ", true, 1.20f, 1.06f),
+    LEDA("Leda", "Leda • Soft Female", "Leda • কোমল নারী কণ্ঠ", true, 1.12f, 0.97f);
+
+    fun displayLabel(language: AppLanguage): String {
+        return when (language) {
+            AppLanguage.ENGLISH -> labelEn
+            AppLanguage.BENGALI -> labelBn
+        }
+    }
+
+    companion object {
+        fun fromApiName(name: String?): JarvisVoice {
+            return entries.firstOrNull {
+                it.apiVoiceName.equals(name, ignoreCase = true)
+            } ?: PUCK
+        }
+    }
+}

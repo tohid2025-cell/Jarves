@@ -91,12 +91,23 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 10
-              versionName = "1.9"
+              versionCode = 11
+              versionName = "2.0"
             }
             """.trimIndent()
         )
-        assertEquals(10, parsed.first)
-        assertEquals("1.9", parsed.second)
+        assertEquals(11, parsed.first)
+        assertEquals("2.0", parsed.second)
+    }
+
+    @Test
+    fun voiceSelectionResolvesKnownAndFallbackVoices() {
+        val voice = com.example.model.JarvisVoice.fromApiName("Aoede")
+        assertEquals(com.example.model.JarvisVoice.AOEDE, voice)
+        assertTrue(voice.isFemale)
+        assertEquals(
+            com.example.model.JarvisVoice.PUCK,
+            com.example.model.JarvisVoice.fromApiName("unknown")
+        )
     }
 }

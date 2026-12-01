@@ -79,6 +79,7 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.JarvisVoice
 import com.example.ui.JarvisUiState
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
@@ -105,6 +106,7 @@ fun SettingsScreen(
     onUpdateCustomBaseUrl: (String) -> Unit,
     onToggleGeminiLive: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
+    onSelectVoice: (JarvisVoice) -> Unit,
     onCheckForUpdates: () -> Unit,
     onConsumePendingUpdateDownload: () -> Unit,
     onRunDiagnostics: () -> Unit,
@@ -635,6 +637,47 @@ fun SettingsScreen(
                         ),
                         modifier = Modifier.testTag("toggle_auto_speak")
                     )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = strings.voiceStyleLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = strings.voiceStyleDesc,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    JarvisVoice.entries.forEach { voice ->
+                        val selected = uiState.selectedVoice == voice
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectVoice(voice) },
+                            label = {
+                                Text(
+                                    text = voice.displayLabel(uiState.language),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CyanPulse.copy(alpha = 0.22f),
+                                selectedLabelColor = CyanPulse,
+                                containerColor = SurfaceElevated,
+                                labelColor = TextSecondary
+                            ),
+                            modifier = Modifier.testTag("voice_chip_${voice.apiVoiceName}")
+                        )
+                    }
                 }
             }
 

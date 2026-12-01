@@ -9,6 +9,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.model.AppLanguage
+import com.example.model.JarvisVoice
 import java.util.Locale
 import java.util.UUID
 
@@ -24,7 +25,7 @@ class VoiceController(
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeakText: Pair<String, AppLanguage>? = null
+    private var pendingSpeakRequest: Triple<String, AppLanguage, JarvisVoice>? = null
 
     init {
         initTts()
@@ -48,9 +49,9 @@ class VoiceController(
                         onSpeakingStateChanged(false)
                     }
                 })
-                pendingSpeakText?.let { (txt, lang) ->
-                    pendingSpeakText = null
-                    speak(txt, lang)
+                pendingSpeakRequest?.let { (txt, lang, voice) ->
+                    pendingSpeakRequest = null
+                    speak(txt, lang, voice)
                 }
             }
         }
@@ -125,6 +126,10 @@ class VoiceController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.speechLocaleTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Snappier endpointing so recognition completes quickly after speech stops
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
         }
         recognizer.startListening(intent)
     }
@@ -136,12 +141,16 @@ class VoiceController(
         }
     }
 
-    fun speak(text: String, language: AppLanguage) {
+    fun speak(
+        text: String,
+        language: AppLanguage,
+        voice: JarvisVoice = JarvisVoice.PUCK
+    ) {
         val cleaned = text.replace("*", "").replace("#", "").trim()
         if (cleaned.isEmpty()) return
 
         if (!ttsReady) {
-            pendingSpeakText = cleaned to language
+            pendingSpeakRequest = Triple(cleaned, language, voice)
             return
         }
 
@@ -156,8 +165,44 @@ class VoiceController(
             textToSpeech?.setLanguage(Locale.Builder().setLanguage("bn").setRegion("IN").build())
         }
 
+        textToSpeech?.let { tts ->
+            applyMatchingTtsVoice(tts, language, voice)
+            tts.setPitch(voice.ttsPitch)
+            tts.setSpeechRate(voice.ttsRate)
+        }
+
         val utteranceId = UUID.randomUUID().toString()
         textToSpeech?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+    }
+
+    private fun applyMatchingTtsVoice(
+        tts: TextToSpeech,
+        language: AppLanguage,
+        desired: JarvisVoice
+    ) {
+        try {
+            val voices = tts.voices ?: return
+            val langPrefix = if (language == AppLanguage.BENGALI) "bn" else "en"
+            val candidates = voices.filter {
+                it.locale.language.equals(langPrefix, ignoreCase = true) && !it.isNetworkConnectionRequired
+            }.ifEmpty {
+                voices.filter { it.locale.language.equals(langPrefix, ignoreCase = true) }
+            }
+            if (candidates.isEmpty()) return
+
+            val matched = candidates.firstOrNull { candidate ->
+                val lower = candidate.name.lowercase()
+                if (desired.isFemale) {
+                    "female" in lower || "-f-" in lower || "sfg" in lower || "sfb" in lower
+                } else {
+                    "male" in lower || "-m-" in lower || "iom" in lower || "iol" in lower
+                }
+            }
+            if (matched != null) {
+                tts.voice = matched
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun stopSpeaking() {

@@ -92,7 +92,10 @@ data class JarvisStrings(
     val diagnosticsSection: String,
     val runDiagnosticsButton: String,
     val runningDiagnostics: String,
-    val noDiagnosticsYet: String
+    val noDiagnosticsYet: String,
+    val voiceStyleLabel: String,
+    val voiceStyleDesc: String,
+    val chooseVoiceTitle: String
 )
 
 object AppStrings {
@@ -174,11 +177,11 @@ object AppStrings {
         appUpdatesSection = "App Updates",
         currentVersionLabel = "Installed: v%s (Build %d)",
         githubRepoInputLabel = "GitHub Repo (owner/repo or URL)",
-        githubRepoHint = "Tap once to check for new updates and start downloading automatically.",
+        githubRepoHint = "Tap once to check for updates. New APKs open via Android's secure browser download flow.",
         checkForUpdate = "Check Update",
         checkingUpdates = "Checking...",
         updateAvailableTitle = "New update ready: v%s",
-        downloadUpdateApk = "Download & Install Update",
+        downloadUpdateApk = "Open APK Download",
         upToDateTitle = "You are on the latest version (v%s)",
         githubTokenLabel = "GitHub Token",
         githubTokenHint = "Token saved",
@@ -186,7 +189,10 @@ object AppStrings {
         diagnosticsSection = "Connection & Voice Diagnostics",
         runDiagnosticsButton = "Test Connection & Voice",
         runningDiagnostics = "Testing...",
-        noDiagnosticsYet = "Tap Test Connection to verify internet, Gemini API, and update access."
+        noDiagnosticsYet = "Tap Test Connection to verify internet, Gemini API, and update access.",
+        voiceStyleLabel = "Jarvis Voice",
+        voiceStyleDesc = "Changes Gemini Live voice and adjusts device speech tone.",
+        chooseVoiceTitle = "Choose Jarvis Voice"
     )
 
     private val bengali = JarvisStrings(
@@ -267,11 +273,11 @@ object AppStrings {
         appUpdatesSection = "অ্যাপ আপডেট",
         currentVersionLabel = "ইনস্টলড: v%s (Build %d)",
         githubRepoInputLabel = "GitHub রিপো",
-        githubRepoHint = "বাটনে ট্যাপ করলেই নতুন আপডেট থাকলে সরাসরি ডাউনলোড ও আপডেট শুরু হবে।",
+        githubRepoHint = "চেক আপডেটে ট্যাপ করলে নতুন ভার্সন দেখাবে এবং নিরাপদ ব্রাউজার ডাউনলোড লিংক খুলবে (অ্যান্ড্রয়েড নিরাপত্তার কারণে অ্যাপের ভেতর থেকে অটো-ইনস্টল নিষিদ্ধ)।",
         checkForUpdate = "চেক আপডেট",
         checkingUpdates = "আপডেট চেক হচ্ছে...",
         updateAvailableTitle = "নতুন আপডেট পাওয়া গেছে: v%s",
-        downloadUpdateApk = "আপডেট ডাউনলোড ও ইনস্টল করুন",
+        downloadUpdateApk = "আপডেট লিংক খুলুন",
         upToDateTitle = "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v%s)",
         githubTokenLabel = "GitHub টোকেন",
         githubTokenHint = "টোকেন সেভ আছে",
@@ -279,7 +285,10 @@ object AppStrings {
         diagnosticsSection = "নেটওয়ার্ক ও ভয়েস ডায়াগনস্টিক",
         runDiagnosticsButton = "কানেকশন ও ভয়েস টেস্ট করুন",
         runningDiagnostics = "টেস্ট হচ্ছে...",
-        noDiagnosticsYet = "কেন কাজ করছে না দেখতে টেস্ট বাটনে চাপ দিন — এখানে লাইভ কারণ দেখাবে।"
+        noDiagnosticsYet = "কেন কাজ করছে না দেখতে টেস্ট বাটনে চাপ দিন — এখানে লাইভ কারণ দেখাবে।",
+        voiceStyleLabel = "জারভিসের ভয়েস",
+        voiceStyleDesc = "Gemini Live ভয়েস পরিবর্তন করে এবং ডিভাইস TTS সুর সেট করে।",
+        chooseVoiceTitle = "জারভিসের ভয়েস বেছে নিন"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

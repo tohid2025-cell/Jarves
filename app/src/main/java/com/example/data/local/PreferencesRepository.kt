@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.JarvisVoice
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -23,6 +24,7 @@ data class JarvisPreferencesSnapshot(
     val customBaseUrl: String = DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
+    val selectedVoice: JarvisVoice = JarvisVoice.PUCK,
     val githubRepo: String = DEFAULT_GITHUB_REPO
 ) {
     companion object {
@@ -38,6 +40,7 @@ class PreferencesRepository(private val context: Context) {
     private val customBaseUrlKey = stringPreferencesKey("custom_base_url")
     private val useGeminiLiveKey = booleanPreferencesKey("use_gemini_live")
     private val autoSpeakKey = booleanPreferencesKey("auto_speak_replies")
+    private val selectedVoiceKey = stringPreferencesKey("selected_voice")
     private val githubRepoKey = stringPreferencesKey("github_repo")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
@@ -55,6 +58,7 @@ class PreferencesRepository(private val context: Context) {
                     ?: JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
                 useGeminiLive = prefs[useGeminiLiveKey] ?: true,
                 autoSpeakReplies = prefs[autoSpeakKey] ?: true,
+                selectedVoice = JarvisVoice.fromApiName(prefs[selectedVoiceKey]),
                 githubRepo = prefs[githubRepoKey]
                     ?.takeIf { it.isNotBlank() && '/' in it }
                     ?: JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
@@ -89,6 +93,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAutoSpeakReplies(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[autoSpeakKey] = enabled }
+    }
+
+    suspend fun setSelectedVoice(voice: JarvisVoice) {
+        context.jarvisPrefsDataStore.edit { it[selectedVoiceKey] = voice.apiVoiceName }
     }
 
     suspend fun setGithubRepo(repo: String) {

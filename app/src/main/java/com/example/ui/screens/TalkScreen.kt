@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -54,9 +55,11 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -100,6 +103,7 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
 import com.example.ui.theme.BgObsidian
@@ -126,6 +130,7 @@ fun TalkScreen(
     onStopSpeaking: () -> Unit,
     onSendText: (String) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
+    onSelectVoice: (JarvisVoice) -> Unit,
     onPinMessageToMemory: (ChatMessageEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -139,6 +144,7 @@ fun TalkScreen(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val strings = AppStrings.forLanguage(uiState.language)
     var showTextInput by rememberSaveable { mutableStateOf(false) }
+    var showVoicePicker by remember { mutableStateOf(false) }
     var draftText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val inputFocusRequester = remember { FocusRequester() }
@@ -202,7 +208,8 @@ fun TalkScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
@@ -224,12 +231,14 @@ fun TalkScreen(
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = strings.appTitle,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -244,7 +253,7 @@ fun TalkScreen(
                                     text = "v${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CyanPulse,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
@@ -253,8 +262,7 @@ fun TalkScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = CyanPulse,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 200.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -287,6 +295,34 @@ fun TalkScreen(
                                 text = "${uiState.memoryNotes.size}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showVoicePicker = true },
+                        shape = RoundedCornerShape(50),
+                        color = SurfaceCard,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_voice_picker_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RecordVoiceOver,
+                                contentDescription = strings.voiceStyleLabel,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = uiState.selectedVoice.apiVoiceName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyanPulse
                             )
                         }
                     }
@@ -811,6 +847,72 @@ fun TalkScreen(
                 }
             }
         }
+    }
+
+    if (showVoicePicker) {
+        AlertDialog(
+            onDismissRequest = { showVoicePicker = false },
+            containerColor = SurfaceCard,
+            title = {
+                Text(
+                    text = strings.chooseVoiceTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    JarvisVoice.entries.forEach { voice ->
+                        val selected = uiState.selectedVoice == voice
+                        Surface(
+                            onClick = {
+                                onSelectVoice(voice)
+                                showVoicePicker = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) CyanPulse.copy(alpha = 0.2f) else SurfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) CyanPulse else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dialog_voice_${voice.apiVoiceName}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = voice.displayLabel(uiState.language),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (selected) CyanPulse else TextPrimary
+                                )
+                                if (selected) {
+                                    Text(
+                                        text = "✓",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = CyanPulse
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = { showVoicePicker = false },
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(strings.cancel, color = TextPrimary)
+                }
+            }
+        )
     }
 }
 
