@@ -278,9 +278,8 @@ fun JarvisApp(
                                 onUpdateCustomBaseUrl = viewModel::updateCustomBaseUrl,
                                 onToggleGeminiLive = viewModel::setUseGeminiLive,
                                 onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
-                                onCheckForUpdates = viewModel::checkForUpdates,
-                                onSaveGithubToken = viewModel::saveGithubToken,
-                                onRemoveGithubToken = viewModel::removeGithubToken,
+                                onCheckForUpdates = { viewModel.checkForUpdates(autoDownloadIfAvailable = true) },
+                                onConsumePendingUpdateDownload = viewModel::consumePendingUpdateDownload,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }

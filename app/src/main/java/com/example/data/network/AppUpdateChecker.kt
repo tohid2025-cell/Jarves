@@ -33,14 +33,14 @@ class AppUpdateChecker {
         .build()
 
     suspend fun checkForUpdate(
-        repoInput: String,
+        repoInput: String = DEFAULT_REPO,
         currentVersionCode: Int,
         currentVersionName: String,
         githubToken: String = ""
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val ownerRepo = parseGithubOwnerRepo(repoInput)
             ?: return@withContext UpdateCheckResult.Error(
-                "Enter a valid GitHub repo (e.g. tohid2025-cell/Jarves)."
+                "Enter a valid GitHub repo (e.g. $DEFAULT_REPO)."
             )
 
         val token = githubToken.trim()
@@ -60,6 +60,7 @@ class AppUpdateChecker {
                 )
             }
 
+            val isPrivate = repoInfo.optBoolean("private", false)
             val defaultBranch = repoInfo.optString("default_branch").takeIf { it.isNotBlank() } ?: "main"
             val gradleText = fetchRawFileViaApi(ownerRepo, "app/build.gradle.kts", defaultBranch, token)
                 ?: return@withContext UpdateCheckResult.Error(
@@ -70,8 +71,12 @@ class AppUpdateChecker {
             val remoteCode = remoteVersion.first
             val remoteName = remoteVersion.second ?: "latest"
 
-            // Raw blob URL with ?raw=true works directly in Chrome using user's active GitHub login (even for Private repos)
-            val apkDownloadUrl = "https://github.com/$ownerRepo/blob/$defaultBranch/apk/Jarvis.apk?raw=true"
+            // Public repos use direct raw.githubusercontent.com so Chrome starts downloading Jarvis.apk immediately
+            val apkDownloadUrl = if (!isPrivate) {
+                "https://raw.githubusercontent.com/$ownerRepo/$defaultBranch/apk/Jarvis.apk"
+            } else {
+                "https://github.com/$ownerRepo/blob/$defaultBranch/apk/Jarvis.apk?raw=true"
+            }
 
             if (remoteCode != null && remoteCode > currentVersionCode) {
                 UpdateCheckResult.UpdateAvailable(
@@ -182,6 +187,8 @@ class AppUpdateChecker {
     }
 
     companion object {
+        const val DEFAULT_REPO = "tohid2025-cell/Jarves"
+
         fun parseGithubOwnerRepo(input: String): String? {
             val cleaned = input.trim()
                 .removeSuffix("/")

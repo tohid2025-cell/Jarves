@@ -48,7 +48,8 @@ data class JarvisUiState(
     val audioAmplitude: Float = 0f,
     val statusBanner: String? = null,
     val errorMessage: String? = null,
-    val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle
+    val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
+    val pendingUpdateDownloadUrl: String? = null
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -75,7 +76,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val audioAmplitude: Float = 0f,
         val statusBanner: String? = null,
         val errorMessage: String? = null,
-        val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle
+        val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
+        val pendingUpdateDownloadUrl: String? = null
     )
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
@@ -104,7 +106,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             audioAmplitude = runtime.audioAmplitude,
             statusBanner = runtime.statusBanner,
             errorMessage = runtime.errorMessage,
-            updateCheckResult = runtime.updateCheckResult
+            updateCheckResult = runtime.updateCheckResult,
+            pendingUpdateDownloadUrl = runtime.pendingUpdateDownloadUrl
         )
     }.stateIn(
         scope = viewModelScope,
@@ -117,12 +120,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
-        viewModelScope.launch {
-            val savedRepo = prefsRepo.preferencesFlow.first().githubRepo
-            if (savedRepo.isNotBlank()) {
-                checkForUpdates(savedRepo)
-            }
-        }
+        checkForUpdates(autoDownloadIfAvailable = false)
     }
 
     private val voiceController = VoiceController(
@@ -506,37 +504,31 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveGithubToken(token: String) {
-        keyVault.saveGithubToken(token)
-        refreshKeyMetadata()
-        val repo = uiState.value.githubRepo
-        if (repo.isNotBlank()) {
-            checkForUpdates(repo)
-        }
-    }
-
-    fun removeGithubToken() {
-        keyVault.removeGithubToken()
-        refreshKeyMetadata()
-    }
-
-    fun checkForUpdates(repoInput: String) {
-        val normalized = if (repoInput.trim().equals("tohid2025-cell", ignoreCase = true)) {
-            JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
-        } else {
-            repoInput.trim()
-        }
+    fun checkForUpdates(autoDownloadIfAvailable: Boolean = true) {
         viewModelScope.launch {
-            prefsRepo.setGithubRepo(normalized)
             runtimeState.update { it.copy(updateCheckResult = UpdateCheckResult.Checking) }
             val result = updateChecker.checkForUpdate(
-                repoInput = normalized,
+                repoInput = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
                 currentVersionCode = BuildConfig.VERSION_CODE,
                 currentVersionName = BuildConfig.VERSION_NAME,
                 githubToken = keyVault.getGithubToken()
             )
-            runtimeState.update { it.copy(updateCheckResult = result) }
+            val downloadUrl = if (autoDownloadIfAvailable && result is UpdateCheckResult.UpdateAvailable) {
+                result.downloadUrl
+            } else {
+                null
+            }
+            runtimeState.update {
+                it.copy(
+                    updateCheckResult = result,
+                    pendingUpdateDownloadUrl = downloadUrl
+                )
+            }
         }
+    }
+
+    fun consumePendingUpdateDownload() {
+        runtimeState.update { it.copy(pendingUpdateDownloadUrl = null) }
     }
 
     fun addMemoryNote(content: String) {

@@ -105,9 +105,8 @@ fun SettingsScreen(
     onUpdateCustomBaseUrl: (String) -> Unit,
     onToggleGeminiLive: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
-    onSaveGithubToken: (String) -> Unit,
-    onRemoveGithubToken: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onConsumePendingUpdateDownload: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -125,14 +124,18 @@ fun SettingsScreen(
     var customUrlDraft by remember(uiState.customBaseUrl) {
         mutableStateOf(uiState.customBaseUrl)
     }
-    var githubRepoDraft by remember(uiState.githubRepo) {
-        mutableStateOf(uiState.githubRepo)
-    }
-    var githubTokenDraft by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(activeProvider) {
         keyDraft = ""
         showKeyPlaintext = false
+    }
+
+    LaunchedEffect(uiState.pendingUpdateDownloadUrl) {
+        val url = uiState.pendingUpdateDownloadUrl
+        if (!url.isNullOrBlank()) {
+            onConsumePendingUpdateDownload()
+            openExternalUrl(context, url)
+        }
     }
 
     Box(
@@ -634,7 +637,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. App Updates (GitHub)
+            // 6. App Updates (One-Tap Auto Check & Download)
             SettingsSectionCard(title = strings.appUpdatesSection) {
                 Text(
                     text = String.format(
@@ -651,35 +654,12 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
-                Spacer(Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = githubRepoDraft,
-                    onValueChange = { githubRepoDraft = it },
-                    label = { Text(strings.githubRepoInputLabel) },
-                    placeholder = { Text("username/jarvis") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CyanPulse,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedContainerColor = SurfaceElevated,
-                        unfocusedContainerColor = SurfaceElevated,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewOnKeyboard()
-                        .testTag("github_repo_input")
-                )
-
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
 
                 val isChecking = uiState.updateCheckResult is UpdateCheckResult.Checking
                 Button(
-                    onClick = { onCheckForUpdates(githubRepoDraft) },
-                    enabled = !isChecking && githubRepoDraft.isNotBlank(),
+                    onClick = onCheckForUpdates,
+                    enabled = !isChecking,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = CyanPulse,
                         contentColor = BgObsidian
@@ -790,93 +770,6 @@ fun SettingsScreen(
                         }
                     }
                     else -> Unit
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = strings.githubTokenHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
-                Spacer(Modifier.height(8.dp))
-
-                if (uiState.githubTokenMask.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = EmeraldOk.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${strings.githubTokenSavedBadge}: ${uiState.githubTokenMask}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldOk
-                            )
-                            IconButton(
-                                onClick = onRemoveGithubToken,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = strings.clearKey,
-                                    tint = RoseAlert
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = githubTokenDraft,
-                        onValueChange = { githubTokenDraft = it },
-                        label = { Text(strings.githubTokenLabel) },
-                        placeholder = { Text("ghp_...") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanPulse,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedContainerColor = SurfaceElevated,
-                            unfocusedContainerColor = SurfaceElevated,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .bringIntoViewOnKeyboard()
-                            .testTag("github_token_input")
-                    )
-
-                    Button(
-                        onClick = {
-                            if (githubTokenDraft.isNotBlank()) {
-                                onSaveGithubToken(githubTokenDraft)
-                                githubTokenDraft = ""
-                            }
-                        },
-                        enabled = githubTokenDraft.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SkyAccent,
-                            contentColor = BgObsidian
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("save_github_token_button")
-                    ) {
-                        Text(strings.save)
-                    }
                 }
             }
 
