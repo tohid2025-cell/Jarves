@@ -82,6 +82,61 @@ class SecureKeyVault(context: Context) {
         prefs.edit().remove(keyPref(provider)).apply()
     }
 
+    fun saveGithubToken(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) {
+            removeGithubToken()
+            return
+        }
+        val secretKey = getOrCreateSecretKey()
+        if (secretKey != null) {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
+            val payload = Base64.encodeToString(iv, Base64.NO_WRAP) +
+                ":" +
+                Base64.encodeToString(encrypted, Base64.NO_WRAP)
+            prefs.edit().putString(GITHUB_TOKEN_PREF, payload).apply()
+        } else {
+            val encoded = Base64.encodeToString(trimmed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            prefs.edit().putString(GITHUB_TOKEN_PREF, "plain:$encoded").apply()
+        }
+    }
+
+    fun getGithubToken(): String {
+        val stored = prefs.getString(GITHUB_TOKEN_PREF, null) ?: return ""
+        return try {
+            if (stored.startsWith("plain:")) {
+                val bytes = Base64.decode(stored.removePrefix("plain:"), Base64.NO_WRAP)
+                String(bytes, Charsets.UTF_8)
+            } else {
+                val parts = stored.split(":")
+                if (parts.size != 2) return ""
+                val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+                val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+                val secretKey = getOrCreateSecretKey() ?: return ""
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(encrypted), Charsets.UTF_8)
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun hasGithubToken(): Boolean = getGithubToken().isNotBlank()
+
+    fun getGithubTokenMask(): String {
+        val token = getGithubToken()
+        if (token.isBlank()) return ""
+        return if (token.length <= 8) "••••••••" else "${token.take(4)}••••••••${token.takeLast(4)}"
+    }
+
+    fun removeGithubToken() {
+        prefs.edit().remove(GITHUB_TOKEN_PREF).apply()
+    }
+
     private fun getOrCreateSecretKey(): SecretKey? {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -114,5 +169,6 @@ class SecureKeyVault(context: Context) {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "jarvis_api_key_vault_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GITHUB_TOKEN_PREF = "github_pat_token"
     }
 }

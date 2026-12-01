@@ -78,22 +78,25 @@ class ExampleUnitTest {
     @Test
     fun githubRepoAndVersionParsingWorks() {
         assertEquals(
-            "tohid/jarvis",
-            com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("https://github.com/tohid/jarvis")
+            "tohid2025-cell/Jarves",
+            com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("https://github.com/tohid2025-cell/Jarves")
         )
         assertEquals(
             "tohid/jarvis",
             com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("tohid/jarvis.git")
         )
+        assertNull(
+            com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("tohid2025-cell")
+        )
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 5
-              versionName = "1.4"
+              versionCode = 6
+              versionName = "1.5"
             }
             """.trimIndent()
         )
-        assertEquals(5, parsed.first)
-        assertEquals("1.4", parsed.second)
+        assertEquals(6, parsed.first)
+        assertEquals("1.5", parsed.second)
     }
 }

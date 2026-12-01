@@ -85,7 +85,10 @@ data class JarvisStrings(
     val checkingUpdates: String,
     val updateAvailableTitle: String,
     val downloadUpdateApk: String,
-    val upToDateTitle: String
+    val upToDateTitle: String,
+    val githubTokenLabel: String,
+    val githubTokenHint: String,
+    val githubTokenSavedBadge: String
 )
 
 object AppStrings {
@@ -172,7 +175,10 @@ object AppStrings {
         checkingUpdates = "Checking GitHub...",
         updateAvailableTitle = "New update ready: v%s",
         downloadUpdateApk = "Download & Install Update",
-        upToDateTitle = "You are on the latest version (v%s)"
+        upToDateTitle = "You are on the latest version (v%s)",
+        githubTokenLabel = "GitHub Token (optional for Private repo)",
+        githubTokenHint = "If your repo is Private, make it Public in GitHub Settings or paste a token here.",
+        githubTokenSavedBadge = "Token Saved"
     )
 
     private val bengali = JarvisStrings(
@@ -258,7 +264,10 @@ object AppStrings {
         checkingUpdates = "GitHub চেক হচ্ছে...",
         updateAvailableTitle = "নতুন আপডেট পাওয়া গেছে: v%s",
         downloadUpdateApk = "আপডেট APK ডাউনলোড ও ইনস্টল করুন",
-        upToDateTitle = "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v%s)"
+        upToDateTitle = "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v%s)",
+        githubTokenLabel = "GitHub টোকেন (প্রাইভেট রিপো হলে)",
+        githubTokenHint = "আপনার রিপো Private হলে GitHub Settings থেকে Public করুন, অথবা এখানে টোকেন দিন।",
+        githubTokenSavedBadge = "টোকেন সেভ আছে"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

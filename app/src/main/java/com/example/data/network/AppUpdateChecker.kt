@@ -35,34 +35,43 @@ class AppUpdateChecker {
     suspend fun checkForUpdate(
         repoInput: String,
         currentVersionCode: Int,
-        currentVersionName: String
+        currentVersionName: String,
+        githubToken: String = ""
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val ownerRepo = parseGithubOwnerRepo(repoInput)
             ?: return@withContext UpdateCheckResult.Error(
-                "Enter a valid GitHub repo (e.g. username/repo or https://github.com/username/repo)."
+                "Enter a valid GitHub repo (e.g. tohid2025-cell/Jarves)."
             )
+
+        val token = githubToken.trim()
 
         try {
             // 1. Check GitHub Releases first if the user created a Release with an APK asset
-            val releaseResult = checkLatestRelease(ownerRepo, currentVersionName)
+            val releaseResult = checkLatestRelease(ownerRepo, currentVersionName, token)
             if (releaseResult != null) {
                 return@withContext releaseResult
             }
 
-            // 2. Otherwise inspect default branch's app/build.gradle.kts & apk/Jarvis.apk
-            val defaultBranch = fetchDefaultBranch(ownerRepo) ?: "main"
-            val rawGradleUrl =
-                "https://raw.githubusercontent.com/$ownerRepo/$defaultBranch/app/build.gradle.kts"
-            val gradleText = fetchText(rawGradleUrl)
+            // 2. Inspect repo metadata & app/build.gradle.kts via GitHub Contents API (works for public & private w/ token)
+            val repoInfo = fetchRepoInfo(ownerRepo, token)
+            if (repoInfo == null) {
+                return@withContext UpdateCheckResult.Error(
+                    "Repo '$ownerRepo' is Private or unreachable. Make it Public in GitHub Settings, or paste a GitHub Token below."
+                )
+            }
+
+            val defaultBranch = repoInfo.optString("default_branch").takeIf { it.isNotBlank() } ?: "main"
+            val gradleText = fetchRawFileViaApi(ownerRepo, "app/build.gradle.kts", defaultBranch, token)
                 ?: return@withContext UpdateCheckResult.Error(
-                    "Could not read repository '$ownerRepo'. Make sure it is public and pushed from AI Studio."
+                    "Could not read app/build.gradle.kts from '$ownerRepo'."
                 )
 
             val remoteVersion = parseRemoteVersion(gradleText)
             val remoteCode = remoteVersion.first
             val remoteName = remoteVersion.second ?: "latest"
 
-            val apkDownloadUrl = "https://github.com/$ownerRepo/raw/$defaultBranch/apk/Jarvis.apk"
+            // Raw blob URL with ?raw=true works directly in Chrome using user's active GitHub login (even for Private repos)
+            val apkDownloadUrl = "https://github.com/$ownerRepo/blob/$defaultBranch/apk/Jarvis.apk?raw=true"
 
             if (remoteCode != null && remoteCode > currentVersionCode) {
                 UpdateCheckResult.UpdateAvailable(
@@ -84,15 +93,18 @@ class AppUpdateChecker {
 
     private fun checkLatestRelease(
         ownerRepo: String,
-        currentVersionName: String
+        currentVersionName: String,
+        token: String
     ): UpdateCheckResult? {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url("https://api.github.com/repos/$ownerRepo/releases/latest")
             .addHeader("Accept", "application/vnd.github+json")
             .addHeader("User-Agent", "Jarvis-Android-App")
-            .build()
+        if (token.isNotEmpty()) {
+            builder.addHeader("Authorization", "Bearer $token")
+        }
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body?.string().orEmpty()
             if (body.isBlank()) return null
@@ -126,32 +138,42 @@ class AppUpdateChecker {
         }
     }
 
-    private fun fetchDefaultBranch(ownerRepo: String): String? {
-        val request = Request.Builder()
+    private fun fetchRepoInfo(ownerRepo: String, token: String): JSONObject? {
+        val builder = Request.Builder()
             .url("https://api.github.com/repos/$ownerRepo")
             .addHeader("Accept", "application/vnd.github+json")
             .addHeader("User-Agent", "Jarvis-Android-App")
-            .build()
+        if (token.isNotEmpty()) {
+            builder.addHeader("Authorization", "Bearer $token")
+        }
 
         return try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(builder.build()).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val body = response.body?.string().orEmpty()
-                JSONObject(body).optString("default_branch").takeIf { it.isNotBlank() }
+                if (body.isBlank()) null else JSONObject(body)
             }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun fetchText(url: String): String? {
-        val request = Request.Builder()
-            .url(url)
+    private fun fetchRawFileViaApi(
+        ownerRepo: String,
+        path: String,
+        branch: String,
+        token: String
+    ): String? {
+        val builder = Request.Builder()
+            .url("https://api.github.com/repos/$ownerRepo/contents/$path?ref=$branch")
+            .addHeader("Accept", "application/vnd.github.raw+json")
             .addHeader("User-Agent", "Jarvis-Android-App")
-            .build()
+        if (token.isNotEmpty()) {
+            builder.addHeader("Authorization", "Bearer $token")
+        }
 
         return try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(builder.build()).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             }
         } catch (_: Exception) {

@@ -38,6 +38,7 @@ data class JarvisUiState(
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
     val githubRepo: String = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
+    val githubTokenMask: String = "",
     val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
     val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
     val memoryNotes: List<MemoryNoteEntity> = emptyList(),
@@ -68,6 +69,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
         val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
+        val githubTokenMask: String = "",
         val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
         val partialTranscript: String = "",
         val audioAmplitude: Float = 0f,
@@ -92,6 +94,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             useGeminiLive = prefs.useGeminiLive,
             autoSpeakReplies = prefs.autoSpeakReplies,
             githubRepo = prefs.githubRepo,
+            githubTokenMask = runtime.githubTokenMask,
             hasKeyByProvider = runtime.hasKeyByProvider,
             maskedKeysByProvider = runtime.maskedKeysByProvider,
             memoryNotes = notes,
@@ -108,7 +111,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = JarvisUiState(
             hasKeyByProvider = runtimeState.value.hasKeyByProvider,
-            maskedKeysByProvider = runtimeState.value.maskedKeysByProvider
+            maskedKeysByProvider = runtimeState.value.maskedKeysByProvider,
+            githubTokenMask = runtimeState.value.githubTokenMask
         )
     )
 
@@ -235,7 +239,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private fun loadInitialKeyMetadata(): RuntimeState {
         return RuntimeState(
             hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
-            maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) }
+            maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
+            githubTokenMask = keyVault.getGithubTokenMask()
         )
     }
 
@@ -243,7 +248,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         runtimeState.update {
             it.copy(
                 hasKeyByProvider = AiProvider.entries.associateWith { p -> keyVault.hasApiKey(p) },
-                maskedKeysByProvider = AiProvider.entries.associateWith { p -> keyVault.getSavedKeyMask(p) }
+                maskedKeysByProvider = AiProvider.entries.associateWith { p -> keyVault.getSavedKeyMask(p) },
+                githubTokenMask = keyVault.getGithubTokenMask()
             )
         }
     }
@@ -500,15 +506,34 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveGithubToken(token: String) {
+        keyVault.saveGithubToken(token)
+        refreshKeyMetadata()
+        val repo = uiState.value.githubRepo
+        if (repo.isNotBlank()) {
+            checkForUpdates(repo)
+        }
+    }
+
+    fun removeGithubToken() {
+        keyVault.removeGithubToken()
+        refreshKeyMetadata()
+    }
+
     fun checkForUpdates(repoInput: String) {
-        val cleaned = repoInput.trim()
+        val normalized = if (repoInput.trim().equals("tohid2025-cell", ignoreCase = true)) {
+            JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
+        } else {
+            repoInput.trim()
+        }
         viewModelScope.launch {
-            prefsRepo.setGithubRepo(cleaned)
+            prefsRepo.setGithubRepo(normalized)
             runtimeState.update { it.copy(updateCheckResult = UpdateCheckResult.Checking) }
             val result = updateChecker.checkForUpdate(
-                repoInput = cleaned,
+                repoInput = normalized,
                 currentVersionCode = BuildConfig.VERSION_CODE,
-                currentVersionName = BuildConfig.VERSION_NAME
+                currentVersionName = BuildConfig.VERSION_NAME,
+                githubToken = keyVault.getGithubToken()
             )
             runtimeState.update { it.copy(updateCheckResult = result) }
         }

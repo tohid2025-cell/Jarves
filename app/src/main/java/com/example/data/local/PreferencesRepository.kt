@@ -55,7 +55,8 @@ class PreferencesRepository(private val context: Context) {
                     ?: JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
                 useGeminiLive = prefs[useGeminiLiveKey] ?: true,
                 autoSpeakReplies = prefs[autoSpeakKey] ?: true,
-                githubRepo = prefs[githubRepoKey]?.takeIf { it.isNotBlank() }
+                githubRepo = prefs[githubRepoKey]
+                    ?.takeIf { it.isNotBlank() && '/' in it }
                     ?: JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
             )
         }

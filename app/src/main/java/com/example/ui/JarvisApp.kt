@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -35,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -131,6 +135,9 @@ fun JarvisApp(
         }
     }
 
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -153,7 +160,7 @@ fun JarvisApp(
                 }
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isImeVisible) {
                     NavigationBar(
                         containerColor = SurfaceNavy,
                         tonalElevation = 0.dp
@@ -188,6 +195,8 @@ fun JarvisApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             ) {
                 if (useRail) {
                     NavigationRail(
@@ -270,6 +279,8 @@ fun JarvisApp(
                                 onToggleGeminiLive = viewModel::setUseGeminiLive,
                                 onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
                                 onCheckForUpdates = viewModel::checkForUpdates,
+                                onSaveGithubToken = viewModel::saveGithubToken,
+                                onRemoveGithubToken = viewModel::removeGithubToken,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }

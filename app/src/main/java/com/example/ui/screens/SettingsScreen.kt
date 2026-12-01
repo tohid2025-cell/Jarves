@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,17 +58,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.BuildConfig
 import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
@@ -98,6 +106,8 @@ fun SettingsScreen(
     onToggleGeminiLive: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onCheckForUpdates: (String) -> Unit,
+    onSaveGithubToken: (String) -> Unit,
+    onRemoveGithubToken: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -118,6 +128,7 @@ fun SettingsScreen(
     var githubRepoDraft by remember(uiState.githubRepo) {
         mutableStateOf(uiState.githubRepo)
     }
+    var githubTokenDraft by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(activeProvider) {
         keyDraft = ""
@@ -369,6 +380,7 @@ fun SettingsScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewOnKeyboard()
                         .testTag("api_key_input")
                 )
 
@@ -498,6 +510,7 @@ fun SettingsScreen(
                         ),
                         modifier = Modifier
                             .weight(1f)
+                            .bringIntoViewOnKeyboard()
                             .testTag("model_name_input")
                     )
 
@@ -539,6 +552,7 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .bringIntoViewOnKeyboard()
                                 .testTag("custom_base_url_input")
                         )
 
@@ -656,6 +670,7 @@ fun SettingsScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewOnKeyboard()
                         .testTag("github_repo_input")
                 )
 
@@ -776,6 +791,93 @@ fun SettingsScreen(
                     }
                     else -> Unit
                 }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = strings.githubTokenHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+
+                if (uiState.githubTokenMask.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = EmeraldOk.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${strings.githubTokenSavedBadge}: ${uiState.githubTokenMask}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldOk
+                            )
+                            IconButton(
+                                onClick = onRemoveGithubToken,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = strings.clearKey,
+                                    tint = RoseAlert
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = githubTokenDraft,
+                        onValueChange = { githubTokenDraft = it },
+                        label = { Text(strings.githubTokenLabel) },
+                        placeholder = { Text("ghp_...") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CyanPulse,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedContainerColor = SurfaceElevated,
+                            unfocusedContainerColor = SurfaceElevated,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .bringIntoViewOnKeyboard()
+                            .testTag("github_token_input")
+                    )
+
+                    Button(
+                        onClick = {
+                            if (githubTokenDraft.isNotBlank()) {
+                                onSaveGithubToken(githubTokenDraft)
+                                githubTokenDraft = ""
+                            }
+                        },
+                        enabled = githubTokenDraft.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SkyAccent,
+                            contentColor = BgObsidian
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("save_github_token_button")
+                    ) {
+                        Text(strings.save)
+                    }
+                }
             }
 
             // 7. Link to 3-Step Example Guide
@@ -844,4 +946,20 @@ private fun openExternalUrl(
         context.startActivity(intent)
     } catch (_: Exception) {
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.bringIntoViewOnKeyboard(): Modifier = composed {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    this
+        .bringIntoViewRequester(bringIntoViewRequester)
+        .onFocusEvent { focusState ->
+            if (focusState.isFocused) {
+                coroutineScope.launch {
+                    delay(260)
+                    bringIntoViewRequester.bringIntoView()
+                }
+            }
+        }
 }

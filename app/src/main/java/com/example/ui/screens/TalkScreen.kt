@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,15 +75,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -128,10 +134,13 @@ fun TalkScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val strings = AppStrings.forLanguage(uiState.language)
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var draftText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val inputFocusRequester = remember { FocusRequester() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -143,9 +152,19 @@ fun TalkScreen(
         }
     }
 
-    LaunchedEffect(uiState.chatMessages.size) {
+    LaunchedEffect(uiState.chatMessages.size, isImeVisible) {
         if (uiState.chatMessages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.chatMessages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(showTextInput) {
+        if (showTextInput) {
+            kotlinx.coroutines.delay(120)
+            try {
+                inputFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -412,8 +431,8 @@ fun TalkScreen(
                 }
             }
 
-            // Missing API key setup prompt
-            if (!uiState.hasActiveKey) {
+            // Missing API key setup prompt (hidden while typing so keyboard never covers input)
+            if (!uiState.hasActiveKey && !isImeVisible) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
@@ -644,6 +663,7 @@ fun TalkScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .focusRequester(inputFocusRequester)
                                 .testTag("chat_text_input")
                         )
                         Surface(
@@ -670,12 +690,13 @@ fun TalkScreen(
                     }
                 }
 
-                // Big Mic Orb Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
+                // Big Mic Orb Row (collapses while keyboard is open so input sits directly above keyboard)
+                AnimatedVisibility(visible = !isImeVisible) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
                     // Keyboard toggle button
                     Surface(
                         onClick = { showTextInput = !showTextInput },
@@ -752,6 +773,7 @@ fun TalkScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

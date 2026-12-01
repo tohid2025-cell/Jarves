@@ -200,16 +200,27 @@ class GeminiLiveClient(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(3200)
 
-        val recorder = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
-            )
-        } catch (_: Exception) {
-            null
+        val recorder = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        ).firstNotNullOfOrNull { source ->
+            try {
+                val candidate = AudioRecord(
+                    source,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    candidate
+                } else {
+                    candidate.release()
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
 
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
