@@ -37,7 +37,7 @@ data class JarvisUiState(
     val customBaseUrl: String = JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
-    val githubRepo: String = "",
+    val githubRepo: String = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
     val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
     val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
     val memoryNotes: List<MemoryNoteEntity> = emptyList(),

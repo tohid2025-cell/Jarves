@@ -23,10 +23,11 @@ data class JarvisPreferencesSnapshot(
     val customBaseUrl: String = DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
-    val githubRepo: String = ""
+    val githubRepo: String = DEFAULT_GITHUB_REPO
 ) {
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
+        const val DEFAULT_GITHUB_REPO = "tohid2025-cell/Jarves"
     }
 }
 
@@ -54,7 +55,8 @@ class PreferencesRepository(private val context: Context) {
                     ?: JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
                 useGeminiLive = prefs[useGeminiLiveKey] ?: true,
                 autoSpeakReplies = prefs[autoSpeakKey] ?: true,
-                githubRepo = prefs[githubRepoKey].orEmpty()
+                githubRepo = prefs[githubRepoKey]?.takeIf { it.isNotBlank() }
+                    ?: JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
             )
         }
 
