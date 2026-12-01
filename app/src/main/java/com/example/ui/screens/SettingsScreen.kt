@@ -107,6 +107,7 @@ fun SettingsScreen(
     onToggleAutoSpeak: (Boolean) -> Unit,
     onCheckForUpdates: () -> Unit,
     onConsumePendingUpdateDownload: () -> Unit,
+    onRunDiagnostics: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -773,7 +774,84 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Link to 3-Step Example Guide
+            // 7. Connection & Voice Diagnostics
+            SettingsSectionCard(title = strings.diagnosticsSection) {
+                if (uiState.networkLabel.isNotBlank()) {
+                    Text(
+                        text = "Network: ${uiState.networkLabel}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyanPulse
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                OutlinedButton(
+                    onClick = onRunDiagnostics,
+                    enabled = !uiState.isRunningDiagnostics,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        CyanPulse.copy(alpha = 0.6f)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("test_connection_button")
+                ) {
+                    if (uiState.isRunningDiagnostics) {
+                        CircularProgressIndicator(
+                            color = CyanPulse,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.runningDiagnostics, color = CyanPulse)
+                    } else {
+                        Text(strings.runDiagnosticsButton, color = CyanPulse)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (uiState.diagnosticLogs.isEmpty()) {
+                            Text(
+                                text = strings.noDiagnosticsYet,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        } else {
+                            uiState.diagnosticLogs.takeLast(8).reversed().forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (line.contains("error", ignoreCase = true) ||
+                                        line.contains("fail", ignoreCase = true) ||
+                                        line.contains("closed", ignoreCase = true) ||
+                                        line.contains("timed out", ignoreCase = true)
+                                    ) {
+                                        RoseAlert
+                                    } else if (line.contains("HTTP 200") ||
+                                        line.contains("Live ready")
+                                    ) {
+                                        EmeraldOk
+                                    } else {
+                                        TextSecondary
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Link to 3-Step Example Guide
             OutlinedButton(
                 onClick = onOpenGuide,
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),

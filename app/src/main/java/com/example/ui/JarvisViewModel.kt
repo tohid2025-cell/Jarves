@@ -13,6 +13,7 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
 import com.example.data.network.AppUpdateChecker
+import com.example.data.network.EthernetAwareHttpFactory
 import com.example.data.network.GeminiLiveClient
 import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
@@ -25,10 +26,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class JarvisUiState(
     val activeProvider: AiProvider = AiProvider.GEMINI,
@@ -49,7 +53,11 @@ data class JarvisUiState(
     val statusBanner: String? = null,
     val errorMessage: String? = null,
     val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
-    val pendingUpdateDownloadUrl: String? = null
+    val pendingUpdateDownloadUrl: String? = null,
+    val liveStatusDetail: String = "",
+    val diagnosticLogs: List<String> = emptyList(),
+    val isRunningDiagnostics: Boolean = false,
+    val networkLabel: String = ""
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -77,7 +85,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val statusBanner: String? = null,
         val errorMessage: String? = null,
         val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle,
-        val pendingUpdateDownloadUrl: String? = null
+        val pendingUpdateDownloadUrl: String? = null,
+        val liveStatusDetail: String = "",
+        val diagnosticLogs: List<String> = emptyList(),
+        val isRunningDiagnostics: Boolean = false,
+        val networkLabel: String = ""
     )
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
@@ -107,7 +119,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             statusBanner = runtime.statusBanner,
             errorMessage = runtime.errorMessage,
             updateCheckResult = runtime.updateCheckResult,
-            pendingUpdateDownloadUrl = runtime.pendingUpdateDownloadUrl
+            pendingUpdateDownloadUrl = runtime.pendingUpdateDownloadUrl,
+            liveStatusDetail = runtime.liveStatusDetail,
+            diagnosticLogs = runtime.diagnosticLogs,
+            isRunningDiagnostics = runtime.isRunningDiagnostics,
+            networkLabel = runtime.networkLabel
         )
     }.stateIn(
         scope = viewModelScope,
@@ -115,12 +131,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = JarvisUiState(
             hasKeyByProvider = runtimeState.value.hasKeyByProvider,
             maskedKeysByProvider = runtimeState.value.maskedKeysByProvider,
-            githubTokenMask = runtimeState.value.githubTokenMask
+            githubTokenMask = runtimeState.value.githubTokenMask,
+            networkLabel = runtimeState.value.networkLabel
         )
     )
 
     init {
+        appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
         checkForUpdates(autoDownloadIfAvailable = false)
+    }
+
+    private fun appendDiagnostic(message: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val entry = "[$time] $message"
+        runtimeState.update { state ->
+            val updated = (state.diagnosticLogs + entry).takeLast(14)
+            state.copy(
+                diagnosticLogs = updated,
+                liveStatusDetail = message,
+                networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(getApplication())
+            )
+        }
     }
 
     private val voiceController = VoiceController(
@@ -142,6 +173,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update { it.copy(audioAmplitude = amp) }
         },
         onRecognitionError = { message ->
+            appendDiagnostic("Speech error: $message")
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.IDLE,
@@ -223,6 +255,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onFallbackToRest = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
                 val lang = uiState.value.language
+                appendDiagnostic("Fallback: $reason")
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LISTENING,
@@ -232,6 +265,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 voiceController.startListening(lang)
             }
+        },
+        onDiagnosticEvent = { event ->
+            viewModelScope.launch(Dispatchers.Main) {
+                appendDiagnostic(event)
+            }
         }
     )
 
@@ -239,7 +277,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         return RuntimeState(
             hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
             maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
-            githubTokenMask = keyVault.getGithubTokenMask()
+            githubTokenMask = keyVault.getGithubTokenMask(),
+            networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(getApplication())
         )
     }
 
@@ -530,6 +569,41 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun consumePendingUpdateDownload() {
         runtimeState.update { it.copy(pendingUpdateDownloadUrl = null) }
+    }
+
+    fun runDiagnostics() {
+        if (runtimeState.value.isRunningDiagnostics) return
+        viewModelScope.launch {
+            runtimeState.update { it.copy(isRunningDiagnostics = true) }
+            val app = getApplication<Application>()
+            val netName = EthernetAwareHttpFactory.describeActiveNetwork(app)
+            appendDiagnostic("Network: $netName")
+
+            val speechOk = voiceController.isSpeechRecognitionAvailable()
+            appendDiagnostic("Device SpeechRecognizer: ${if (speechOk) "Available" else "Not installed"}")
+
+            val githubProbe = withContext(Dispatchers.IO) {
+                EthernetAwareHttpFactory.probeUrl(
+                    app,
+                    "https://raw.githubusercontent.com/${JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO}/main/app/build.gradle.kts"
+                )
+            }
+            appendDiagnostic("GitHub CDN: $githubProbe")
+
+            val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
+            if (geminiKey.isBlank()) {
+                appendDiagnostic("Gemini Key: Not saved yet")
+            } else {
+                val geminiProbe = withContext(Dispatchers.IO) {
+                    EthernetAwareHttpFactory.probeUrl(
+                        app,
+                        "https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey.trim()}"
+                    )
+                }
+                appendDiagnostic("Gemini API check: $geminiProbe")
+            }
+            runtimeState.update { it.copy(isRunningDiagnostics = false) }
+        }
     }
 
     fun addMemoryNote(content: String) {

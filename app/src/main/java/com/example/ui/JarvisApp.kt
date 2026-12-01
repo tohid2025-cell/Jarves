@@ -280,6 +280,7 @@ fun JarvisApp(
                                 onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
                                 onCheckForUpdates = { viewModel.checkForUpdates(autoDownloadIfAvailable = true) },
                                 onConsumePendingUpdateDownload = viewModel::consumePendingUpdateDownload,
+                                onRunDiagnostics = viewModel::runDiagnostics,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }

@@ -12,29 +12,33 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /**
  * Bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
- * Streams 16kHz PCM16 microphone audio up and plays 24kHz PCM16 voice replies down,
- * while emitting input/output transcripts for Room persistence and memory extraction.
+ * Handles both UTF-8 text frames and binary ByteString JSON frames (which Gemini Live uses),
+ * includes a setup watchdog timeout so the UI never hangs on "Connecting...",
+ * and emits real-time diagnostic logs for troubleshooting.
  */
 class GeminiLiveClient(
-    context: Context? = null,
+    private val context: Context? = null,
     private val onSetupReady: () -> Unit,
     private val onUserTranscript: (String) -> Unit,
     private val onAssistantTurnComplete: (String) -> Unit,
     private val onAmplitudeChanged: (Float) -> Unit,
     private val onSessionEnded: () -> Unit,
-    private val onFallbackToRest: (String) -> Unit
+    private val onFallbackToRest: (String) -> Unit,
+    private val onDiagnosticEvent: (String) -> Unit = {}
 ) {
 
     private val client = EthernetAwareHttpFactory.createBuilder(
         context = context,
-        connectTimeoutSeconds = 15,
+        connectTimeoutSeconds = 12,
         readTimeoutSeconds = 0
     ).build()
 
@@ -44,6 +48,8 @@ class GeminiLiveClient(
     private var isRunning = false
     @Volatile
     private var setupCompleted = false
+
+    private val sessionSeq = AtomicInteger(0)
 
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -59,10 +65,12 @@ class GeminiLiveClient(
     ) {
         stopSession(notifyEnded = false)
         if (apiKey.isBlank()) {
+            onDiagnosticEvent("Aborted: Missing Gemini API key")
             onFallbackToRest("Missing Gemini API key.")
             return
         }
 
+        val currentSessionId = sessionSeq.incrementAndGet()
         val liveModel = resolveLiveModel(preferredModel)
         val wsUrl =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${apiKey.trim()}"
@@ -72,9 +80,34 @@ class GeminiLiveClient(
         pendingInputTranscript.clear()
         pendingOutputTranscript.clear()
 
+        val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
+        onDiagnosticEvent("Opening Live WS ($liveModel) via $netName")
+
+        // Watchdog so UI never stays stuck on "Connecting Gemini Live..."
+        thread(start = true, isDaemon = true, name = "GeminiLiveWatchdog") {
+            try {
+                Thread.sleep(12_000)
+                if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
+                    onDiagnosticEvent("Live setup timed out after 12s -> fallback to Speech")
+                    cleanupAudio()
+                    isRunning = false
+                    try {
+                        webSocket?.cancel()
+                    } catch (_: Exception) {
+                    }
+                    webSocket = null
+                    onFallbackToRest("Gemini Live timed out (12s) — switched to Speech + Gemini.")
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
+
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (sessionSeq.get() != currentSessionId) return
+                onDiagnosticEvent("WS connected (HTTP ${response.code}), sending setup...")
+
                 val setupPayload = JSONObject().put(
                     "setup",
                     JSONObject()
@@ -100,26 +133,40 @@ class GeminiLiveClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (sessionSeq.get() != currentSessionId) return
                 handleServerMessage(text)
             }
 
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (sessionSeq.get() != currentSessionId) return
+                // Gemini Live API sends JSON payloads inside binary WebSocket frames!
+                handleServerMessage(bytes.utf8())
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
                 cleanupAudio()
                 isRunning = false
+                val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
+                onDiagnosticEvent("WS closed$detail")
                 if (!wasSetup) {
-                    onFallbackToRest("Using Speech + Gemini voice mode.")
+                    onFallbackToRest("Live closed$detail — using Speech + Gemini.")
                 } else {
                     onSessionEnded()
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
                 cleanupAudio()
                 isRunning = false
+                val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
+                val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
+                onDiagnosticEvent("WS failure: $errMsg")
                 if (!wasSetup) {
-                    onFallbackToRest("Switched to Speech + Gemini voice mode.")
+                    onFallbackToRest("Live failed ($errMsg) — using Speech + Gemini.")
                 } else {
                     onSessionEnded()
                 }
@@ -130,8 +177,22 @@ class GeminiLiveClient(
     private fun handleServerMessage(raw: String) {
         try {
             val json = JSONObject(raw)
+
+            val errorObj = json.optJSONObject("error")
+            if (errorObj != null) {
+                val errCode = errorObj.optInt("code", -1)
+                val errMsg = errorObj.optString("message", "Unknown Gemini Live error")
+                onDiagnosticEvent("Gemini Live error $errCode: $errMsg")
+                if (!setupCompleted) {
+                    stopSession(notifyEnded = false)
+                    onFallbackToRest("Gemini Live error ($errCode): $errMsg")
+                }
+                return
+            }
+
             if (json.has("setupComplete")) {
                 setupCompleted = true
+                onDiagnosticEvent("Live ready! Starting 16kHz mic & 24kHz speaker")
                 initAudioPlayback()
                 startAudioCapture()
                 onSetupReady()
@@ -187,8 +248,8 @@ class GeminiLiveClient(
                     onAssistantTurnComplete(reply)
                 }
             }
-        } catch (_: Exception) {
-            // Ignore malformed incremental frames
+        } catch (e: Exception) {
+            onDiagnosticEvent("Frame parse note: ${e.message}")
         }
     }
 
@@ -226,6 +287,7 @@ class GeminiLiveClient(
 
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder?.release()
+            onDiagnosticEvent("AudioRecord init failed on device")
             stopSession(notifyEnded = false)
             onFallbackToRest("Microphone stream unavailable; using speech recognition.")
             return
@@ -312,6 +374,7 @@ class GeminiLiveClient(
     }
 
     fun stopSession(notifyEnded: Boolean = true) {
+        sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
         try {

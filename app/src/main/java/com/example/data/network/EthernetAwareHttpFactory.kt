@@ -44,6 +44,44 @@ object EthernetAwareHttpFactory {
         return builder
     }
 
+    fun describeActiveNetwork(context: Context?): String {
+        val cm = context?.applicationContext
+            ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "Unknown"
+        val net = findBestNetwork(cm) ?: return "Offline / No active route"
+        val caps = cm.getNetworkCapabilities(net) ?: return "Connected (Unknown)"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "USB Ethernet (LAN)"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            else -> "Connected"
+        }
+    }
+
+    fun probeUrl(context: Context?, url: String): String {
+        val client = createBuilder(
+            context = context,
+            connectTimeoutSeconds = 8,
+            readTimeoutSeconds = 8,
+            writeTimeoutSeconds = 8
+        ).build()
+        val req = okhttp3.Request.Builder()
+            .url(url)
+            .addHeader("User-Agent", "Jarvis-Android-App")
+            .get()
+            .build()
+        val start = System.currentTimeMillis()
+        return try {
+            client.newCall(req).execute().use { resp ->
+                val ms = System.currentTimeMillis() - start
+                "HTTP ${resp.code} (${ms}ms)"
+            }
+        } catch (e: Exception) {
+            "${e.javaClass.simpleName}: ${e.message ?: "Failed"}"
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun findBestNetwork(cm: ConnectivityManager): Network? {
         return try {

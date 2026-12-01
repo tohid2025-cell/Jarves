@@ -88,7 +88,11 @@ data class JarvisStrings(
     val upToDateTitle: String,
     val githubTokenLabel: String,
     val githubTokenHint: String,
-    val githubTokenSavedBadge: String
+    val githubTokenSavedBadge: String,
+    val diagnosticsSection: String,
+    val runDiagnosticsButton: String,
+    val runningDiagnostics: String,
+    val noDiagnosticsYet: String
 )
 
 object AppStrings {
@@ -178,7 +182,11 @@ object AppStrings {
         upToDateTitle = "You are on the latest version (v%s)",
         githubTokenLabel = "GitHub Token",
         githubTokenHint = "Token saved",
-        githubTokenSavedBadge = "Token Saved"
+        githubTokenSavedBadge = "Token Saved",
+        diagnosticsSection = "Connection & Voice Diagnostics",
+        runDiagnosticsButton = "Test Connection & Voice",
+        runningDiagnostics = "Testing...",
+        noDiagnosticsYet = "Tap Test Connection to verify internet, Gemini API, and update access."
     )
 
     private val bengali = JarvisStrings(
@@ -267,7 +275,11 @@ object AppStrings {
         upToDateTitle = "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v%s)",
         githubTokenLabel = "GitHub টোকেন",
         githubTokenHint = "টোকেন সেভ আছে",
-        githubTokenSavedBadge = "টোকেন সেভ আছে"
+        githubTokenSavedBadge = "টোকেন সেভ আছে",
+        diagnosticsSection = "নেটওয়ার্ক ও ভয়েস ডায়াগনস্টিক",
+        runDiagnosticsButton = "কানেকশন ও ভয়েস টেস্ট করুন",
+        runningDiagnostics = "টেস্ট হচ্ছে...",
+        noDiagnosticsYet = "কেন কাজ করছে না দেখতে টেস্ট বাটনে চাপ দিন — এখানে লাইভ কারণ দেখাবে।"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

@@ -94,6 +94,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.data.local.ChatMessageEntity
 import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
@@ -221,11 +222,32 @@ fun TalkScreen(
                         )
                     }
                     Column {
-                        Text(
-                            text = strings.appTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.appTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CyanPulse.copy(alpha = 0.16f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    CyanPulse.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.testTag("header_version_badge")
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanPulse,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = "${uiState.activeProvider.displayName} • ${uiState.activeModel}",
                             style = MaterialTheme.typography.labelMedium,
@@ -620,6 +642,18 @@ fun TalkScreen(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (uiState.voiceState == VoiceSessionState.LIVE_CONNECTING &&
+                    uiState.liveStatusDetail.isNotBlank()
+                ) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = uiState.liveStatusDetail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 Spacer(Modifier.height(10.dp))
 
