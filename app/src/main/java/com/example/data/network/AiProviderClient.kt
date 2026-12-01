@@ -11,12 +11,14 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 
 class AiProviderClient(context: Context? = null) {
 
     private val client: OkHttpClient = EthernetAwareHttpFactory.createBuilder(
         context = context,
-        connectTimeoutSeconds = 20,
+        connectTimeoutSeconds = 15,
         readTimeoutSeconds = 60,
         writeTimeoutSeconds = 30
     ).build()
@@ -32,7 +34,9 @@ class AiProviderClient(context: Context? = null) {
         recentHistory: List<ChatMessageEntity>,
         userMessage: String,
         imageBase64: String? = null,
-        imageMimeType: String = "image/jpeg"
+        imageMimeType: String = "image/jpeg",
+        onPartialText: ((String) -> Unit)? = null,
+        onSentenceReady: ((sentence: String, isFirstSentence: Boolean) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
@@ -41,37 +45,51 @@ class AiProviderClient(context: Context? = null) {
         }
         try {
             when (provider) {
-                AiProvider.GEMINI -> callGemini(
+                AiProvider.GEMINI -> callGeminiStreaming(
                     apiKey = apiKey.trim(),
                     model = model.trim().ifEmpty { provider.defaultModel },
                     systemPrompt = systemPrompt,
                     recentHistory = recentHistory,
                     userMessage = userMessage,
                     imageBase64 = imageBase64,
-                    imageMimeType = imageMimeType
+                    imageMimeType = imageMimeType,
+                    onPartialText = onPartialText,
+                    onSentenceReady = onSentenceReady
                 )
-                AiProvider.CLAUDE -> callClaude(
+                AiProvider.CLAUDE -> callClaudeStreaming(
                     apiKey = apiKey.trim(),
                     model = model.trim().ifEmpty { provider.defaultModel },
                     systemPrompt = systemPrompt,
                     recentHistory = recentHistory,
-                    userMessage = userMessage
+                    userMessage = userMessage,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    onPartialText = onPartialText,
+                    onSentenceReady = onSentenceReady
                 )
-                AiProvider.OPENAI -> callOpenAiCompatible(
+                AiProvider.OPENAI -> callOpenAiCompatibleStreaming(
                     baseUrl = "https://api.openai.com/v1",
                     apiKey = apiKey.trim(),
                     model = model.trim().ifEmpty { provider.defaultModel },
                     systemPrompt = systemPrompt,
                     recentHistory = recentHistory,
-                    userMessage = userMessage
+                    userMessage = userMessage,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    onPartialText = onPartialText,
+                    onSentenceReady = onSentenceReady
                 )
-                AiProvider.CUSTOM -> callOpenAiCompatible(
+                AiProvider.CUSTOM -> callOpenAiCompatibleStreaming(
                     baseUrl = customBaseUrl.trim(),
                     apiKey = apiKey.trim(),
                     model = model.trim().ifEmpty { provider.defaultModel },
                     systemPrompt = systemPrompt,
                     recentHistory = recentHistory,
-                    userMessage = userMessage
+                    userMessage = userMessage,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    onPartialText = onPartialText,
+                    onSentenceReady = onSentenceReady
                 )
             }
         } catch (e: Exception) {
@@ -79,17 +97,20 @@ class AiProviderClient(context: Context? = null) {
         }
     }
 
-    private fun callGemini(
+    private fun callGeminiStreaming(
         apiKey: String,
         model: String,
         systemPrompt: String,
         recentHistory: List<ChatMessageEntity>,
         userMessage: String,
-        imageBase64: String? = null,
-        imageMimeType: String = "image/jpeg"
+        imageBase64: String?,
+        imageMimeType: String,
+        onPartialText: ((String) -> Unit)?,
+        onSentenceReady: ((String, Boolean) -> Unit)?
     ): Result<String> {
         val cleanModel = model.removePrefix("models/")
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+        val url =
+            "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:streamGenerateContent?alt=sse"
 
         val turns = buildMergedAlternatingTurns(recentHistory, userMessage)
         val contentsArray = JSONArray()
@@ -107,10 +128,11 @@ class AiProviderClient(context: Context? = null) {
                     )
                 )
             }
-            val obj = JSONObject()
-                .put("role", geminiRole)
-                .put("parts", parts)
-            contentsArray.put(obj)
+            contentsArray.put(
+                JSONObject()
+                    .put("role", geminiRole)
+                    .put("parts", parts)
+            )
         }
 
         val genConfig = JSONObject().put("temperature", 0.7)
@@ -132,30 +154,47 @@ class AiProviderClient(context: Context? = null) {
             .url(url)
             .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "text/event-stream")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
 
         client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return Result.failure(Exception(parseApiError(response.code, raw, "Gemini")))
+                val rawErr = response.body?.string().orEmpty()
+                return Result.failure(Exception(parseApiError(response.code, rawErr, "Gemini")))
             }
-            val json = JSONObject(raw)
-            val candidates = json.optJSONArray("candidates")
-            val firstCandidate = candidates?.optJSONObject(0)
-            val content = firstCandidate?.optJSONObject("content")
-            val parts = content?.optJSONArray("parts")
-            val textBuilder = StringBuilder()
-            if (parts != null) {
-                for (i in 0 until parts.length()) {
-                    val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
-                    if (partText.isNotEmpty()) {
-                        if (textBuilder.isNotEmpty()) textBuilder.append("\n")
-                        textBuilder.append(partText)
+
+            val contentType = response.header("Content-Type").orEmpty()
+            val body = response.body ?: return Result.failure(Exception("Gemini returned empty body."))
+            if (!contentType.contains("event-stream", ignoreCase = true)) {
+                val raw = body.string()
+                val text = extractGeminiTextFromJson(raw)
+                if (text.isNotEmpty()) {
+                    onPartialText?.invoke(text)
+                    onSentenceReady?.invoke(text, true)
+                    return Result.success(text)
+                }
+                return Result.failure(Exception("Gemini returned an empty response."))
+            }
+
+            val fullBuilder = StringBuilder()
+            val sentenceSplitter = SentenceStreamSplitter(onSentenceReady)
+            BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    val chunk = extractGeminiTextFromJson(data)
+                    if (chunk.isNotEmpty()) {
+                        fullBuilder.append(chunk)
+                        onPartialText?.invoke(fullBuilder.toString())
+                        sentenceSplitter.append(chunk)
                     }
                 }
             }
-            val reply = textBuilder.toString().trim()
+            sentenceSplitter.flush()
+            val reply = fullBuilder.toString().trim()
             return if (reply.isNotEmpty()) {
                 Result.success(reply)
             } else {
@@ -164,27 +203,64 @@ class AiProviderClient(context: Context? = null) {
         }
     }
 
-    private fun callClaude(
+    private fun extractGeminiTextFromJson(raw: String): String {
+        return try {
+            val json = JSONObject(raw)
+            val candidates = json.optJSONArray("candidates") ?: return ""
+            val parts = candidates.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val t = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (t.isNotEmpty()) sb.append(t)
+            }
+            sb.toString()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun callClaudeStreaming(
         apiKey: String,
         model: String,
         systemPrompt: String,
         recentHistory: List<ChatMessageEntity>,
-        userMessage: String
+        userMessage: String,
+        imageBase64: String?,
+        imageMimeType: String,
+        onPartialText: ((String) -> Unit)?,
+        onSentenceReady: ((String, Boolean) -> Unit)?
     ): Result<String> {
         val url = "https://api.anthropic.com/v1/messages"
         val turns = buildMergedAlternatingTurns(recentHistory, userMessage)
         val messagesArray = JSONArray()
-        for ((role, text) in turns) {
-            messagesArray.put(
-                JSONObject()
-                    .put("role", role)
-                    .put("content", text)
-            )
+        for ((index, turn) in turns.withIndex()) {
+            val (role, text) = turn
+            if (index == turns.lastIndex && role == "user" && !imageBase64.isNullOrBlank()) {
+                val contentArr = JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put(
+                                "source",
+                                JSONObject()
+                                    .put("type", "base64")
+                                    .put("media_type", imageMimeType)
+                                    .put("data", imageBase64)
+                            )
+                    )
+                    .put(JSONObject().put("type", "text").put("text", text))
+                messagesArray.put(JSONObject().put("role", role).put("content", contentArr))
+            } else {
+                messagesArray.put(JSONObject().put("role", role).put("content", text))
+            }
         }
 
         val bodyJson = JSONObject()
             .put("model", model)
             .put("max_tokens", 1024)
+            .put("stream", true)
             .put("system", systemPrompt)
             .put("messages", messagesArray)
 
@@ -193,30 +269,53 @@ class AiProviderClient(context: Context? = null) {
             .addHeader("x-api-key", apiKey)
             .addHeader("anthropic-version", "2023-06-01")
             .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "text/event-stream")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
 
         client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return Result.failure(Exception(parseApiError(response.code, raw, "Claude")))
+                val rawErr = response.body?.string().orEmpty()
+                return Result.failure(Exception(parseApiError(response.code, rawErr, "Claude")))
             }
-            val json = JSONObject(raw)
-            val contentArray = json.optJSONArray("content")
-            val replyBuilder = StringBuilder()
-            if (contentArray != null) {
-                for (i in 0 until contentArray.length()) {
-                    val item = contentArray.optJSONObject(i)
-                    if (item?.optString("type") == "text") {
-                        val text = item.optString("text")
-                        if (text.isNotEmpty()) {
-                            if (replyBuilder.isNotEmpty()) replyBuilder.append("\n")
-                            replyBuilder.append(text)
+
+            val contentType = response.header("Content-Type").orEmpty()
+            val body = response.body ?: return Result.failure(Exception("Claude returned empty body."))
+            if (!contentType.contains("event-stream", ignoreCase = true)) {
+                val raw = body.string()
+                val text = extractClaudeFullJson(raw)
+                if (text.isNotEmpty()) {
+                    onPartialText?.invoke(text)
+                    onSentenceReady?.invoke(text, true)
+                    return Result.success(text)
+                }
+                return Result.failure(Exception("Claude returned an empty response."))
+            }
+
+            val fullBuilder = StringBuilder()
+            val sentenceSplitter = SentenceStreamSplitter(onSentenceReady)
+            BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    try {
+                        val json = JSONObject(data)
+                        if (json.optString("type") == "content_block_delta") {
+                            val deltaText = json.optJSONObject("delta")?.optString("text").orEmpty()
+                            if (deltaText.isNotEmpty()) {
+                                fullBuilder.append(deltaText)
+                                onPartialText?.invoke(fullBuilder.toString())
+                                sentenceSplitter.append(deltaText)
+                            }
                         }
+                    } catch (_: Exception) {
                     }
                 }
             }
-            val reply = replyBuilder.toString().trim()
+            sentenceSplitter.flush()
+            val reply = fullBuilder.toString().trim()
             return if (reply.isNotEmpty()) {
                 Result.success(reply)
             } else {
@@ -225,13 +324,38 @@ class AiProviderClient(context: Context? = null) {
         }
     }
 
-    private fun callOpenAiCompatible(
+    private fun extractClaudeFullJson(raw: String): String {
+        return try {
+            val json = JSONObject(raw)
+            val contentArray = json.optJSONArray("content") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until contentArray.length()) {
+                val item = contentArray.optJSONObject(i)
+                if (item?.optString("type") == "text") {
+                    val t = item.optString("text")
+                    if (t.isNotEmpty()) {
+                        if (sb.isNotEmpty()) sb.append("\n")
+                        sb.append(t)
+                    }
+                }
+            }
+            sb.toString().trim()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun callOpenAiCompatibleStreaming(
         baseUrl: String,
         apiKey: String,
         model: String,
         systemPrompt: String,
         recentHistory: List<ChatMessageEntity>,
-        userMessage: String
+        userMessage: String,
+        imageBase64: String?,
+        imageMimeType: String,
+        onPartialText: ((String) -> Unit)?,
+        onSentenceReady: ((String, Boolean) -> Unit)?
     ): Result<String> {
         val normalizedBase = baseUrl.trim().trimEnd('/')
         val endpointUrl = if (normalizedBase.endsWith("/chat/completions")) {
@@ -256,36 +380,159 @@ class AiProviderClient(context: Context? = null) {
                 )
             }
         }
-        messagesArray.put(
-            JSONObject()
-                .put("role", "user")
-                .put("content", userMessage)
-        )
+
+        if (!imageBase64.isNullOrBlank()) {
+            val parts = JSONArray()
+                .put(JSONObject().put("type", "text").put("text", userMessage))
+                .put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put(
+                            "image_url",
+                            JSONObject().put("url", "data:$imageMimeType;base64,$imageBase64")
+                        )
+                )
+            messagesArray.put(JSONObject().put("role", "user").put("content", parts))
+        } else {
+            messagesArray.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("content", userMessage)
+            )
+        }
 
         val bodyJson = JSONObject()
             .put("model", model)
+            .put("stream", true)
             .put("messages", messagesArray)
 
         val request = Request.Builder()
             .url(endpointUrl)
             .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "text/event-stream")
+            .addHeader("HTTP-Referer", "https://github.com/tohid2025-cell/Jarves")
+            .addHeader("X-Title", "Jarvis Android")
             .post(bodyJson.toString().toRequestBody(jsonMediaType))
             .build()
 
         client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                return Result.failure(Exception(parseApiError(response.code, raw, "Provider")))
+                val rawErr = response.body?.string().orEmpty()
+                return Result.failure(Exception(parseApiError(response.code, rawErr, "Provider")))
             }
-            val json = JSONObject(raw)
-            val choices = json.optJSONArray("choices")
-            val message = choices?.optJSONObject(0)?.optJSONObject("message")
-            val reply = message?.optString("content")?.trim().orEmpty()
+
+            val contentType = response.header("Content-Type").orEmpty()
+            val body = response.body ?: return Result.failure(Exception("Provider returned empty body."))
+            if (!contentType.contains("event-stream", ignoreCase = true)) {
+                val raw = body.string()
+                val text = extractOpenAiFullJson(raw)
+                if (text.isNotEmpty()) {
+                    onPartialText?.invoke(text)
+                    onSentenceReady?.invoke(text, true)
+                    return Result.success(text)
+                }
+                return Result.failure(Exception("Provider returned an empty response."))
+            }
+
+            val fullBuilder = StringBuilder()
+            val sentenceSplitter = SentenceStreamSplitter(onSentenceReady)
+            BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    try {
+                        val json = JSONObject(data)
+                        val choices = json.optJSONArray("choices")
+                        val delta = choices?.optJSONObject(0)?.optJSONObject("delta")
+                        val content = delta?.optString("content").orEmpty()
+                        if (content.isNotEmpty()) {
+                            fullBuilder.append(content)
+                            onPartialText?.invoke(fullBuilder.toString())
+                            sentenceSplitter.append(content)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            sentenceSplitter.flush()
+            val reply = fullBuilder.toString().trim()
             return if (reply.isNotEmpty()) {
                 Result.success(reply)
             } else {
                 Result.failure(Exception("Provider returned an empty response."))
+            }
+        }
+    }
+
+    private fun extractOpenAiFullJson(raw: String): String {
+        return try {
+            val json = JSONObject(raw)
+            val choices = json.optJSONArray("choices")
+            val message = choices?.optJSONObject(0)?.optJSONObject("message")
+            message?.optString("content")?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private class SentenceStreamSplitter(
+        private val onSentenceReady: ((String, Boolean) -> Unit)?
+    ) {
+        private val buffer = StringBuilder()
+        private var emittedAny = false
+
+        fun append(delta: String) {
+            if (onSentenceReady == null || delta.isEmpty()) return
+            buffer.append(delta)
+            drainCompleteSentences()
+        }
+
+        private fun drainCompleteSentences() {
+            while (true) {
+                val text = buffer.toString()
+                val splitIdx = findSplitIndex(text)
+                if (splitIdx < 0) break
+                val sentence = text.substring(0, splitIdx + 1).trim()
+                buffer.delete(0, splitIdx + 1)
+                if (sentence.isNotEmpty()) {
+                    val isFirst = !emittedAny
+                    emittedAny = true
+                    onSentenceReady?.invoke(sentence, isFirst)
+                }
+            }
+        }
+
+        private fun findSplitIndex(text: String): Int {
+            for (i in text.indices) {
+                val c = text[i]
+                if ((c == '।' || c == '?' || c == '!' || c == '\n') && i >= 6) {
+                    return i
+                }
+                if (c == '.' && i >= 12) {
+                    val next = text.getOrNull(i + 1)
+                    if (next == null || next.isWhitespace()) {
+                        return i
+                    }
+                }
+            }
+            if (!emittedAny && text.length >= 90) {
+                val spaceIdx = text.lastIndexOf(' ')
+                if (spaceIdx >= 40) return spaceIdx
+            }
+            return -1
+        }
+
+        fun flush() {
+            if (onSentenceReady == null) return
+            val remaining = buffer.toString().trim()
+            buffer.clear()
+            if (remaining.isNotEmpty()) {
+                val isFirst = !emittedAny
+                emittedAny = true
+                onSentenceReady.invoke(remaining, isFirst)
             }
         }
     }
@@ -305,7 +552,6 @@ class AiProviderClient(context: Context? = null) {
                 combined.add(role to msg.content)
             }
         }
-        // Ensure first turn is user for strict APIs like Claude
         while (combined.isNotEmpty() && combined.first().first != "user") {
             combined.removeAt(0)
         }

@@ -21,19 +21,27 @@ import javax.net.SocketFactory
  */
 object EthernetAwareHttpFactory {
 
+    private val sharedConnectionPool = okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES)
+
     fun createBuilder(
         context: Context?,
         connectTimeoutSeconds: Long,
         readTimeoutSeconds: Long,
-        writeTimeoutSeconds: Long = 30
+        writeTimeoutSeconds: Long = 30,
+        pingIntervalSeconds: Long = 0
     ): OkHttpClient.Builder {
         val appContext = context?.applicationContext
         val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
         val builder = OkHttpClient.Builder()
+            .connectionPool(sharedConnectionPool)
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
+
+        if (pingIntervalSeconds > 0) {
+            builder.pingInterval(pingIntervalSeconds, TimeUnit.SECONDS)
+        }
 
         if (cm != null) {
             builder

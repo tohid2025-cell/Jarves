@@ -245,6 +245,8 @@ fun JarvisApp(
                                     viewModel.sendMessage(txt, fromVoice = false, imageBase64 = imgB64)
                                 },
                                 onSelectProvider = viewModel::selectProvider,
+                                onSelectCatalogModel = viewModel::selectCatalogModel,
+                                onSaveApiKeyForSlot = viewModel::saveApiKeyForSlot,
                                 onSelectVoice = viewModel::setSelectedVoice,
                                 onToggleCamera = viewModel::setCameraLiveActive,
                                 onFlipCamera = viewModel::toggleFrontCamera,
@@ -281,7 +283,9 @@ fun JarvisApp(
                                 uiState = uiState,
                                 onSelectLanguage = viewModel::setLanguage,
                                 onSelectProvider = viewModel::selectProvider,
+                                onSelectCatalogModel = viewModel::selectCatalogModel,
                                 onSaveApiKey = viewModel::saveApiKey,
+                                onSaveApiKeyForSlot = viewModel::saveApiKeyForSlot,
                                 onRemoveApiKey = viewModel::removeApiKey,
                                 onUpdateModel = viewModel::updateModelForProvider,
                                 onUpdateCustomBaseUrl = viewModel::updateCustomBaseUrl,

@@ -116,9 +116,11 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
+import com.example.ui.components.Top50ModelsDialog
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanDeep
@@ -149,6 +151,8 @@ fun TalkScreen(
     onStopSpeaking: () -> Unit,
     onSendText: (String, String?) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
+    onSelectCatalogModel: (CatalogModel) -> Unit,
+    onSaveApiKeyForSlot: (String, String) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
     onToggleCamera: (Boolean) -> Unit,
     onFlipCamera: () -> Unit,
@@ -171,6 +175,7 @@ fun TalkScreen(
     val strings = AppStrings.forLanguage(uiState.language)
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
+    var showTop50Dialog by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var bookmarkDraft by remember { mutableStateOf("") }
     var draftText by rememberSaveable { mutableStateOf("") }
@@ -230,9 +235,13 @@ fun TalkScreen(
         }
     }
 
-    LaunchedEffect(uiState.chatMessages.size, isImeVisible) {
-        if (uiState.chatMessages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.chatMessages.lastIndex)
+    LaunchedEffect(uiState.chatMessages.size, uiState.streamingReply, isImeVisible) {
+        if (uiState.chatMessages.isNotEmpty() || uiState.streamingReply.isNotBlank()) {
+            val targetIdx = (uiState.chatMessages.size +
+                if (uiState.streamingReply.isNotBlank()) 1 else 0) - 1
+            if (targetIdx >= 0) {
+                listState.animateScrollToItem(targetIdx)
+            }
         }
     }
 
@@ -413,7 +422,7 @@ fun TalkScreen(
                 }
             }
 
-            // Quick Provider & Voice Switcher Row
+            // Quick Provider, Top 50 Models & Voice Switcher Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,6 +430,34 @@ fun TalkScreen(
                     .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    onClick = { showTop50Dialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = CyanPulse.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("quick_50_models_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = strings.top50SectionTitle,
+                            tint = CyanPulse,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "50 Models",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanPulse
+                        )
+                    }
+                }
+
                 Surface(
                     onClick = { showVoicePicker = true },
                     shape = RoundedCornerShape(14.dp),
@@ -451,7 +488,11 @@ fun TalkScreen(
 
                 AiProvider.entries.forEach { provider ->
                     val isSelected = provider == uiState.activeProvider
-                    val hasKey = uiState.hasKeyByProvider[provider] == true
+                    val hasKey = if (isSelected) {
+                        uiState.hasActiveKey
+                    } else {
+                        uiState.hasKeyByProvider[provider] == true
+                    }
                     Surface(
                         onClick = { onSelectProvider(provider) },
                         shape = RoundedCornerShape(14.dp),
@@ -777,7 +818,7 @@ fun TalkScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val url = uiState.activeProvider.officialApiKeyUrl(uiState.customBaseUrl)
+                                    val url = uiState.activePlatform.apiKeyUrl
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
@@ -803,7 +844,7 @@ fun TalkScreen(
                                 Text(
                                     text = String.format(
                                         strings.getOfficialApiKey,
-                                        uiState.activeProvider.displayName
+                                        uiState.activePlatform.websiteName
                                     ),
                                     color = CyanPulse,
                                     maxLines = 1,
@@ -821,7 +862,7 @@ fun TalkScreen(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                if (uiState.chatMessages.isEmpty()) {
+                if (uiState.chatMessages.isEmpty() && uiState.streamingReply.isBlank()) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -878,6 +919,24 @@ fun TalkScreen(
                                 pinContentDescription = strings.pinToMemory,
                                 onPinClick = { onPinMessageToMemory(msg) }
                             )
+                        }
+                        if (uiState.streamingReply.isNotBlank()) {
+                            item(key = "streaming_reply_bubble") {
+                                ChatBubbleItem(
+                                    message = ChatMessageEntity(
+                                        id = -1L,
+                                        role = "assistant",
+                                        content = uiState.streamingReply,
+                                        providerId = uiState.activeProvider.id,
+                                        modelName = uiState.activeModel,
+                                        languageCode = uiState.language.code
+                                    ),
+                                    pinContentDescription = strings.pinToMemory,
+                                    onPinClick = {
+                                        onAddBookmarkNote(uiState.streamingReply)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1405,6 +1464,18 @@ fun TalkScreen(
                     Text(strings.cancel, color = TextPrimary)
                 }
             }
+        )
+    }
+
+    if (showTop50Dialog) {
+        Top50ModelsDialog(
+            uiState = uiState,
+            strings = strings,
+            onSelectModel = { model ->
+                onSelectCatalogModel(model)
+            },
+            onSaveApiKeyForSlot = onSaveApiKeyForSlot,
+            onDismiss = { showTop50Dialog = false }
         )
     }
 }

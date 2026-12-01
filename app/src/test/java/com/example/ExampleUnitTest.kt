@@ -99,13 +99,13 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 12
-              versionName = "2.1"
+              versionCode = 13
+              versionName = "2.2"
             }
             """.trimIndent()
         )
-        assertEquals(12, parsed.first)
-        assertEquals("2.1", parsed.second)
+        assertEquals(13, parsed.first)
+        assertEquals("2.2", parsed.second)
     }
 
     @Test
@@ -117,5 +117,15 @@ class ExampleUnitTest {
             com.example.model.JarvisVoice.PUCK,
             com.example.model.JarvisVoice.fromApiName("unknown")
         )
+    }
+
+    @Test
+    fun top50CatalogContains50ModelsWithWebsitesAndUrls() {
+        val catalog = com.example.model.TopModelsCatalog.top50
+        assertEquals(50, catalog.size)
+        assertEquals((1..50).toList(), catalog.map { it.rank })
+        assertTrue(catalog.all { it.websiteName.isNotBlank() && it.apiKeyUrl.startsWith("https://") })
+        assertEquals("groq", com.example.model.TopModelsCatalog.platformSlotForUrl("https://api.groq.com/openai/v1"))
+        assertEquals("deepseek", com.example.model.TopModelsCatalog.platformSlotForUrl("https://api.deepseek.com/v1"))
     }
 }

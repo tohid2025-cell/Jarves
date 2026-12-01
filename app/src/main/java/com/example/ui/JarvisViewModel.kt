@@ -19,7 +19,9 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
+import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
 import com.example.vision.ScreenFrameBus
 import com.example.voice.VoiceController
@@ -48,8 +50,11 @@ data class JarvisUiState(
     val githubTokenMask: String = "",
     val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
     val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
+    val hasKeyBySlot: Map<String, Boolean> = emptyMap(),
+    val maskedKeysBySlot: Map<String, String> = emptyMap(),
     val memoryNotes: List<MemoryNoteEntity> = emptyList(),
     val chatMessages: List<ChatMessageEntity> = emptyList(),
+    val streamingReply: String = "",
     val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
     val partialTranscript: String = "",
     val audioAmplitude: Float = 0f,
@@ -68,8 +73,20 @@ data class JarvisUiState(
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
 
+    val activeSlotId: String
+        get() = TopModelsCatalog.activeSlotId(activeProvider, customBaseUrl)
+
+    val activePlatform: CatalogModel
+        get() = TopModelsCatalog.describeActivePlatform(activeProvider, activeModel, customBaseUrl)
+
+    val activeKeyMask: String
+        get() = maskedKeysBySlot[activeSlotId]
+            ?.takeIf { it.isNotEmpty() }
+            ?: maskedKeysByProvider[activeProvider].orEmpty()
+
     val hasActiveKey: Boolean
-        get() = hasKeyByProvider[activeProvider] == true
+        get() = (hasKeyBySlot[activeSlotId] == true) ||
+            (activeSlotId == "custom" && hasKeyByProvider[AiProvider.CUSTOM] == true)
 }
 
 class JarvisViewModel(application: Application) : AndroidViewModel(application) {
@@ -84,7 +101,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
         val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
+        val hasKeyBySlot: Map<String, Boolean> = emptyMap(),
+        val maskedKeysBySlot: Map<String, String> = emptyMap(),
         val githubTokenMask: String = "",
+        val streamingReply: String = "",
         val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
         val partialTranscript: String = "",
         val audioAmplitude: Float = 0f,
@@ -121,8 +141,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             githubTokenMask = runtime.githubTokenMask,
             hasKeyByProvider = runtime.hasKeyByProvider,
             maskedKeysByProvider = runtime.maskedKeysByProvider,
+            hasKeyBySlot = runtime.hasKeyBySlot,
+            maskedKeysBySlot = runtime.maskedKeysBySlot,
             memoryNotes = notes,
             chatMessages = messages,
+            streamingReply = runtime.streamingReply,
             voiceState = runtime.voiceState,
             partialTranscript = runtime.partialTranscript,
             audioAmplitude = runtime.audioAmplitude,
@@ -144,6 +167,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = JarvisUiState(
             hasKeyByProvider = runtimeState.value.hasKeyByProvider,
             maskedKeysByProvider = runtimeState.value.maskedKeysByProvider,
+            hasKeyBySlot = runtimeState.value.hasKeyBySlot,
+            maskedKeysBySlot = runtimeState.value.maskedKeysBySlot,
             githubTokenMask = runtimeState.value.githubTokenMask,
             networkLabel = runtimeState.value.networkLabel
         )
@@ -306,6 +331,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         return RuntimeState(
             hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
             maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
+            hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.hasApiKeyForSlot(it) },
+            maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.getSavedKeyMaskForSlot(it) },
             githubTokenMask = keyVault.getGithubTokenMask(),
             networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(getApplication())
         )
@@ -316,8 +343,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 hasKeyByProvider = AiProvider.entries.associateWith { p -> keyVault.hasApiKey(p) },
                 maskedKeysByProvider = AiProvider.entries.associateWith { p -> keyVault.getSavedKeyMask(p) },
+                hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { s -> keyVault.hasApiKeyForSlot(s) },
+                maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { s -> keyVault.getSavedKeyMaskForSlot(s) },
                 githubTokenMask = keyVault.getGithubTokenMask()
             )
+        }
+    }
+
+    private fun resolveApiKeyForState(state: JarvisUiState): String {
+        val slotKey = keyVault.getApiKeyForSlot(state.activeSlotId)
+        if (slotKey.isNotBlank()) return slotKey
+        return if (state.activeSlotId == "custom") {
+            keyVault.getApiKey(AiProvider.CUSTOM)
+        } else {
+            keyVault.getApiKey(state.activeProvider)
         }
     }
 
@@ -390,21 +429,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     statusBanner = AppStrings.forLanguage(state.language).connectingLive
                 )
             }
-            viewModelScope.launch {
-                val notes = repository.getAllNotesSnapshot()
-                val recent = repository.getRecentMessages(12)
-                val sysPrompt = repository.buildSystemPrompt(
-                    language = state.language,
-                    notes = notes,
-                    recentCrossProviderContext = recent
-                )
-                geminiLiveClient.startSession(
-                    apiKey = apiKey,
-                    preferredModel = state.activeModel,
-                    systemInstruction = sysPrompt,
-                    voiceName = state.selectedVoice.apiVoiceName
-                )
-            }
+            val sysPrompt = repository.buildSystemPrompt(
+                language = state.language,
+                notes = state.memoryNotes,
+                recentCrossProviderContext = state.chatMessages.takeLast(12)
+            )
+            geminiLiveClient.startSession(
+                apiKey = apiKey,
+                preferredModel = state.activeModel,
+                systemInstruction = sysPrompt,
+                voiceName = state.selectedVoice.apiVoiceName
+            )
         } else {
             runtimeState.update {
                 it.copy(
@@ -463,6 +498,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.LIVE_CONNECTING,
+                errorMessage = null,
+                statusBanner = AppStrings.forLanguage(state.language).connectingLive
+            )
+        }
+        val sysPrompt = repository.buildSystemPrompt(
+            language = state.language,
+            notes = state.memoryNotes,
+            recentCrossProviderContext = state.chatMessages.takeLast(12)
+        )
+        geminiLiveClient.startSession(
+            apiKey = geminiKey,
+            preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
+            systemInstruction = sysPrompt,
+            voiceName = state.selectedVoice.apiVoiceName
+        )
         viewModelScope.launch {
             if (state.activeProvider != AiProvider.GEMINI) {
                 prefsRepo.setActiveProvider(AiProvider.GEMINI)
@@ -470,26 +523,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.useGeminiLive) {
                 prefsRepo.setUseGeminiLive(true)
             }
-            runtimeState.update {
-                it.copy(
-                    voiceState = VoiceSessionState.LIVE_CONNECTING,
-                    errorMessage = null,
-                    statusBanner = AppStrings.forLanguage(state.language).connectingLive
-                )
-            }
-            val notes = repository.getAllNotesSnapshot()
-            val recent = repository.getRecentMessages(12)
-            val sysPrompt = repository.buildSystemPrompt(
-                language = state.language,
-                notes = notes,
-                recentCrossProviderContext = recent
-            )
-            geminiLiveClient.startSession(
-                apiKey = geminiKey,
-                preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
-                systemInstruction = sysPrompt,
-                voiceName = state.selectedVoice.apiVoiceName
-            )
         }
     }
 
@@ -506,7 +539,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val strings = AppStrings.forLanguage(state.language)
         val provider = state.activeProvider
         val model = state.activeModel
-        val apiKey = keyVault.getApiKey(provider)
+        val apiKey = resolveApiKeyForState(state)
 
         if (apiKey.isBlank()) {
             runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
@@ -515,7 +548,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             runtimeState.update {
-                it.copy(voiceState = VoiceSessionState.THINKING, errorMessage = null)
+                it.copy(
+                    voiceState = VoiceSessionState.THINKING,
+                    streamingReply = "",
+                    errorMessage = null
+                )
             }
 
             // 1. Check if user asked Jarvis to remember a note
@@ -554,7 +591,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 notes = allNotes
             )
 
-            // 5. Call active AI provider
+            var spokeStreamingSentence = false
+
+            // 5. Stream response in real time and speak each sentence immediately
             val result = aiClient.sendMessage(
                 provider = provider,
                 apiKey = apiKey,
@@ -563,11 +602,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 systemPrompt = systemPrompt,
                 recentHistory = recentHistory,
                 userMessage = promptText,
-                imageBase64 = imageBase64
+                imageBase64 = imageBase64,
+                onPartialText = { partial ->
+                    runtimeState.update { it.copy(streamingReply = partial) }
+                },
+                onSentenceReady = { sentence, isFirst ->
+                    if (state.autoSpeakReplies) {
+                        spokeStreamingSentence = true
+                        viewModelScope.launch(Dispatchers.Main) {
+                            runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
+                            voiceController.speak(
+                                text = sentence,
+                                language = state.language,
+                                voice = state.selectedVoice,
+                                flushExisting = isFirst
+                            )
+                        }
+                    }
+                }
             )
 
             result.fold(
                 onSuccess = { reply ->
+                    runtimeState.update { it.copy(streamingReply = "") }
                     repository.addMessage(
                         role = "assistant",
                         content = reply,
@@ -576,8 +633,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         languageCode = state.language.code
                     )
                     if (state.autoSpeakReplies) {
-                        runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
-                        voiceController.speak(reply, state.language, state.selectedVoice)
+                        if (!spokeStreamingSentence) {
+                            runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
+                            voiceController.speak(reply, state.language, state.selectedVoice)
+                        }
                     } else {
                         runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
                     }
@@ -585,6 +644,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 onFailure = { error ->
                     runtimeState.update {
                         it.copy(
+                            streamingReply = "",
                             voiceState = VoiceSessionState.IDLE,
                             errorMessage = error.message ?: "Request failed."
                         )
@@ -605,15 +665,48 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun selectCatalogModel(catalogModel: CatalogModel) {
+        if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
+        ) {
+            geminiLiveClient.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setActiveProvider(catalogModel.provider)
+            prefsRepo.setModelForProvider(catalogModel.provider, catalogModel.modelId)
+            if (catalogModel.provider == AiProvider.CUSTOM) {
+                prefsRepo.setCustomBaseUrl(catalogModel.baseUrl)
+            }
+        }
+        runtimeState.update {
+            it.copy(
+                statusBanner = "${catalogModel.displayName} • ${catalogModel.websiteName}",
+                errorMessage = null
+            )
+        }
+    }
+
     fun saveApiKey(provider: AiProvider, rawKey: String) {
-        keyVault.saveApiKey(provider, rawKey)
+        val state = uiState.value
+        val targetSlot = if (provider == state.activeProvider) state.activeSlotId else provider.id
+        saveApiKeyForSlot(targetSlot, rawKey)
+    }
+
+    fun removeApiKey(provider: AiProvider) {
+        val state = uiState.value
+        val targetSlot = if (provider == state.activeProvider) state.activeSlotId else provider.id
+        removeApiKeyForSlot(targetSlot)
+    }
+
+    fun saveApiKeyForSlot(slotId: String, rawKey: String) {
+        keyVault.saveApiKeyForSlot(slotId, rawKey)
         refreshKeyMetadata()
         val strings = AppStrings.forLanguage(uiState.value.language)
         runtimeState.update { it.copy(statusBanner = strings.keySavedToast, errorMessage = null) }
     }
 
-    fun removeApiKey(provider: AiProvider) {
-        keyVault.removeApiKey(provider)
+    fun removeApiKeyForSlot(slotId: String) {
+        keyVault.removeApiKeyForSlot(slotId)
         refreshKeyMetadata()
         val strings = AppStrings.forLanguage(uiState.value.language)
         runtimeState.update { it.copy(statusBanner = strings.keyRemovedToast) }

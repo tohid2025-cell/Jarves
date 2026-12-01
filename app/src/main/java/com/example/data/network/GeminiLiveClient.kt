@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
@@ -21,14 +23,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /**
- * Low-latency bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
- * Supports real-time PCM16 audio streaming with hardware AEC/NS, non-blocking AudioTrack queue,
- * live JPEG camera/screen frame streaming, and complete-turn transcript emission.
+ * Ultra-low-latency bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
+ * Uses 20ms PCM16 capture frames, pre-warmed AudioTrack + AudioManager communication mode,
+ * hardware AEC/NS, instant client-side barge-in, live JPEG vision frames, and complete-turn transcripts.
  */
 class GeminiLiveClient(
     private val context: Context? = null,
@@ -44,8 +47,10 @@ class GeminiLiveClient(
 
     private val client = EthernetAwareHttpFactory.createBuilder(
         context = context,
-        connectTimeoutSeconds = 12,
-        readTimeoutSeconds = 0
+        connectTimeoutSeconds = 10,
+        readTimeoutSeconds = 0,
+        writeTimeoutSeconds = 15,
+        pingIntervalSeconds = 20
     ).build()
 
     @Volatile
@@ -56,6 +61,9 @@ class GeminiLiveClient(
     private var setupCompleted = false
 
     private val sessionSeq = AtomicInteger(0)
+    private val isModelSpeaking = AtomicBoolean(false)
+    @Volatile
+    private var lastAudioEnqueuedAtMs = 0L
 
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
@@ -64,6 +72,8 @@ class GeminiLiveClient(
     private var recordThread: Thread? = null
     private var playbackThread: Thread? = null
     private val playbackQueue = LinkedBlockingQueue<ByteArray>()
+    @Volatile
+    private var previousAudioMode: Int? = null
 
     private val pendingInputTranscript = StringBuilder()
     private val pendingOutputTranscript = StringBuilder()
@@ -90,18 +100,27 @@ class GeminiLiveClient(
 
         isRunning = true
         setupCompleted = false
+        isModelSpeaking.set(false)
+        lastAudioEnqueuedAtMs = 0L
         pendingInputTranscript.clear()
         pendingOutputTranscript.clear()
         playbackQueue.clear()
+
+        // Pre-warm audio hardware concurrently during WebSocket TLS handshake
+        thread(start = true, isDaemon = true, name = "JarvisAudioPrewarm") {
+            if (sessionSeq.get() == currentSessionId && isRunning) {
+                initAudioPlayback()
+            }
+        }
 
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
         onDiagnosticEvent("Opening Live WS ($liveModel, voice=$voiceName) via $netName")
 
         thread(start = true, isDaemon = true, name = "GeminiLiveWatchdog") {
             try {
-                Thread.sleep(12_000)
+                Thread.sleep(10_000)
                 if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
-                    onDiagnosticEvent("Live setup timed out after 12s -> fallback to Speech")
+                    onDiagnosticEvent("Live setup timed out after 10s -> fallback to Speech")
                     cleanupAudio()
                     isRunning = false
                     try {
@@ -109,7 +128,7 @@ class GeminiLiveClient(
                     } catch (_: Exception) {
                     }
                     webSocket = null
-                    onFallbackToRest("Gemini Live timed out (12s) — switched to Speech + Gemini.")
+                    onFallbackToRest("Gemini Live timed out (10s) — switched to Speech + AI.")
                 }
             } catch (_: InterruptedException) {
             }
@@ -148,7 +167,7 @@ class GeminiLiveClient(
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
                 onDiagnosticEvent("WS closed$detail")
                 if (!wasSetup) {
-                    onFallbackToRest("Live closed$detail — using Speech + Gemini.")
+                    onFallbackToRest("Live closed$detail — using Speech + AI.")
                 } else {
                     onSessionEnded()
                 }
@@ -164,7 +183,7 @@ class GeminiLiveClient(
                 val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
                 onDiagnosticEvent("WS failure: $errMsg")
                 if (!wasSetup) {
-                    onFallbackToRest("Live failed ($errMsg) — using Speech + Gemini.")
+                    onFallbackToRest("Live failed ($errMsg) — using Speech + AI.")
                 } else {
                     onSessionEnded()
                 }
@@ -182,18 +201,9 @@ class GeminiLiveClient(
         if (socket.queueSize() > 512_000L) return
 
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val payload = JSONObject().put(
-            "realtimeInput",
-            JSONObject().put(
-                "mediaChunks",
-                JSONArray().put(
-                    JSONObject()
-                        .put("mimeType", "image/jpeg")
-                        .put("data", b64)
-                )
-            )
+        socket.send(
+            """{"realtimeInput":{"mediaChunks":[{"mimeType":"image/jpeg","data":"$b64"}]}}"""
         )
-        socket.send(payload.toString())
     }
 
     private fun handleServerMessage(raw: String) {
@@ -214,9 +224,12 @@ class GeminiLiveClient(
 
             if (json.has("setupComplete")) {
                 setupCompleted = true
-                onDiagnosticEvent("Live ready! Low-latency 16kHz mic + 24kHz speaker")
-                initAudioPlayback()
+                onDiagnosticEvent("Live ready! 20ms PCM + AEC + instant barge-in")
+                if (audioTrack == null) {
+                    initAudioPlayback()
+                }
                 startAudioCapture()
+                playReadyChime()
                 onSetupReady()
                 return
             }
@@ -282,14 +295,27 @@ class GeminiLiveClient(
         }
     }
 
+    private fun playReadyChime() {
+        thread(start = true, isDaemon = true, name = "JarvisReadyTone") {
+            try {
+                val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 36)
+                toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 55)
+                Thread.sleep(75)
+                toneGen.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startAudioCapture() {
+        if (audioRecord != null) return
         val sampleRate = 16000
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(2560)
+        ).coerceAtLeast(1280)
 
         val recorder = listOf(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -342,42 +368,64 @@ class GeminiLiveClient(
 
         recordThread = thread(start = true, name = "JarvisLiveMic") {
             try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
             }
-            val buffer = ByteArray(1280) // 40ms chunks at 16kHz PCM16 mono
+            val buffer = ByteArray(640) // 20ms ultra-low-latency chunks at 16kHz PCM16 mono
+            var speechBurstFrames = 0
+
             while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
                     val amplitude = computeNormalizedRms(buffer, read)
                     onAmplitudeChanged(amplitude)
 
+                    // Instant local barge-in: cut speaker playback within ~40ms when user starts talking
+                    if (isModelSpeaking.get()) {
+                        if (amplitude >= 0.25f) {
+                            speechBurstFrames++
+                            if (speechBurstFrames >= 2) {
+                                flushAudioPlayback()
+                                speechBurstFrames = 0
+                            }
+                        } else {
+                            speechBurstFrames = 0
+                        }
+                    } else {
+                        speechBurstFrames = 0
+                    }
+
                     val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
                     val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                    val payload = JSONObject().put(
-                        "realtimeInput",
-                        JSONObject().put(
-                            "mediaChunks",
-                            JSONArray().put(
-                                JSONObject()
-                                    .put("mimeType", "audio/pcm;rate=16000")
-                                    .put("data", b64)
-                            )
-                        )
+                    webSocket?.send(
+                        """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
                     )
-                    webSocket?.send(payload.toString())
                 }
             }
         }
     }
 
+    @Synchronized
     private fun initAudioPlayback() {
+        if (audioTrack != null || !isRunning) return
+
+        try {
+            val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                if (previousAudioMode == null) {
+                    previousAudioMode = am.mode
+                }
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+            }
+        } catch (_: Exception) {
+        }
+
         val sampleRate = 24000
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(3840)
+        ).coerceAtLeast(1920)
 
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
@@ -406,12 +454,20 @@ class GeminiLiveClient(
 
         playbackThread = thread(start = true, name = "JarvisLiveSpeaker") {
             try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
             }
             while (isRunning) {
                 try {
-                    val chunk = playbackQueue.poll(120, TimeUnit.MILLISECONDS) ?: continue
+                    val chunk = playbackQueue.poll(80, TimeUnit.MILLISECONDS)
+                    if (chunk == null) {
+                        if (isModelSpeaking.get() &&
+                            System.currentTimeMillis() - lastAudioEnqueuedAtMs > 550L
+                        ) {
+                            isModelSpeaking.set(false)
+                        }
+                        continue
+                    }
                     if (!isRunning) break
                     track.write(chunk, 0, chunk.size)
                 } catch (_: InterruptedException) {
@@ -424,11 +480,14 @@ class GeminiLiveClient(
 
     private fun enqueuePcmAudio(bytes: ByteArray) {
         if (isRunning && bytes.isNotEmpty()) {
+            lastAudioEnqueuedAtMs = System.currentTimeMillis()
+            isModelSpeaking.set(true)
             playbackQueue.offer(bytes)
         }
     }
 
     private fun flushAudioPlayback() {
+        isModelSpeaking.set(false)
         playbackQueue.clear()
         try {
             audioTrack?.let { track ->
@@ -459,6 +518,7 @@ class GeminiLiveClient(
         sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
+        isModelSpeaking.set(false)
         flushRemainingUserTranscript()
         try {
             webSocket?.close(1000, "User ended session")
@@ -472,6 +532,7 @@ class GeminiLiveClient(
     }
 
     private fun cleanupAudio() {
+        isModelSpeaking.set(false)
         playbackQueue.clear()
         try {
             playbackThread?.interrupt()
@@ -511,6 +572,16 @@ class GeminiLiveClient(
         }
         audioTrack = null
         recordThread = null
+
+        try {
+            val prevMode = previousAudioMode
+            if (prevMode != null) {
+                val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.mode = prevMode
+                previousAudioMode = null
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun resolveLiveModel(preferred: String): String {
@@ -547,8 +618,8 @@ class GeminiLiveClient(
                 .put("disabled", false)
                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                .put("prefixPaddingMs", 80)
-                .put("silenceDurationMs", 220)
+                .put("prefixPaddingMs", 60)
+                .put("silenceDurationMs", 200)
 
             return JSONObject().put(
                 "setup",

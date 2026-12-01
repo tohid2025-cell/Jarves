@@ -23,9 +23,25 @@ class SecureKeyVault(context: Context) {
     )
 
     fun saveApiKey(provider: AiProvider, rawKey: String) {
+        saveApiKeyForSlot(provider.id, rawKey)
+    }
+
+    fun getApiKey(provider: AiProvider): String {
+        return getApiKeyForSlot(provider.id)
+    }
+
+    fun hasApiKey(provider: AiProvider): Boolean = hasApiKeyForSlot(provider.id)
+
+    fun getSavedKeyMask(provider: AiProvider): String = getSavedKeyMaskForSlot(provider.id)
+
+    fun removeApiKey(provider: AiProvider) {
+        removeApiKeyForSlot(provider.id)
+    }
+
+    fun saveApiKeyForSlot(slotId: String, rawKey: String) {
         val trimmed = rawKey.trim()
         if (trimmed.isEmpty()) {
-            removeApiKey(provider)
+            removeApiKeyForSlot(slotId)
             return
         }
         val secretKey = getOrCreateSecretKey()
@@ -37,16 +53,16 @@ class SecureKeyVault(context: Context) {
             val payload = Base64.encodeToString(iv, Base64.NO_WRAP) +
                 ":" +
                 Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            prefs.edit().putString(keyPref(provider), payload).apply()
+            prefs.edit().putString(keyPrefForSlot(slotId), payload).apply()
         } else {
             // Fallback only for headless JVM unit tests without AndroidKeyStore
             val encoded = Base64.encodeToString(trimmed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            prefs.edit().putString(keyPref(provider), "plain:$encoded").apply()
+            prefs.edit().putString(keyPrefForSlot(slotId), "plain:$encoded").apply()
         }
     }
 
-    fun getApiKey(provider: AiProvider): String {
-        val stored = prefs.getString(keyPref(provider), null) ?: return ""
+    fun getApiKeyForSlot(slotId: String): String {
+        val stored = prefs.getString(keyPrefForSlot(slotId), null) ?: return ""
         return try {
             if (stored.startsWith("plain:")) {
                 val bytes = Base64.decode(stored.removePrefix("plain:"), Base64.NO_WRAP)
@@ -66,10 +82,10 @@ class SecureKeyVault(context: Context) {
         }
     }
 
-    fun hasApiKey(provider: AiProvider): Boolean = getApiKey(provider).isNotBlank()
+    fun hasApiKeyForSlot(slotId: String): Boolean = getApiKeyForSlot(slotId).isNotBlank()
 
-    fun getSavedKeyMask(provider: AiProvider): String {
-        val key = getApiKey(provider)
+    fun getSavedKeyMaskForSlot(slotId: String): String {
+        val key = getApiKeyForSlot(slotId)
         if (key.isBlank()) return ""
         return if (key.length <= 8) {
             "••••••••"
@@ -78,8 +94,8 @@ class SecureKeyVault(context: Context) {
         }
     }
 
-    fun removeApiKey(provider: AiProvider) {
-        prefs.edit().remove(keyPref(provider)).apply()
+    fun removeApiKeyForSlot(slotId: String) {
+        prefs.edit().remove(keyPrefForSlot(slotId)).apply()
     }
 
     fun saveGithubToken(token: String) {
@@ -162,7 +178,7 @@ class SecureKeyVault(context: Context) {
         }
     }
 
-    private fun keyPref(provider: AiProvider): String = "api_key_${provider.id}"
+    private fun keyPrefForSlot(slotId: String): String = "api_key_${slotId.trim().lowercase()}"
 
     companion object {
         private const val PREFS_NAME = "jarvis_secure_vault"

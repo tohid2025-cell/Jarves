@@ -105,7 +105,13 @@ data class JarvisStrings(
     val quickBookmarkHint: String,
     val bookmarkLastReply: String,
     val attachPhotoDesc: String,
-    val photoAttachedBadge: String
+    val photoAttachedBadge: String,
+    val top50SectionTitle: String,
+    val browseTop50Button: String,
+    val top50SearchHint: String,
+    val websiteLabel: String,
+    val openKeyPageShort: String,
+    val selectedBadge: String
 )
 
 object AppStrings {
@@ -212,7 +218,13 @@ object AppStrings {
         quickBookmarkHint = "Save a fact, note, or anything you want Jarvis to always remember...",
         bookmarkLastReply = "Bookmark last message",
         attachPhotoDesc = "Attach screenshot or photo",
-        photoAttachedBadge = "Image attached"
+        photoAttachedBadge = "Image attached",
+        top50SectionTitle = "Top 50 AI Models & Websites",
+        browseTop50Button = "Browse Top 50 Models (15 Websites)",
+        top50SearchHint = "Search 50 models or website (e.g. Groq, DeepSeek, GPT)...",
+        websiteLabel = "Website",
+        openKeyPageShort = "Get Key",
+        selectedBadge = "Selected"
     )
 
     private val bengali = JarvisStrings(
@@ -318,7 +330,13 @@ object AppStrings {
         quickBookmarkHint = "যা মনে রাখতে চান তা লিখুন বা পেস্ট করুন...",
         bookmarkLastReply = "শেষ কথাটি বুকমার্ক করুন",
         attachPhotoDesc = "স্ক্রিনশট বা ছবি যুক্ত করুন",
-        photoAttachedBadge = "ছবি যুক্ত হয়েছে"
+        photoAttachedBadge = "ছবি যুক্ত হয়েছে",
+        top50SectionTitle = "টপ ৫০টি AI মডেল ও ওয়েবসাইট",
+        browseTop50Button = "টপ ৫০ মডেল ও ওয়েবসাইট দেখুন",
+        top50SearchHint = "মডেল বা ওয়েবসাইট খুঁজুন (Groq, DeepSeek, Gemini)...",
+        websiteLabel = "ওয়েবসাইট",
+        openKeyPageShort = "কী নিন",
+        selectedBadge = "নির্বাচিত"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

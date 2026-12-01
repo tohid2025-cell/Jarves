@@ -126,10 +126,10 @@ class VoiceController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.speechLocaleTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            // Snappier endpointing so recognition completes quickly after speech stops
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 450L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
+            // Snappier endpointing so recognition completes immediately after speech stops
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 350L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 350L)
         }
         recognizer.startListening(intent)
     }
@@ -144,7 +144,8 @@ class VoiceController(
     fun speak(
         text: String,
         language: AppLanguage,
-        voice: JarvisVoice = JarvisVoice.PUCK
+        voice: JarvisVoice = JarvisVoice.PUCK,
+        flushExisting: Boolean = true
     ) {
         val cleaned = text.replace("*", "").replace("#", "").trim()
         if (cleaned.isEmpty()) return
@@ -172,7 +173,8 @@ class VoiceController(
         }
 
         val utteranceId = UUID.randomUUID().toString()
-        textToSpeech?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        textToSpeech?.speak(cleaned, queueMode, null, utteranceId)
     }
 
     private fun applyMatchingTtsVoice(

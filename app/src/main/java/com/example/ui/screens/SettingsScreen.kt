@@ -79,8 +79,11 @@ import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
+import com.example.model.TopModelsCatalog
 import com.example.ui.JarvisUiState
+import com.example.ui.components.Top50ModelsDialog
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
@@ -100,7 +103,9 @@ fun SettingsScreen(
     uiState: JarvisUiState,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
+    onSelectCatalogModel: (CatalogModel) -> Unit,
     onSaveApiKey: (AiProvider, String) -> Unit,
+    onSaveApiKeyForSlot: (String, String) -> Unit,
     onRemoveApiKey: (AiProvider) -> Unit,
     onUpdateModel: (AiProvider, String) -> Unit,
     onUpdateCustomBaseUrl: (String) -> Unit,
@@ -118,8 +123,10 @@ fun SettingsScreen(
     val context = LocalContext.current
 
     val activeProvider = uiState.activeProvider
-    var keyDraft by rememberSaveable(activeProvider.id) { mutableStateOf("") }
+    val activePlatform = uiState.activePlatform
+    var keyDraft by rememberSaveable(activeProvider.id, activePlatform.platformSlotId) { mutableStateOf("") }
     var showKeyPlaintext by remember { mutableStateOf(false) }
+    var showTop50Dialog by remember { mutableStateOf(false) }
 
     var modelDraft by remember(activeProvider, uiState.activeModel) {
         mutableStateOf(uiState.activeModel)
@@ -128,7 +135,7 @@ fun SettingsScreen(
         mutableStateOf(uiState.customBaseUrl)
     }
 
-    LaunchedEffect(activeProvider) {
+    LaunchedEffect(activeProvider, activePlatform.platformSlotId) {
         keyDraft = ""
         showKeyPlaintext = false
     }
@@ -194,8 +201,46 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. AI Provider Grid (2x2)
-            SettingsSectionCard(title = strings.providerSection) {
+            // 2. Top 50 AI Models & Websites + Quick Provider Grid
+            SettingsSectionCard(title = strings.top50SectionTitle) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${strings.websiteLabel}: ${activePlatform.websiteName} (${activePlatform.websiteDomain})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CyanPulse
+                        )
+                        Text(
+                            text = "${strings.modelInputLabel}: ${uiState.activeModel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { showTop50Dialog = true },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("browse_top50_models_button")
+                ) {
+                    Text(strings.browseTop50Button)
+                }
+                Spacer(Modifier.height(12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AiProvider.entries.chunked(2).forEach { rowProviders ->
                         Row(
@@ -204,7 +249,11 @@ fun SettingsScreen(
                         ) {
                             rowProviders.forEach { provider ->
                                 val isActive = provider == activeProvider
-                                val hasKey = uiState.hasKeyByProvider[provider] == true
+                                val hasKey = if (provider == activeProvider) {
+                                    uiState.hasActiveKey
+                                } else {
+                                    uiState.hasKeyByProvider[provider] == true
+                                }
                                 Surface(
                                     onClick = { onSelectProvider(provider) },
                                     shape = RoundedCornerShape(16.dp),
@@ -264,14 +313,20 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Per-Provider API Key Input (On-Device Encrypted)
+            // 3. Per-Website / Per-Provider API Key Input (On-Device Encrypted)
             SettingsSectionCard(
-                title = "${activeProvider.displayName} — ${strings.apiKeySection}"
+                title = "${activePlatform.websiteName} — ${strings.apiKeySection}"
             ) {
-                // Big one-tap button to open the selected provider's official API key page
+                Text(
+                    text = "${strings.websiteLabel}: ${activePlatform.websiteName} (${activePlatform.websiteDomain})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = SkyAccent
+                )
+                Spacer(Modifier.height(8.dp))
+                // Big one-tap button to open the selected website's official API key page
                 OutlinedButton(
                     onClick = {
-                        openOfficialKeyPage(context, activeProvider, uiState.customBaseUrl)
+                        openExternalUrl(context, activePlatform.apiKeyUrl)
                     },
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
                     shape = RoundedCornerShape(14.dp),
@@ -288,7 +343,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = String.format(strings.getOfficialApiKey, activeProvider.displayName),
+                        text = String.format(strings.getOfficialApiKey, activePlatform.websiteName),
                         color = CyanPulse,
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -301,7 +356,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(12.dp))
 
-                val maskedKey = uiState.maskedKeysByProvider[activeProvider].orEmpty()
+                val maskedKey = uiState.activeKeyMask
                 if (maskedKey.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -339,7 +394,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = keyDraft,
                     onValueChange = { keyDraft = it },
-                    placeholder = { Text(activeProvider.keyHint) },
+                    placeholder = { Text(activePlatform.keyHint) },
                     singleLine = true,
                     visualTransformation = if (showKeyPlaintext) {
                         VisualTransformation.None
@@ -462,24 +517,32 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Model Selector (Presets + Editable Custom Model Name + Custom Base URL)
+            // 4. Model Selector (Presets + Top 50 Catalog + Editable Model ID + Custom Base URL)
             SettingsSectionCard(title = strings.modelSection) {
+                val catalogPresets = remember(activeProvider) {
+                    TopModelsCatalog.top50.filter { it.provider == activeProvider }.take(12)
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    activeProvider.presetModels.forEach { preset ->
-                        val selected = modelDraft == preset
+                    catalogPresets.forEach { preset ->
+                        val selected = modelDraft == preset.modelId &&
+                            (activeProvider != AiProvider.CUSTOM || uiState.customBaseUrl.equals(preset.baseUrl, ignoreCase = true))
                         FilterChip(
                             selected = selected,
                             onClick = {
-                                modelDraft = preset
-                                onUpdateModel(activeProvider, preset)
+                                modelDraft = preset.modelId
+                                onSelectCatalogModel(preset)
                             },
                             label = {
                                 Text(
-                                    text = preset,
+                                    text = if (activeProvider == AiProvider.CUSTOM) {
+                                        "#${preset.rank} ${preset.displayName}"
+                                    } else {
+                                        preset.modelId
+                                    },
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             },
@@ -915,6 +978,18 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    if (showTop50Dialog) {
+        Top50ModelsDialog(
+            uiState = uiState,
+            strings = strings,
+            onSelectModel = { model ->
+                onSelectCatalogModel(model)
+            },
+            onSaveApiKeyForSlot = onSaveApiKeyForSlot,
+            onDismiss = { showTop50Dialog = false }
+        )
     }
 }
 

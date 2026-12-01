@@ -74,6 +74,13 @@ enum class AiProvider(
                     "deepseek" in lower -> "https://platform.deepseek.com/api_keys"
                     "together" in lower -> "https://api.together.xyz/settings/api-keys"
                     "mistral" in lower -> "https://console.mistral.ai/api-keys"
+                    "x.ai" in lower -> "https://console.x.ai/"
+                    "cerebras" in lower -> "https://cloud.cerebras.ai/"
+                    "fireworks" in lower -> "https://fireworks.ai/account/api-keys"
+                    "perplexity" in lower -> "https://www.perplexity.ai/settings/api"
+                    "sambanova" in lower -> "https://cloud.sambanova.ai/apis"
+                    "nvidia" in lower -> "https://build.nvidia.com/"
+                    "dashscope" in lower || "aliyuncs" in lower -> "https://dashscope.console.aliyun.com/apiKey"
                     else -> {
                         val trimmed = customBaseUrl.trim()
                         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
