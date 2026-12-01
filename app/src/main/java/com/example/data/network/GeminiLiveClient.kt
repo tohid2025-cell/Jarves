@@ -1,20 +1,19 @@
 package com.example.data.network
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Base64
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
@@ -24,6 +23,7 @@ import kotlin.math.sqrt
  * while emitting input/output transcripts for Room persistence and memory extraction.
  */
 class GeminiLiveClient(
+    context: Context? = null,
     private val onSetupReady: () -> Unit,
     private val onUserTranscript: (String) -> Unit,
     private val onAssistantTurnComplete: (String) -> Unit,
@@ -32,10 +32,11 @@ class GeminiLiveClient(
     private val onFallbackToRest: (String) -> Unit
 ) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
+    private val client = EthernetAwareHttpFactory.createBuilder(
+        context = context,
+        connectTimeoutSeconds = 15,
+        readTimeoutSeconds = 0
+    ).build()
 
     @Volatile
     private var webSocket: WebSocket? = null

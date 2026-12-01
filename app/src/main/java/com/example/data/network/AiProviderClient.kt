@@ -1,5 +1,6 @@
 package com.example.data.network
 
+import android.content.Context
 import com.example.data.local.ChatMessageEntity
 import com.example.model.AiProvider
 import kotlinx.coroutines.Dispatchers
@@ -10,15 +11,15 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
-class AiProviderClient {
+class AiProviderClient(context: Context? = null) {
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = EthernetAwareHttpFactory.createBuilder(
+        context = context,
+        connectTimeoutSeconds = 20,
+        readTimeoutSeconds = 60,
+        writeTimeoutSeconds = 30
+    ).build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

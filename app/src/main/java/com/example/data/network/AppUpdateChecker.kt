@@ -1,11 +1,10 @@
 package com.example.data.network
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 sealed class UpdateCheckResult {
     data object Idle : UpdateCheckResult()
@@ -25,12 +24,13 @@ sealed class UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult()
 }
 
-class AppUpdateChecker {
+class AppUpdateChecker(context: Context? = null) {
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client = EthernetAwareHttpFactory.createBuilder(
+        context = context,
+        connectTimeoutSeconds = 15,
+        readTimeoutSeconds = 20
+    ).build()
 
     suspend fun checkForUpdate(
         repoInput: String = DEFAULT_REPO,

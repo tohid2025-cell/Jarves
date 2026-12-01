@@ -64,8 +64,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = JarvisRepository(database.jarvisDao())
     private val prefsRepo = PreferencesRepository(application)
     private val keyVault = SecureKeyVault(application)
-    private val aiClient = AiProviderClient()
-    private val updateChecker = AppUpdateChecker()
+    private val aiClient = AiProviderClient(application)
+    private val updateChecker = AppUpdateChecker(application)
 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -164,6 +164,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private val geminiLiveClient = GeminiLiveClient(
+        context = application,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
                 runtimeState.update {

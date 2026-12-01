@@ -91,12 +91,12 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 8
-              versionName = "1.7"
+              versionCode = 9
+              versionName = "1.8"
             }
             """.trimIndent()
         )
-        assertEquals(8, parsed.first)
-        assertEquals("1.7", parsed.second)
+        assertEquals(9, parsed.first)
+        assertEquals("1.8", parsed.second)
     }
 }

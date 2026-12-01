@@ -1,0 +1,127 @@
+package com.example.data.network
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.Socket
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+
+/**
+ * Builds OkHttpClient instances that:
+ * 1. Prefer IPv4 before IPv6 (avoids IPv6 stalls on USB Ethernet adapters/routers).
+ * 2. Explicitly resolve DNS & bind sockets to active/USB-Ethernet networks even when
+ *    Airplane Mode is active on Android 10 / MIUI 12.
+ */
+object EthernetAwareHttpFactory {
+
+    fun createBuilder(
+        context: Context?,
+        connectTimeoutSeconds: Long,
+        readTimeoutSeconds: Long,
+        writeTimeoutSeconds: Long = 30
+    ): OkHttpClient.Builder {
+        val appContext = context?.applicationContext
+        val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
+
+        if (cm != null) {
+            builder
+                .dns(EthernetFirstDns(cm))
+                .socketFactory(EthernetFirstSocketFactory(cm))
+        }
+
+        return builder
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findBestNetwork(cm: ConnectivityManager): Network? {
+        return try {
+            val active = cm.activeNetwork
+            if (active != null) {
+                val caps = cm.getNetworkCapabilities(active)
+                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    return active
+                }
+            }
+            val networks = cm.allNetworks
+            // Prefer USB Ethernet first when Airplane mode disables Wi-Fi/Cellular
+            networks.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            } ?: networks.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private class EthernetFirstDns(
+        private val cm: ConnectivityManager
+    ) : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val network = findBestNetwork(cm)
+            val rawAddresses = try {
+                if (network != null) {
+                    network.getAllByName(hostname).toList()
+                } else {
+                    Dns.SYSTEM.lookup(hostname)
+                }
+            } catch (_: Exception) {
+                Dns.SYSTEM.lookup(hostname)
+            }
+
+            if (rawAddresses.isEmpty()) {
+                throw UnknownHostException("Unable to resolve $hostname")
+            }
+
+            // Sort IPv4 first so USB-Ethernet routers without IPv6 routing connect immediately
+            return rawAddresses.sortedBy { if (it is Inet4Address) 0 else 1 }
+        }
+    }
+
+    private class EthernetFirstSocketFactory(
+        private val cm: ConnectivityManager
+    ) : SocketFactory() {
+
+        private fun delegate(): SocketFactory {
+            return findBestNetwork(cm)?.socketFactory ?: getDefault()
+        }
+
+        override fun createSocket(): Socket = delegate().createSocket()
+
+        override fun createSocket(host: String?, port: Int): Socket =
+            delegate().createSocket(host, port)
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+            localHost: InetAddress?,
+            localPort: Int
+        ): Socket = delegate().createSocket(host, port, localHost, localPort)
+
+        override fun createSocket(host: InetAddress?, port: Int): Socket =
+            delegate().createSocket(host, port)
+
+        override fun createSocket(
+            address: InetAddress?,
+            port: Int,
+            localAddress: InetAddress?,
+            localPort: Int
+        ): Socket = delegate().createSocket(address, port, localAddress, localPort)
+    }
+}
