@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.JarvisDatabase
 import com.example.data.local.JarvisPreferencesSnapshot
@@ -11,7 +12,9 @@ import com.example.data.local.MemoryNoteEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
+import com.example.data.network.AppUpdateChecker
 import com.example.data.network.GeminiLiveClient
+import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -33,6 +36,7 @@ data class JarvisUiState(
     val customBaseUrl: String = JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
+    val githubRepo: String = "",
     val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
     val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
     val memoryNotes: List<MemoryNoteEntity> = emptyList(),
@@ -41,7 +45,8 @@ data class JarvisUiState(
     val partialTranscript: String = "",
     val audioAmplitude: Float = 0f,
     val statusBanner: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -57,6 +62,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val prefsRepo = PreferencesRepository(application)
     private val keyVault = SecureKeyVault(application)
     private val aiClient = AiProviderClient()
+    private val updateChecker = AppUpdateChecker()
 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -65,7 +71,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val partialTranscript: String = "",
         val audioAmplitude: Float = 0f,
         val statusBanner: String? = null,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val updateCheckResult: UpdateCheckResult = UpdateCheckResult.Idle
     )
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
@@ -83,6 +90,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             customBaseUrl = prefs.customBaseUrl,
             useGeminiLive = prefs.useGeminiLive,
             autoSpeakReplies = prefs.autoSpeakReplies,
+            githubRepo = prefs.githubRepo,
             hasKeyByProvider = runtime.hasKeyByProvider,
             maskedKeysByProvider = runtime.maskedKeysByProvider,
             memoryNotes = notes,
@@ -91,7 +99,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             partialTranscript = runtime.partialTranscript,
             audioAmplitude = runtime.audioAmplitude,
             statusBanner = runtime.statusBanner,
-            errorMessage = runtime.errorMessage
+            errorMessage = runtime.errorMessage,
+            updateCheckResult = runtime.updateCheckResult
         )
     }.stateIn(
         scope = viewModelScope,
@@ -478,6 +487,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (!enabled) {
             voiceController.stopSpeaking()
+        }
+    }
+
+    fun checkForUpdates(repoInput: String) {
+        val cleaned = repoInput.trim()
+        viewModelScope.launch {
+            prefsRepo.setGithubRepo(cleaned)
+            runtimeState.update { it.copy(updateCheckResult = UpdateCheckResult.Checking) }
+            val result = updateChecker.checkForUpdate(
+                repoInput = cleaned,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME
+            )
+            runtimeState.update { it.copy(updateCheckResult = result) }
         }
     }
 

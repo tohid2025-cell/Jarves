@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,17 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -54,10 +61,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -87,11 +97,13 @@ fun SettingsScreen(
     onUpdateCustomBaseUrl: (String) -> Unit,
     onToggleGeminiLive: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
+    onCheckForUpdates: (String) -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     val activeProvider = uiState.activeProvider
     var keyDraft by rememberSaveable(activeProvider.id) { mutableStateOf("") }
@@ -102,6 +114,9 @@ fun SettingsScreen(
     }
     var customUrlDraft by remember(uiState.customBaseUrl) {
         mutableStateOf(uiState.customBaseUrl)
+    }
+    var githubRepoDraft by remember(uiState.githubRepo) {
+        mutableStateOf(uiState.githubRepo)
     }
 
     LaunchedEffect(activeProvider) {
@@ -236,6 +251,39 @@ fun SettingsScreen(
             SettingsSectionCard(
                 title = "${activeProvider.displayName} — ${strings.apiKeySection}"
             ) {
+                // Big one-tap button to open the selected provider's official API key page
+                OutlinedButton(
+                    onClick = {
+                        openOfficialKeyPage(context, activeProvider, uiState.customBaseUrl)
+                    },
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("open_official_key_page_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = CyanPulse,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = String.format(strings.getOfficialApiKey, activeProvider.displayName),
+                        color = CyanPulse,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = strings.getOfficialApiKeyHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(12.dp))
+
                 val maskedKey = uiState.maskedKeysByProvider[activeProvider].orEmpty()
                 if (maskedKey.isNotEmpty()) {
                     Surface(
@@ -280,6 +328,22 @@ fun SettingsScreen(
                         VisualTransformation.None
                     } else {
                         PasswordVisualTransformation()
+                    },
+                    leadingIcon = {
+                        IconButton(
+                            onClick = {
+                                openOfficialKeyPage(context, activeProvider, uiState.customBaseUrl)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = String.format(
+                                    strings.getOfficialApiKey,
+                                    activeProvider.displayName
+                                ),
+                                tint = CyanPulse
+                            )
+                        }
                     },
                     trailingIcon = {
                         IconButton(onClick = { showKeyPlaintext = !showKeyPlaintext }) {
@@ -556,7 +620,165 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Link to 3-Step Example Guide
+            // 6. App Updates (GitHub)
+            SettingsSectionCard(title = strings.appUpdatesSection) {
+                Text(
+                    text = String.format(
+                        strings.currentVersionLabel,
+                        BuildConfig.VERSION_NAME,
+                        BuildConfig.VERSION_CODE
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = strings.githubRepoHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = githubRepoDraft,
+                    onValueChange = { githubRepoDraft = it },
+                    label = { Text(strings.githubRepoInputLabel) },
+                    placeholder = { Text("username/jarvis") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanPulse,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedContainerColor = SurfaceElevated,
+                        unfocusedContainerColor = SurfaceElevated,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("github_repo_input")
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                val isChecking = uiState.updateCheckResult is UpdateCheckResult.Checking
+                Button(
+                    onClick = { onCheckForUpdates(githubRepoDraft) },
+                    enabled = !isChecking && githubRepoDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("check_update_button")
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            color = BgObsidian,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.checkingUpdates)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.checkForUpdate)
+                    }
+                }
+
+                when (val updateState = uiState.updateCheckResult) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = EmeraldOk.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                EmeraldOk.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        strings.updateAvailableTitle,
+                                        updateState.latestVersionName
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = EmeraldOk
+                                )
+                                Button(
+                                    onClick = { openExternalUrl(context, updateState.downloadUrl) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldOk,
+                                        contentColor = BgObsidian
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("download_update_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.downloadUpdateApk)
+                                }
+                            }
+                        }
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldOk.copy(alpha = 0.10f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = String.format(
+                                    strings.upToDateTitle,
+                                    updateState.currentVersionName
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = EmeraldOk,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    is UpdateCheckResult.Error -> {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoseAlert.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = updateState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RoseAlert,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+
+            // 7. Link to 3-Step Example Guide
             OutlinedButton(
                 onClick = onOpenGuide,
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
@@ -600,5 +822,26 @@ private fun SettingsSectionCard(
             Spacer(Modifier.height(12.dp))
             content()
         }
+    }
+}
+
+private fun openOfficialKeyPage(
+    context: Context,
+    provider: AiProvider,
+    customBaseUrl: String
+) {
+    openExternalUrl(context, provider.officialApiKeyUrl(customBaseUrl))
+}
+
+private fun openExternalUrl(
+    context: Context,
+    url: String
+) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: Exception) {
     }
 }

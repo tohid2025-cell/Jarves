@@ -65,6 +65,8 @@ data class JarvisStrings(
     val deviceOnlySecurityNote: String,
     val modelSection: String,
     val modelInputLabel: String,
+    val getOfficialApiKey: String,
+    val getOfficialApiKeyHint: String,
     val customBaseUrlLabel: String,
     val voiceOptionsSection: String,
     val geminiLiveLabel: String,
@@ -74,7 +76,16 @@ data class JarvisStrings(
     val activeBadge: String,
     val keySavedToast: String,
     val keyRemovedToast: String,
-    val micPermissionNeeded: String
+    val micPermissionNeeded: String,
+    val appUpdatesSection: String,
+    val currentVersionLabel: String,
+    val githubRepoInputLabel: String,
+    val githubRepoHint: String,
+    val checkForUpdate: String,
+    val checkingUpdates: String,
+    val updateAvailableTitle: String,
+    val downloadUpdateApk: String,
+    val upToDateTitle: String
 )
 
 object AppStrings {
@@ -140,8 +151,10 @@ object AppStrings {
         clearKey = "Remove",
         deviceOnlySecurityNote = "Encrypted on this device with Android Keystore. Never included in app code or backed up to cloud.",
         modelSection = "Model Selection",
-        modelInputLabel = "Model ID (tap preset or type custom)",
-        customBaseUrlLabel = "Custom OpenAI-Compatible Base URL",
+        modelInputLabel = "Model ID",
+        getOfficialApiKey = "Get %s API Key",
+        getOfficialApiKeyHint = "Opens the official API key page in your browser (goes straight to keys if signed in).",
+        customBaseUrlLabel = "Custom Base URL",
         voiceOptionsSection = "Voice & Live Audio",
         geminiLiveLabel = "Use Gemini Live API",
         geminiLiveDesc = "Real-time bidirectional voice stream when Gemini is active (auto-falls back to speech recognition if unavailable).",
@@ -150,7 +163,16 @@ object AppStrings {
         activeBadge = "Active",
         keySavedToast = "API key saved securely on device",
         keyRemovedToast = "API key removed from device",
-        micPermissionNeeded = "Microphone permission is required for voice input."
+        micPermissionNeeded = "Microphone permission is required for voice input.",
+        appUpdatesSection = "App Updates (GitHub)",
+        currentVersionLabel = "Installed: v%s (Build %d)",
+        githubRepoInputLabel = "GitHub Repo (owner/repo or URL)",
+        githubRepoHint = "Push changes from AI Studio to your public GitHub repo, then tap Check for Update.",
+        checkForUpdate = "Check for Update",
+        checkingUpdates = "Checking GitHub...",
+        updateAvailableTitle = "New update ready: v%s",
+        downloadUpdateApk = "Download & Install Update",
+        upToDateTitle = "You are on the latest version (v%s)"
     )
 
     private val bengali = JarvisStrings(
@@ -215,8 +237,10 @@ object AppStrings {
         clearKey = "মুছুন",
         deviceOnlySecurityNote = "Android Keystore দিয়ে শুধু এই ডিভাইসে এনক্রিপ্ট করা থাকে। কোডে বা ক্লাউডে পাঠানো হয় না।",
         modelSection = "মডেল নির্বাচন",
-        modelInputLabel = "মডেল নাম (পছন্দ করুন বা লিখুন)",
-        customBaseUrlLabel = "কাস্টম Base URL (OpenAI-সামঞ্জস্যপূর্ণ)",
+        modelInputLabel = "মডেল নাম",
+        getOfficialApiKey = "%s API কী নিন",
+        getOfficialApiKeyHint = "ব্রাউজারে অফিসিয়াল API কী পেজ খুলবে (লগইন করা থাকলে সরাসরি কী পেজে নিয়ে যাবে)।",
+        customBaseUrlLabel = "কাস্টম Base URL",
         voiceOptionsSection = "ভয়েস ও লাইভ অডিও",
         geminiLiveLabel = "Gemini Live API ব্যবহার করুন",
         geminiLiveDesc = "জেমিনি সক্রিয় থাকলে রিয়েল-টাইম ভয়েস স্ট্রিম চলবে (সম্ভব না হলে স্বয়ংক্রিয়ভাবে স্পিচ রিকগনিশন চলবে)।",
@@ -225,7 +249,16 @@ object AppStrings {
         activeBadge = "সক্রিয়",
         keySavedToast = "API কী ডিভাইসে নিরাপদে সেভ হয়েছে",
         keyRemovedToast = "API কী ডিভাইস থেকে মুছে ফেলা হয়েছে",
-        micPermissionNeeded = "ভয়েস ইনপুটের জন্য মাইক্রোফোন অনুমতি প্রয়োজন।"
+        micPermissionNeeded = "ভয়েস ইনপুটের জন্য মাইক্রোফোন অনুমতি প্রয়োজন।",
+        appUpdatesSection = "অ্যাপ আপডেট (GitHub)",
+        currentVersionLabel = "ইনস্টলড: v%s (Build %d)",
+        githubRepoInputLabel = "GitHub রিপো (username/repo বা লিংক)",
+        githubRepoHint = "AI Studio থেকে আপনার পাবলিক GitHub-এ সেভ করে এখানে আপডেট চেক করুন।",
+        checkForUpdate = "আপডেট চেক করুন",
+        checkingUpdates = "GitHub চেক হচ্ছে...",
+        updateAvailableTitle = "নতুন আপডেট পাওয়া গেছে: v%s",
+        downloadUpdateApk = "আপডেট APK ডাউনলোড ও ইনস্টল করুন",
+        upToDateTitle = "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (v%s)"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

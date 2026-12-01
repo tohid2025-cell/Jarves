@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -39,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -402,22 +405,39 @@ fun TalkScreen(
                                 Text(strings.openSettings)
                             }
                             OutlinedButton(
-                                onClick = onOpenGuide,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                onClick = {
+                                    val url = uiState.activeProvider.officialApiKeyUrl(uiState.customBaseUrl)
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                    }
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
-                                    .testTag("open_guide_cta")
+                                    .testTag("talk_get_api_key_cta")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.HelpOutline,
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = null,
-                                    tint = SkyAccent,
+                                    tint = CyanPulse,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(strings.viewGuide, color = TextPrimary)
+                                Text(
+                                    text = String.format(
+                                        strings.getOfficialApiKey,
+                                        uiState.activeProvider.displayName
+                                    ),
+                                    color = CyanPulse,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

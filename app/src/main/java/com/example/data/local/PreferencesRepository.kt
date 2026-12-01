@@ -22,7 +22,8 @@ data class JarvisPreferencesSnapshot(
     val modelsByProvider: Map<AiProvider, String> = AiProvider.entries.associateWith { it.defaultModel },
     val customBaseUrl: String = DEFAULT_CUSTOM_BASE_URL,
     val useGeminiLive: Boolean = true,
-    val autoSpeakReplies: Boolean = true
+    val autoSpeakReplies: Boolean = true,
+    val githubRepo: String = ""
 ) {
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
@@ -36,6 +37,7 @@ class PreferencesRepository(private val context: Context) {
     private val customBaseUrlKey = stringPreferencesKey("custom_base_url")
     private val useGeminiLiveKey = booleanPreferencesKey("use_gemini_live")
     private val autoSpeakKey = booleanPreferencesKey("auto_speak_replies")
+    private val githubRepoKey = stringPreferencesKey("github_repo")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -51,7 +53,8 @@ class PreferencesRepository(private val context: Context) {
                 customBaseUrl = prefs[customBaseUrlKey]?.takeIf { it.isNotBlank() }
                     ?: JarvisPreferencesSnapshot.DEFAULT_CUSTOM_BASE_URL,
                 useGeminiLive = prefs[useGeminiLiveKey] ?: true,
-                autoSpeakReplies = prefs[autoSpeakKey] ?: true
+                autoSpeakReplies = prefs[autoSpeakKey] ?: true,
+                githubRepo = prefs[githubRepoKey].orEmpty()
             )
         }
 
@@ -83,5 +86,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAutoSpeakReplies(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[autoSpeakKey] = enabled }
+    }
+
+    suspend fun setGithubRepo(repo: String) {
+        context.jarvisPrefsDataStore.edit { it[githubRepoKey] = repo.trim() }
     }
 }

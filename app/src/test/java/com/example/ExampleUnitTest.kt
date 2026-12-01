@@ -63,4 +63,37 @@ class ExampleUnitTest {
         assertTrue(prompt.contains("বাংলা"))
         assertTrue(prompt.contains("Hello Gemini"))
     }
+
+    @Test
+    fun officialApiKeyUrlsPointToProviderConsoles() {
+        assertEquals("https://aistudio.google.com/app/apikey", AiProvider.GEMINI.officialApiKeyUrl())
+        assertEquals("https://console.anthropic.com/settings/keys", AiProvider.CLAUDE.officialApiKeyUrl())
+        assertEquals("https://platform.openai.com/api-keys", AiProvider.OPENAI.officialApiKeyUrl())
+        assertEquals(
+            "https://openrouter.ai/keys",
+            AiProvider.CUSTOM.officialApiKeyUrl("https://openrouter.ai/api/v1")
+        )
+    }
+
+    @Test
+    fun githubRepoAndVersionParsingWorks() {
+        assertEquals(
+            "tohid/jarvis",
+            com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("https://github.com/tohid/jarvis")
+        )
+        assertEquals(
+            "tohid/jarvis",
+            com.example.data.network.AppUpdateChecker.parseGithubOwnerRepo("tohid/jarvis.git")
+        )
+        val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
+            """
+            defaultConfig {
+              versionCode = 5
+              versionName = "1.4"
+            }
+            """.trimIndent()
+        )
+        assertEquals(5, parsed.first)
+        assertEquals("1.4", parsed.second)
+    }
 }

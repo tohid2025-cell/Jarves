@@ -267,6 +267,7 @@ fun JarvisApp(
                                 onUpdateCustomBaseUrl = viewModel::updateCustomBaseUrl,
                                 onToggleGeminiLive = viewModel::setUseGeminiLive,
                                 onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
+                                onCheckForUpdates = viewModel::checkForUpdates,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }

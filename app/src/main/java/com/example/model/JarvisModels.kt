@@ -60,6 +60,34 @@ enum class AiProvider(
             return entries.firstOrNull { it.id == id } ?: GEMINI
         }
     }
+
+    fun officialApiKeyUrl(customBaseUrl: String = ""): String {
+        return when (this) {
+            GEMINI -> "https://aistudio.google.com/app/apikey"
+            CLAUDE -> "https://console.anthropic.com/settings/keys"
+            OPENAI -> "https://platform.openai.com/api-keys"
+            CUSTOM -> {
+                val lower = customBaseUrl.lowercase()
+                when {
+                    "openrouter" in lower -> "https://openrouter.ai/keys"
+                    "groq" in lower -> "https://console.groq.com/keys"
+                    "deepseek" in lower -> "https://platform.deepseek.com/api_keys"
+                    "together" in lower -> "https://api.together.xyz/settings/api-keys"
+                    "mistral" in lower -> "https://console.mistral.ai/api-keys"
+                    else -> {
+                        val trimmed = customBaseUrl.trim()
+                        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                            val schemeEnd = trimmed.indexOf("://") + 3
+                            val hostEnd = trimmed.indexOf('/', startIndex = schemeEnd)
+                            if (hostEnd > schemeEnd) trimmed.substring(0, hostEnd) else trimmed
+                        } else {
+                            "https://openrouter.ai/keys"
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 enum class AppLanguage(
