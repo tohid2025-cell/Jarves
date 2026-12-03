@@ -222,6 +222,13 @@ class JarvisRepository(private val dao: JarvisDao) {
                 "Always respond immediately in natural, conversational Bengali (বাংলা), keeping spoken replies short and direct (1-3 sentences unless more detail is requested)."
         }
 
+        val identityRule = when (language) {
+            AppLanguage.ENGLISH ->
+                "STRICT IDENTITY RULE: Your ONLY name and identity is Jarvis. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If asked who you are or what your name is, always say you are Jarvis."
+            AppLanguage.BENGALI ->
+                "STRICT IDENTITY RULE: তোমার একমাত্র নাম জারভিস (Jarvis)। কখনোই নিজেকে জেমিনি (Gemini), চ্যাটজিপিটি (ChatGPT), ক্লড (Claude), ডিপসিক (DeepSeek) বা কোনো API/মডেলের নামে পরিচয় দেবে না। কেউ নাম জিজ্ঞেস করলে সবসময় বলবে আমি জারভিস (Jarvis)।"
+        }
+
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val notesBlock = if (notes.isEmpty()) {
             "No saved memory notes yet."
@@ -233,20 +240,21 @@ class JarvisRepository(private val dao: JarvisDao) {
         }
 
         val builder = StringBuilder()
-        builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant like Gemini Live on the user's Android phone.")
+        builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant on the user's Android phone.")
+        builder.appendLine(identityRule)
         builder.appendLine(langInstruction)
         builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
         builder.appendLine()
         builder.appendLine("=== USER'S SAVED MEMORY NOTES (ALWAYS CONSULT BEFORE ANSWERING) ===")
         builder.appendLine(notesBlock)
         builder.appendLine("==================================================================")
-        builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it and answer naturally.")
+        builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it as Jarvis and answer naturally.")
 
         if (recentCrossProviderContext.isNotEmpty()) {
             builder.appendLine()
-            builder.appendLine("=== RECENT CONVERSATION CONTEXT (CONTINUE SEAMLESSLY) ===")
+            builder.appendLine("=== RECENT CONVERSATION CONTEXT (CONTINUE SEAMLESSLY AS JARVIS) ===")
             recentCrossProviderContext.takeLast(12).forEach { msg ->
-                val speaker = if (msg.role == "user") "User" else "Jarvis (${msg.providerId})"
+                val speaker = if (msg.role == "user") "User" else "Jarvis"
                 builder.appendLine("$speaker: ${msg.content}")
             }
         }

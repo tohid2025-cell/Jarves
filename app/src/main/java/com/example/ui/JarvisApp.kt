@@ -292,6 +292,7 @@ fun JarvisApp(
                                 onToggleGeminiLive = viewModel::setUseGeminiLive,
                                 onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
                                 onSelectVoice = viewModel::setSelectedVoice,
+                                onPreviewVoice = { viewModel.previewVoice() },
                                 onCheckForUpdates = { viewModel.checkForUpdates(autoDownloadIfAvailable = true) },
                                 onConsumePendingUpdateDownload = viewModel::consumePendingUpdateDownload,
                                 onRunDiagnostics = viewModel::runDiagnostics,

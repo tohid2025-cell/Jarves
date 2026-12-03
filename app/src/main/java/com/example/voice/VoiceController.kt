@@ -2,6 +2,8 @@ package com.example.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -24,8 +26,9 @@ class VoiceController(
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    @Volatile
     private var ttsReady = false
-    private var pendingSpeakRequest: Triple<String, AppLanguage, JarvisVoice>? = null
+    private val pendingSpeakQueue = ArrayDeque<Triple<String, AppLanguage, JarvisVoice>>()
 
     init {
         initTts()
@@ -35,6 +38,12 @@ class VoiceController(
         textToSpeech = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
+                textToSpeech?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         onSpeakingStateChanged(true)
@@ -48,10 +57,14 @@ class VoiceController(
                     override fun onError(utteranceId: String?) {
                         onSpeakingStateChanged(false)
                     }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        onSpeakingStateChanged(false)
+                    }
                 })
-                pendingSpeakRequest?.let { (txt, lang, voice) ->
-                    pendingSpeakRequest = null
-                    speak(txt, lang, voice)
+                while (pendingSpeakQueue.isNotEmpty()) {
+                    val (txt, lang, voice) = pendingSpeakQueue.removeFirst()
+                    speak(txt, lang, voice, flushExisting = false)
                 }
             }
         }
@@ -151,8 +164,25 @@ class VoiceController(
         if (cleaned.isEmpty()) return
 
         if (!ttsReady) {
-            pendingSpeakRequest = Triple(cleaned, language, voice)
+            if (flushExisting) pendingSpeakQueue.clear()
+            pendingSpeakQueue.addLast(Triple(cleaned, language, voice))
             return
+        }
+
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                if (am.mode != AudioManager.MODE_NORMAL) {
+                    am.mode = AudioManager.MODE_NORMAL
+                }
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        } catch (_: Exception) {
         }
 
         val targetLocale = when (language) {
@@ -167,6 +197,12 @@ class VoiceController(
         }
 
         textToSpeech?.let { tts ->
+            tts.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             applyMatchingTtsVoice(tts, language, voice)
             tts.setPitch(voice.ttsPitch)
             tts.setSpeechRate(voice.ttsRate)
@@ -174,7 +210,10 @@ class VoiceController(
 
         val utteranceId = UUID.randomUUID().toString()
         val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        textToSpeech?.speak(cleaned, queueMode, null, utteranceId)
+        val result = textToSpeech?.speak(cleaned, queueMode, null, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            onSpeakingStateChanged(false)
+        }
     }
 
     private fun applyMatchingTtsVoice(
@@ -185,21 +224,27 @@ class VoiceController(
         try {
             val voices = tts.voices ?: return
             val langPrefix = if (language == AppLanguage.BENGALI) "bn" else "en"
-            val candidates = voices.filter {
-                it.locale.language.equals(langPrefix, ignoreCase = true) && !it.isNetworkConnectionRequired
+            val installedCandidates = voices.filter { v ->
+                v.locale.language.equals(langPrefix, ignoreCase = true) &&
+                    !v.isNetworkConnectionRequired &&
+                    !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true)
             }.ifEmpty {
-                voices.filter { it.locale.language.equals(langPrefix, ignoreCase = true) }
+                voices.filter { v ->
+                    v.locale.language.equals(langPrefix, ignoreCase = true) &&
+                        !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true)
+                }
             }
-            if (candidates.isEmpty()) return
+            if (installedCandidates.isEmpty()) return
 
-            val matched = candidates.firstOrNull { candidate ->
+            val matched = installedCandidates.firstOrNull { candidate ->
                 val lower = candidate.name.lowercase()
                 if (desired.isFemale) {
                     "female" in lower || "-f-" in lower || "sfg" in lower || "sfb" in lower
                 } else {
                     "male" in lower || "-m-" in lower || "iom" in lower || "iol" in lower
                 }
-            }
+            } ?: installedCandidates.firstOrNull()
+
             if (matched != null) {
                 tts.voice = matched
             }
@@ -208,6 +253,7 @@ class VoiceController(
     }
 
     fun stopSpeaking() {
+        pendingSpeakQueue.clear()
         try {
             textToSpeech?.stop()
         } catch (_: Exception) {
@@ -225,6 +271,7 @@ class VoiceController(
 
     fun release() {
         destroyRecognizer()
+        pendingSpeakQueue.clear()
         try {
             textToSpeech?.stop()
             textToSpeech?.shutdown()

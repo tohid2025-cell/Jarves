@@ -111,7 +111,8 @@ data class JarvisStrings(
     val top50SearchHint: String,
     val websiteLabel: String,
     val openKeyPageShort: String,
-    val selectedBadge: String
+    val selectedBadge: String,
+    val previewVoiceButton: String
 )
 
 object AppStrings {
@@ -123,10 +124,10 @@ object AppStrings {
         navSettings = "Settings",
         tapToSpeak = "Tap microphone to speak",
         tapToStop = "Listening... tap to stop",
-        tapToEndLive = "Gemini Live active — tap to end",
+        tapToEndLive = "Jarvis Live active — tap to end",
         listening = "Listening...",
-        connectingLive = "Connecting Gemini Live...",
-        liveSessionActive = "Gemini Live connected",
+        connectingLive = "Connecting Jarvis Live...",
+        liveSessionActive = "Jarvis Live connected",
         thinking = "Thinking...",
         speaking = "Speaking...",
         stopSpeaking = "Stop Voice",
@@ -224,7 +225,8 @@ object AppStrings {
         top50SearchHint = "Search 50 models or website (e.g. Groq, DeepSeek, GPT)...",
         websiteLabel = "Website",
         openKeyPageShort = "Get Key",
-        selectedBadge = "Selected"
+        selectedBadge = "Selected",
+        previewVoiceButton = "Test Speaker & Preview Voice"
     )
 
     private val bengali = JarvisStrings(
@@ -235,10 +237,10 @@ object AppStrings {
         navSettings = "সেটিংস",
         tapToSpeak = "কথা বলতে মাইক্রোফোনে ট্যাপ করুন",
         tapToStop = "শুনছি... থামাতে ট্যাপ করুন",
-        tapToEndLive = "জেমিনি লাইভ চালু — শেষ করতে ট্যাপ করুন",
+        tapToEndLive = "জারভিস লাইভ চালু — শেষ করতে ট্যাপ করুন",
         listening = "শুনছি...",
-        connectingLive = "জেমিনি লাইভ সংযুক্ত হচ্ছে...",
-        liveSessionActive = "জেমিনি লাইভ সংযুক্ত",
+        connectingLive = "জারভিস লাইভ সংযুক্ত হচ্ছে...",
+        liveSessionActive = "জারভিস লাইভ সংযুক্ত",
         thinking = "ভাবছি...",
         speaking = "বলছি...",
         stopSpeaking = "ভয়েস থামান",
@@ -336,7 +338,8 @@ object AppStrings {
         top50SearchHint = "মডেল বা ওয়েবসাইট খুঁজুন (Groq, DeepSeek, Gemini)...",
         websiteLabel = "ওয়েবসাইট",
         openKeyPageShort = "কী নিন",
-        selectedBadge = "নির্বাচিত"
+        selectedBadge = "নির্বাচিত",
+        previewVoiceButton = "ভয়েস ও স্পিকার টেস্ট করুন"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

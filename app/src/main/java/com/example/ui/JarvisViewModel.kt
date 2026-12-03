@@ -591,7 +591,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 notes = allNotes
             )
 
-            var spokeStreamingSentence = false
+            val spokeStreamingSentence = java.util.concurrent.atomic.AtomicBoolean(false)
 
             // 5. Stream response in real time and speak each sentence immediately
             val result = aiClient.sendMessage(
@@ -608,7 +608,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 },
                 onSentenceReady = { sentence, isFirst ->
                     if (state.autoSpeakReplies) {
-                        spokeStreamingSentence = true
+                        spokeStreamingSentence.set(true)
                         viewModelScope.launch(Dispatchers.Main) {
                             runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
                             voiceController.speak(
@@ -633,7 +633,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         languageCode = state.language.code
                     )
                     if (state.autoSpeakReplies) {
-                        if (!spokeStreamingSentence) {
+                        if (!spokeStreamingSentence.get()) {
                             runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
                             voiceController.speak(reply, state.language, state.selectedVoice)
                         }
@@ -746,15 +746,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSelectedVoice(voice: JarvisVoice) {
-        if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+        val wasLive = uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
             uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
-        ) {
+        if (wasLive) {
             geminiLiveClient.stopSession(notifyEnded = true)
         }
         viewModelScope.launch {
             prefsRepo.setSelectedVoice(voice)
         }
         appendDiagnostic("Voice set to ${voice.apiVoiceName}")
+        if (!wasLive) {
+            previewVoice(voice)
+        }
+    }
+
+    fun previewVoice(voice: JarvisVoice = uiState.value.selectedVoice) {
+        val lang = uiState.value.language
+        val sampleText = when (lang) {
+            AppLanguage.ENGLISH -> "Hello, I am Jarvis. My speaker voice ${voice.apiVoiceName} is ready."
+            AppLanguage.BENGALI -> "হ্যালো, আমি জারভিস। ${voice.apiVoiceName} ভয়েস এখন স্পিকারে শোনা যাচ্ছে।"
+        }
+        runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
+        voiceController.speak(
+            text = sampleText,
+            language = lang,
+            voice = voice,
+            flushExisting = true
+        )
     }
 
     fun checkForUpdates(autoDownloadIfAvailable: Boolean = true) {

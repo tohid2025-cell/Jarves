@@ -112,6 +112,7 @@ fun SettingsScreen(
     onToggleGeminiLive: (Boolean) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
+    onPreviewVoice: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onConsumePendingUpdateDownload: () -> Unit,
     onRunDiagnostics: () -> Unit,
@@ -404,14 +405,14 @@ fun SettingsScreen(
                     leadingIcon = {
                         IconButton(
                             onClick = {
-                                openOfficialKeyPage(context, activeProvider, uiState.customBaseUrl)
+                                openExternalUrl(context, activePlatform.apiKeyUrl)
                             }
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = String.format(
                                     strings.getOfficialApiKey,
-                                    activeProvider.displayName
+                                    activePlatform.websiteName
                                 ),
                                 tint = CyanPulse
                             )
@@ -741,6 +742,22 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("voice_chip_${voice.apiVoiceName}")
                         )
                     }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onPreviewVoice,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("preview_voice_button")
+                ) {
+                    Text(
+                        text = strings.previewVoiceButton,
+                        color = CyanPulse,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
 

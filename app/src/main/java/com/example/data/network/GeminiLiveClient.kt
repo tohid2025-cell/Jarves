@@ -298,9 +298,9 @@ class GeminiLiveClient(
     private fun playReadyChime() {
         thread(start = true, isDaemon = true, name = "JarvisReadyTone") {
             try {
-                val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 36)
-                toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 55)
-                Thread.sleep(75)
+                val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+                toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 65)
+                Thread.sleep(90)
                 toneGen.release()
             } catch (_: Exception) {
             }
@@ -372,28 +372,12 @@ class GeminiLiveClient(
             } catch (_: Exception) {
             }
             val buffer = ByteArray(640) // 20ms ultra-low-latency chunks at 16kHz PCM16 mono
-            var speechBurstFrames = 0
 
             while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {
                     val amplitude = computeNormalizedRms(buffer, read)
                     onAmplitudeChanged(amplitude)
-
-                    // Instant local barge-in: cut speaker playback within ~40ms when user starts talking
-                    if (isModelSpeaking.get()) {
-                        if (amplitude >= 0.25f) {
-                            speechBurstFrames++
-                            if (speechBurstFrames >= 2) {
-                                flushAudioPlayback()
-                                speechBurstFrames = 0
-                            }
-                        } else {
-                            speechBurstFrames = 0
-                        }
-                    } else {
-                        speechBurstFrames = 0
-                    }
 
                     val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
                     val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
@@ -409,13 +393,23 @@ class GeminiLiveClient(
     private fun initAudioPlayback() {
         if (audioTrack != null || !isRunning) return
 
+        // Ensure normal speaker/media routing so audio always plays out of the loudspeaker
+        // instead of getting trapped in the phone-call earpiece on MIUI / Android 10.
         try {
             val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
                 if (previousAudioMode == null) {
                     previousAudioMode = am.mode
                 }
-                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (am.mode != AudioManager.MODE_NORMAL) {
+                    am.mode = AudioManager.MODE_NORMAL
+                }
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
             }
         } catch (_: Exception) {
         }
@@ -425,12 +419,13 @@ class GeminiLiveClient(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(1920)
+        )
+        val bufferBytes = (minBuf * 2).coerceAtLeast(4800)
 
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -441,7 +436,7 @@ class GeminiLiveClient(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf)
+            .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -469,7 +464,12 @@ class GeminiLiveClient(
                         continue
                     }
                     if (!isRunning) break
-                    track.write(chunk, 0, chunk.size)
+                    var offset = 0
+                    while (offset < chunk.size && isRunning) {
+                        val written = track.write(chunk, offset, chunk.size - offset)
+                        if (written <= 0) break
+                        offset += written
+                    }
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Exception) {

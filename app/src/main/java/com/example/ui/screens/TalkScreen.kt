@@ -916,6 +916,7 @@ fun TalkScreen(
                         items(uiState.chatMessages, key = { it.id }) { msg ->
                             ChatBubbleItem(
                                 message = msg,
+                                assistantTitle = strings.appTitle,
                                 pinContentDescription = strings.pinToMemory,
                                 onPinClick = { onPinMessageToMemory(msg) }
                             )
@@ -931,6 +932,7 @@ fun TalkScreen(
                                         modelName = uiState.activeModel,
                                         languageCode = uiState.language.code
                                     ),
+                                    assistantTitle = strings.appTitle,
                                     pinContentDescription = strings.pinToMemory,
                                     onPinClick = {
                                         onAddBookmarkNote(uiState.streamingReply)
@@ -948,7 +950,7 @@ fun TalkScreen(
                 VoiceSessionState.LISTENING -> uiState.partialTranscript.ifBlank { strings.tapToStop }
                 VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
                 VoiceSessionState.LIVE_ACTIVE -> uiState.partialTranscript.ifBlank { strings.tapToEndLive }
-                VoiceSessionState.THINKING -> "${uiState.activeProvider.displayName}: ${strings.thinking}"
+                VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
                 VoiceSessionState.SPEAKING -> strings.speaking
             }
 
@@ -1584,11 +1586,11 @@ private fun BigVoiceMicOrb(
 @Composable
 private fun ChatBubbleItem(
     message: ChatMessageEntity,
+    assistantTitle: String,
     pinContentDescription: String,
     onPinClick: () -> Unit
 ) {
     val isUser = message.role == "user"
-    val providerName = AiProvider.fromId(message.providerId).displayName
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1617,7 +1619,7 @@ private fun ChatBubbleItem(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isUser) "You" else "$providerName • ${message.modelName}",
+                        text = if (isUser) "You" else "$assistantTitle • ${message.modelName}",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isUser) CyanPulse else VioletAccent,
                         fontWeight = FontWeight.SemiBold,

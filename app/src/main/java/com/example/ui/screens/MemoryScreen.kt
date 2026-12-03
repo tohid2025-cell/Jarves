@@ -528,7 +528,7 @@ private fun HistoryMessageCard(message: ChatMessageEntity) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isUser) "You -> ${provider.displayName}" else "${provider.displayName} (${message.modelName})",
+                    text = if (isUser) "You -> Jarvis" else "Jarvis (${message.modelName})",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isUser) CyanPulse else VioletAccent
                 )

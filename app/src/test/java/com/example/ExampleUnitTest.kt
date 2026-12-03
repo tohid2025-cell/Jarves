@@ -70,6 +70,8 @@ class ExampleUnitTest {
         assertTrue(prompt.contains("Favorite tea is masala chai"))
         assertTrue(prompt.contains("বাংলা"))
         assertTrue(prompt.contains("Hello Gemini"))
+        assertTrue(prompt.contains("জারভিস"))
+        assertTrue(!prompt.contains("Jarvis (gemini)"))
     }
 
     @Test
@@ -99,13 +101,13 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 13
-              versionName = "2.2"
+              versionCode = 14
+              versionName = "2.3"
             }
             """.trimIndent()
         )
-        assertEquals(13, parsed.first)
-        assertEquals("2.2", parsed.second)
+        assertEquals(14, parsed.first)
+        assertEquals("2.3", parsed.second)
     }
 
     @Test
