@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -14,7 +17,6 @@ import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
 import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
-import com.example.data.network.GeminiLiveClient
 import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
@@ -24,6 +26,7 @@ import com.example.model.JarvisVoice
 import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
 import com.example.vision.ScreenFrameBus
+import com.example.voice.LiveVoiceController
 import com.example.voice.VoiceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +69,7 @@ data class JarvisUiState(
     val diagnosticLogs: List<String> = emptyList(),
     val isRunningDiagnostics: Boolean = false,
     val networkLabel: String = "",
+    val isOnline: Boolean = false,
     val isCameraLiveActive: Boolean = false,
     val useFrontCamera: Boolean = false,
     val isScreenSharing: Boolean = false
@@ -87,6 +91,13 @@ data class JarvisUiState(
     val hasActiveKey: Boolean
         get() = (hasKeyBySlot[activeSlotId] == true) ||
             (activeSlotId == "custom" && hasKeyByProvider[AiProvider.CUSTOM] == true)
+
+    val willUseLiveVoiceController: Boolean
+        get() = LiveVoiceController.shouldUseLiveVoice(
+            liveSwitchEnabled = useGeminiLive,
+            isInternetAvailable = isOnline,
+            hasGeminiKey = hasKeyByProvider[AiProvider.GEMINI] == true
+        ) && activeProvider == AiProvider.GEMINI
 }
 
 class JarvisViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,6 +108,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val keyVault = SecureKeyVault(application)
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -116,6 +128,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val diagnosticLogs: List<String> = emptyList(),
         val isRunningDiagnostics: Boolean = false,
         val networkLabel: String = "",
+        val isOnline: Boolean = false,
         val isCameraLiveActive: Boolean = false,
         val useFrontCamera: Boolean = false
     )
@@ -157,6 +170,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             diagnosticLogs = runtime.diagnosticLogs,
             isRunningDiagnostics = runtime.isRunningDiagnostics,
             networkLabel = runtime.networkLabel,
+            isOnline = runtime.isOnline,
             isCameraLiveActive = runtime.isCameraLiveActive,
             useFrontCamera = runtime.useFrontCamera,
             isScreenSharing = screenSharing
@@ -170,27 +184,57 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             hasKeyBySlot = runtimeState.value.hasKeyBySlot,
             maskedKeysBySlot = runtimeState.value.maskedKeysBySlot,
             githubTokenMask = runtimeState.value.githubTokenMask,
-            networkLabel = runtimeState.value.networkLabel
+            networkLabel = runtimeState.value.networkLabel,
+            isOnline = runtimeState.value.isOnline
         )
     )
 
     init {
         ScreenFrameBus.onFrameCaptured = { bytes ->
-            geminiLiveClient.sendImageFrame(bytes)
+            liveVoiceController.sendImageFrame(bytes)
         }
+        registerNetworkMonitor()
         appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
         checkForUpdates(autoDownloadIfAvailable = false)
+    }
+
+    private fun refreshConnectivitySnapshot() {
+        val app = getApplication<Application>()
+        val online = EthernetAwareHttpFactory.isInternetAvailable(app)
+        val label = EthernetAwareHttpFactory.describeActiveNetwork(app)
+        runtimeState.update { it.copy(isOnline = online, networkLabel = label) }
+    }
+
+    private fun registerNetworkMonitor() {
+        try {
+            val cm = getApplication<Application>()
+                .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = refreshConnectivitySnapshot()
+                override fun onLost(network: Network) = refreshConnectivitySnapshot()
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: android.net.NetworkCapabilities
+                ) = refreshConnectivitySnapshot()
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+        }
     }
 
     private fun appendDiagnostic(message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val entry = "[$time] $message"
+        val app = getApplication<Application>()
         runtimeState.update { state ->
             val updated = (state.diagnosticLogs + entry).takeLast(14)
             state.copy(
                 diagnosticLogs = updated,
                 liveStatusDetail = message,
-                networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(getApplication())
+                isOnline = EthernetAwareHttpFactory.isInternetAvailable(app),
+                networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app)
             )
         }
     }
@@ -236,7 +280,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     )
 
-    private val geminiLiveClient = GeminiLiveClient(
+    private val liveVoiceController = LiveVoiceController(
         context = application,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
@@ -303,11 +347,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         },
-        onFallbackToRest = { reason ->
+        onFallbackToOffline = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
                 val lang = uiState.value.language
                 ScreenFrameBus.stopSharing(getApplication())
-                appendDiagnostic("Fallback: $reason")
+                appendDiagnostic("Fallback to VoiceController: $reason")
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LISTENING,
@@ -328,13 +372,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private fun loadInitialKeyMetadata(): RuntimeState {
+        val app = getApplication<Application>()
         return RuntimeState(
             hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
             maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
             hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.hasApiKeyForSlot(it) },
             maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.getSavedKeyMaskForSlot(it) },
             githubTokenMask = keyVault.getGithubTokenMask(),
-            networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(getApplication())
+            networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app),
+            isOnline = EthernetAwareHttpFactory.isInternetAvailable(app)
         )
     }
 
@@ -372,7 +418,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             VoiceSessionState.LIVE_CONNECTING,
             VoiceSessionState.LIVE_ACTIVE -> {
-                geminiLiveClient.stopSession(notifyEnded = true)
+                liveVoiceController.stopSession(notifyEnded = true)
                 runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
                 return
             }
@@ -385,7 +431,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             VoiceSessionState.IDLE -> Unit
         }
 
-        if (!state.hasActiveKey) {
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        refreshConnectivitySnapshot()
+
+        // Allow offline VoiceController fallback when offline; check active key when online
+        if (online && !state.hasActiveKey) {
             runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
             return
         }
@@ -399,7 +449,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onPermissionGrantedStartVoice() {
-        if (uiState.value.hasActiveKey) {
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        if (!online || uiState.value.hasActiveKey) {
             startVoiceCapture()
         }
     }
@@ -411,22 +462,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startVoiceCapture() {
         val state = uiState.value
-        val apiKey = keyVault.getApiKey(state.activeProvider)
-        if (apiKey.isBlank()) {
-            runtimeState.update {
-                it.copy(errorMessage = AppStrings.forLanguage(state.language).noKeySubtitle)
-            }
-            return
-        }
+        val strings = AppStrings.forLanguage(state.language)
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        refreshConnectivitySnapshot()
+        val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
+        val useLiveVoice = LiveVoiceController.shouldUseLiveVoice(
+            liveSwitchEnabled = state.useGeminiLive,
+            isInternetAvailable = online,
+            hasGeminiKey = geminiKey.isNotBlank()
+        ) && state.activeProvider == AiProvider.GEMINI
 
         voiceController.stopSpeaking()
 
-        if (state.activeProvider == AiProvider.GEMINI && state.useGeminiLive) {
+        if (useLiveVoice) {
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LIVE_CONNECTING,
                     errorMessage = null,
-                    statusBanner = AppStrings.forLanguage(state.language).connectingLive
+                    statusBanner = strings.connectingLive
                 )
             }
             val sysPrompt = repository.buildSystemPrompt(
@@ -434,17 +487,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 notes = state.memoryNotes,
                 recentCrossProviderContext = state.chatMessages.takeLast(12)
             )
-            geminiLiveClient.startSession(
-                apiKey = apiKey,
+            liveVoiceController.startSession(
+                apiKey = geminiKey,
                 preferredModel = state.activeModel,
                 systemInstruction = sysPrompt,
                 voiceName = state.selectedVoice.apiVoiceName
             )
         } else {
+            val offlineBanner = if (state.useGeminiLive && !online) {
+                appendDiagnostic("Offline detected -> VoiceController fallback")
+                strings.offlineFallbackActive
+            } else {
+                null
+            }
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LISTENING,
                     partialTranscript = "",
+                    statusBanner = offlineBanner ?: it.statusBanner,
                     errorMessage = null
                 )
             }
@@ -486,7 +546,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun sendLiveVisionFrame(jpegBytes: ByteArray) {
-        geminiLiveClient.sendImageFrame(jpegBytes)
+        liveVoiceController.sendImageFrame(jpegBytes)
     }
 
     private fun ensureGeminiLiveStartedForVision() {
@@ -510,7 +570,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             notes = state.memoryNotes,
             recentCrossProviderContext = state.chatMessages.takeLast(12)
         )
-        geminiLiveClient.startSession(
+        liveVoiceController.startSession(
             apiKey = geminiKey,
             preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
             systemInstruction = sysPrompt,
@@ -658,7 +718,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
             uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
         ) {
-            geminiLiveClient.stopSession(notifyEnded = true)
+            liveVoiceController.stopSession(notifyEnded = true)
         }
         viewModelScope.launch {
             prefsRepo.setActiveProvider(provider)
@@ -669,7 +729,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
             uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
         ) {
-            geminiLiveClient.stopSession(notifyEnded = true)
+            liveVoiceController.stopSession(notifyEnded = true)
         }
         viewModelScope.launch {
             prefsRepo.setActiveProvider(catalogModel.provider)
@@ -731,9 +791,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setUseGeminiLive(enabled: Boolean) {
+        val state = uiState.value
+        if (!enabled && (state.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                state.voiceState == VoiceSessionState.LIVE_CONNECTING)
+        ) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        if (enabled && state.voiceState == VoiceSessionState.LISTENING) {
+            voiceController.stopListening()
+            runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
+        }
+        refreshConnectivitySnapshot()
         viewModelScope.launch {
             prefsRepo.setUseGeminiLive(enabled)
+            if (enabled && state.activeProvider != AiProvider.GEMINI && keyVault.hasApiKey(AiProvider.GEMINI)) {
+                prefsRepo.setActiveProvider(AiProvider.GEMINI)
+            }
         }
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        val modeDesc = if (enabled && online) {
+            "LiveVoiceController (online)"
+        } else {
+            "VoiceController (offline fallback)"
+        }
+        appendDiagnostic("Voice mode switch: $modeDesc")
     }
 
     fun setAutoSpeakReplies(enabled: Boolean) {
@@ -749,7 +830,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val wasLive = uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
             uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
         if (wasLive) {
-            geminiLiveClient.stopSession(notifyEnded = true)
+            liveVoiceController.stopSession(notifyEnded = true)
         }
         viewModelScope.launch {
             prefsRepo.setSelectedVoice(voice)
@@ -881,9 +962,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        try {
+            networkCallback?.let { cb ->
+                val cm = getApplication<Application>()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            }
+        } catch (_: Exception) {
+        }
+        networkCallback = null
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
-        geminiLiveClient.stopSession(notifyEnded = false)
+        liveVoiceController.release()
         voiceController.release()
     }
 }

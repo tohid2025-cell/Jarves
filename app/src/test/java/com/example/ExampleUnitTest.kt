@@ -101,13 +101,13 @@ class ExampleUnitTest {
         val parsed = com.example.data.network.AppUpdateChecker.parseRemoteVersion(
             """
             defaultConfig {
-              versionCode = 14
-              versionName = "2.3"
+              versionCode = 15
+              versionName = "2.4"
             }
             """.trimIndent()
         )
-        assertEquals(14, parsed.first)
-        assertEquals("2.3", parsed.second)
+        assertEquals(15, parsed.first)
+        assertEquals("2.4", parsed.second)
     }
 
     @Test
@@ -129,5 +129,38 @@ class ExampleUnitTest {
         assertTrue(catalog.all { it.websiteName.isNotBlank() && it.apiKeyUrl.startsWith("https://") })
         assertEquals("groq", com.example.model.TopModelsCatalog.platformSlotForUrl("https://api.groq.com/openai/v1"))
         assertEquals("deepseek", com.example.model.TopModelsCatalog.platformSlotForUrl("https://api.deepseek.com/v1"))
+    }
+
+    @Test
+    fun liveVoiceControllerRoutingUsesLiveOnlyWhenOnlineAndSwitchedOn() {
+        assertTrue(
+            com.example.voice.LiveVoiceController.shouldUseLiveVoice(
+                liveSwitchEnabled = true,
+                isInternetAvailable = true,
+                hasGeminiKey = true
+            )
+        )
+        assertTrue(
+            !com.example.voice.LiveVoiceController.shouldUseLiveVoice(
+                liveSwitchEnabled = true,
+                isInternetAvailable = false,
+                hasGeminiKey = true
+            )
+        )
+        assertTrue(
+            !com.example.voice.LiveVoiceController.shouldUseLiveVoice(
+                liveSwitchEnabled = false,
+                isInternetAvailable = true,
+                hasGeminiKey = true
+            )
+        )
+        assertEquals(
+            com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL,
+            com.example.voice.LiveVoiceController.resolveLiveModel("gemini-2.5-flash")
+        )
+        assertEquals(
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            com.example.voice.LiveVoiceController.resolveLiveModel("models/gemini-2.5-flash-native-audio-preview-12-2025")
+        )
     }
 }

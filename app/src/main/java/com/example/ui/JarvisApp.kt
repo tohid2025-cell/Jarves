@@ -248,6 +248,7 @@ fun JarvisApp(
                                 onSelectCatalogModel = viewModel::selectCatalogModel,
                                 onSaveApiKeyForSlot = viewModel::saveApiKeyForSlot,
                                 onSelectVoice = viewModel::setSelectedVoice,
+                                onToggleLiveVoice = viewModel::setUseGeminiLive,
                                 onToggleCamera = viewModel::setCameraLiveActive,
                                 onFlipCamera = viewModel::toggleFrontCamera,
                                 onCameraPermissionDenied = viewModel::onCameraPermissionDenied,

@@ -84,6 +84,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -121,6 +123,7 @@ import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
 import com.example.ui.components.Top50ModelsDialog
+import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanDeep
@@ -154,6 +157,7 @@ fun TalkScreen(
     onSelectCatalogModel: (CatalogModel) -> Unit,
     onSaveApiKeyForSlot: (String, String) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
+    onToggleLiveVoice: (Boolean) -> Unit,
     onToggleCamera: (Boolean) -> Unit,
     onFlipCamera: () -> Unit,
     onCameraPermissionDenied: () -> Unit,
@@ -522,6 +526,84 @@ fun TalkScreen(
                                 color = if (isSelected) CyanPulse else TextPrimary
                             )
                         }
+                    }
+                }
+            }
+
+            // Live / Offline Voice Mode Switch (LiveVoiceController when online, VoiceController fallback)
+            AnimatedVisibility(visible = !isImeVisible) {
+                val isLiveEffective = uiState.useGeminiLive && uiState.isOnline
+                val statusDotColor = when {
+                    !uiState.useGeminiLive -> TextMuted
+                    uiState.isOnline -> EmeraldOk
+                    else -> AmberWarn
+                }
+                val modeBadgeText = when {
+                    !uiState.useGeminiLive -> strings.switchOffFallbackBadge
+                    uiState.isOnline -> strings.liveModeOnlineBadge
+                    else -> strings.offlineFallbackBadge
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isLiveEffective) CyanPulse.copy(alpha = 0.10f) else SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isLiveEffective) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(statusDotColor)
+                            )
+                            Text(
+                                text = strings.liveModeSwitchLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = statusDotColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = modeBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusDotColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.useGeminiLive,
+                            onCheckedChange = onToggleLiveVoice,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = BgObsidian,
+                                checkedTrackColor = CyanPulse
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("talk_live_voice_switch")
+                        )
                     }
                 }
             }

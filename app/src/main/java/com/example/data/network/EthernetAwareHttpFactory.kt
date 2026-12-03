@@ -52,6 +52,15 @@ object EthernetAwareHttpFactory {
         return builder
     }
 
+    fun isInternetAvailable(context: Context?): Boolean {
+        val cm = context?.applicationContext
+            ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val net = findBestNetwork(cm) ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     fun describeActiveNetwork(context: Context?): String {
         val cm = context?.applicationContext
             ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

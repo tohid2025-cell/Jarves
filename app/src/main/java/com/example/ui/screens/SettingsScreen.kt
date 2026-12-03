@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -661,6 +662,28 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
+                        Spacer(Modifier.height(6.dp))
+                        val badgeColor = when {
+                            !uiState.useGeminiLive -> TextMuted
+                            uiState.isOnline -> EmeraldOk
+                            else -> AmberWarn
+                        }
+                        val badgeLabel = when {
+                            !uiState.useGeminiLive -> strings.switchOffFallbackBadge
+                            uiState.isOnline -> "${strings.liveModeOnlineBadge} (${uiState.networkLabel})"
+                            else -> strings.offlineFallbackBadge
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     Switch(
                         checked = uiState.useGeminiLive,
@@ -669,7 +692,9 @@ fun SettingsScreen(
                             checkedThumbColor = BgObsidian,
                             checkedTrackColor = CyanPulse
                         ),
-                        modifier = Modifier.testTag("toggle_gemini_live")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("toggle_gemini_live")
                     )
                 }
 

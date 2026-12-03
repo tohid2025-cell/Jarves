@@ -1,4 +1,4 @@
-package com.example.data.network
+package com.example.voice
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -14,6 +14,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
 import android.util.Base64
+import com.example.data.network.EthernetAwareHttpFactory
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -29,11 +30,11 @@ import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /**
- * Ultra-low-latency bidirectional Gemini Live API client over WebSocket (BidiGenerateContent).
- * Uses 20ms PCM16 capture frames, pre-warmed AudioTrack + AudioManager communication mode,
- * hardware AEC/NS, instant client-side barge-in, live JPEG vision frames, and complete-turn transcripts.
+ * Direct bidirectional voice controller powered by the Gemini Live API WebSocket (BidiGenerateContent).
+ * Streams raw 16kHz PCM16 mono microphone chunks via AudioRecord and plays incoming 24kHz PCM16
+ * response audio immediately via AudioTrack with NO speech-to-text or text-to-speech step.
  */
-class GeminiLiveClient(
+class LiveVoiceController(
     private val context: Context? = null,
     private val onSetupReady: () -> Unit,
     private val onUserTranscriptPartial: (String) -> Unit = {},
@@ -41,7 +42,7 @@ class GeminiLiveClient(
     private val onAssistantTurnComplete: (String) -> Unit,
     private val onAmplitudeChanged: (Float) -> Unit,
     private val onSessionEnded: () -> Unit,
-    private val onFallbackToRest: (String) -> Unit,
+    private val onFallbackToOffline: (String) -> Unit,
     private val onDiagnosticEvent: (String) -> Unit = {}
 ) {
 
@@ -88,8 +89,13 @@ class GeminiLiveClient(
     ) {
         stopSession(notifyEnded = false)
         if (apiKey.isBlank()) {
-            onDiagnosticEvent("Aborted: Missing Gemini API key")
-            onFallbackToRest("Missing Gemini API key.")
+            onDiagnosticEvent("Aborted LiveVoiceController: Missing Gemini API key")
+            onFallbackToOffline("Missing Gemini API key — using VoiceController fallback.")
+            return
+        }
+        if (context != null && !EthernetAwareHttpFactory.isInternetAvailable(context)) {
+            onDiagnosticEvent("Offline detected -> switching to VoiceController fallback")
+            onFallbackToOffline("No internet connection — using VoiceController offline fallback.")
             return
         }
 
@@ -106,21 +112,21 @@ class GeminiLiveClient(
         pendingOutputTranscript.clear()
         playbackQueue.clear()
 
-        // Pre-warm audio hardware concurrently during WebSocket TLS handshake
-        thread(start = true, isDaemon = true, name = "JarvisAudioPrewarm") {
+        // Pre-warm AudioTrack concurrently during WebSocket TLS handshake
+        thread(start = true, isDaemon = true, name = "LiveAudioPrewarm") {
             if (sessionSeq.get() == currentSessionId && isRunning) {
                 initAudioPlayback()
             }
         }
 
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
-        onDiagnosticEvent("Opening Live WS ($liveModel, voice=$voiceName) via $netName")
+        onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, voice=$voiceName) via $netName")
 
-        thread(start = true, isDaemon = true, name = "GeminiLiveWatchdog") {
+        thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog") {
             try {
                 Thread.sleep(10_000)
                 if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
-                    onDiagnosticEvent("Live setup timed out after 10s -> fallback to Speech")
+                    onDiagnosticEvent("Live setup timed out (10s) -> VoiceController fallback")
                     cleanupAudio()
                     isRunning = false
                     try {
@@ -128,7 +134,7 @@ class GeminiLiveClient(
                     } catch (_: Exception) {
                     }
                     webSocket = null
-                    onFallbackToRest("Gemini Live timed out (10s) — switched to Speech + AI.")
+                    onFallbackToOffline("Gemini Live timed out (10s) — switched to VoiceController.")
                 }
             } catch (_: InterruptedException) {
             }
@@ -138,7 +144,7 @@ class GeminiLiveClient(
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (sessionSeq.get() != currentSessionId) return
-                onDiagnosticEvent("WS connected (HTTP ${response.code}), sending setup...")
+                onDiagnosticEvent("Live WS connected (HTTP ${response.code}), sending setup...")
 
                 val setupPayload = buildSetupPayload(
                     liveModel = liveModel,
@@ -165,9 +171,9 @@ class GeminiLiveClient(
                 cleanupAudio()
                 isRunning = false
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
-                onDiagnosticEvent("WS closed$detail")
+                onDiagnosticEvent("Live WS closed$detail")
                 if (!wasSetup) {
-                    onFallbackToRest("Live closed$detail — using Speech + AI.")
+                    onFallbackToOffline("Live closed$detail — using VoiceController.")
                 } else {
                     onSessionEnded()
                 }
@@ -181,9 +187,9 @@ class GeminiLiveClient(
                 isRunning = false
                 val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
                 val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
-                onDiagnosticEvent("WS failure: $errMsg")
+                onDiagnosticEvent("Live WS failure: $errMsg")
                 if (!wasSetup) {
-                    onFallbackToRest("Live failed ($errMsg) — using Speech + AI.")
+                    onFallbackToOffline("Live failed ($errMsg) — using VoiceController.")
                 } else {
                     onSessionEnded()
                 }
@@ -192,8 +198,7 @@ class GeminiLiveClient(
     }
 
     /**
-     * Streams a compressed JPEG frame from camera or screen capture into the active Gemini Live session.
-     * Drops the frame cleanly if the socket send queue is busy so audio latency stays unaffected.
+     * Streams a compressed JPEG frame from camera or screen share into the active Gemini Live session.
      */
     fun sendImageFrame(jpegBytes: ByteArray) {
         val socket = webSocket ?: return
@@ -217,14 +222,14 @@ class GeminiLiveClient(
                 onDiagnosticEvent("Gemini Live error $errCode: $errMsg")
                 if (!setupCompleted) {
                     stopSession(notifyEnded = false)
-                    onFallbackToRest("Gemini Live error ($errCode): $errMsg")
+                    onFallbackToOffline("Gemini Live error ($errCode): $errMsg")
                 }
                 return
             }
 
             if (json.has("setupComplete")) {
                 setupCompleted = true
-                onDiagnosticEvent("Live ready! 20ms PCM + AEC + instant barge-in")
+                onDiagnosticEvent("LiveVoiceController ready! Streaming 20ms AudioRecord -> AudioTrack")
                 if (audioTrack == null) {
                     initAudioPlayback()
                 }
@@ -283,7 +288,7 @@ class GeminiLiveClient(
                 }
             }
         } catch (e: Exception) {
-            onDiagnosticEvent("Frame parse note: ${e.message}")
+            onDiagnosticEvent("Live frame note: ${e.message}")
         }
     }
 
@@ -296,7 +301,7 @@ class GeminiLiveClient(
     }
 
     private fun playReadyChime() {
-        thread(start = true, isDaemon = true, name = "JarvisReadyTone") {
+        thread(start = true, isDaemon = true, name = "LiveReadyTone") {
             try {
                 val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
                 toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 65)
@@ -310,12 +315,12 @@ class GeminiLiveClient(
     @SuppressLint("MissingPermission")
     private fun startAudioCapture() {
         if (audioRecord != null) return
-        val sampleRate = 16000
+        val sampleRate = INPUT_SAMPLE_RATE_HZ
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(1280)
+        ).coerceAtLeast(CHUNK_BYTES * 2)
 
         val recorder = listOf(
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -345,7 +350,7 @@ class GeminiLiveClient(
             recorder?.release()
             onDiagnosticEvent("AudioRecord init failed on device")
             stopSession(notifyEnded = false)
-            onFallbackToRest("Microphone stream unavailable; using speech recognition.")
+            onFallbackToOffline("Microphone stream unavailable; using VoiceController.")
             return
         }
 
@@ -366,12 +371,12 @@ class GeminiLiveClient(
         audioRecord = recorder
         recorder.startRecording()
 
-        recordThread = thread(start = true, name = "JarvisLiveMic") {
+        recordThread = thread(start = true, name = "LiveVoiceAudioRecord") {
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
             }
-            val buffer = ByteArray(640) // 20ms ultra-low-latency chunks at 16kHz PCM16 mono
+            val buffer = ByteArray(CHUNK_BYTES) // 20ms PCM16 mono chunks @ 16kHz
 
             while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = recorder.read(buffer, 0, buffer.size)
@@ -393,8 +398,7 @@ class GeminiLiveClient(
     private fun initAudioPlayback() {
         if (audioTrack != null || !isRunning) return
 
-        // Ensure normal speaker/media routing so audio always plays out of the loudspeaker
-        // instead of getting trapped in the phone-call earpiece on MIUI / Android 10.
+        // Keep MODE_NORMAL + USAGE_MEDIA so speaker output is never trapped in the call earpiece
         try {
             val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
@@ -414,7 +418,7 @@ class GeminiLiveClient(
         } catch (_: Exception) {
         }
 
-        val sampleRate = 24000
+        val sampleRate = OUTPUT_SAMPLE_RATE_HZ
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -447,7 +451,7 @@ class GeminiLiveClient(
         audioTrack = track
         playbackQueue.clear()
 
-        playbackThread = thread(start = true, name = "JarvisLiveSpeaker") {
+        playbackThread = thread(start = true, name = "LiveVoiceAudioTrack") {
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
@@ -531,6 +535,10 @@ class GeminiLiveClient(
         }
     }
 
+    fun release() {
+        stopSession(notifyEnded = false)
+    }
+
     private fun cleanupAudio() {
         isModelSpeaking.set(false)
         playbackQueue.clear()
@@ -584,18 +592,29 @@ class GeminiLiveClient(
         }
     }
 
-    private fun resolveLiveModel(preferred: String): String {
-        val clean = preferred.removePrefix("models/").trim()
-        return if (clean.contains("live", ignoreCase = true) ||
-            clean.contains("native-audio", ignoreCase = true)
-        ) {
-            clean
-        } else {
-            "gemini-2.5-flash-native-audio-preview-12-2025"
-        }
-    }
-
     companion object {
+        const val INPUT_SAMPLE_RATE_HZ = 16000
+        const val OUTPUT_SAMPLE_RATE_HZ = 24000
+        const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
+        const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+
+        fun shouldUseLiveVoice(
+            liveSwitchEnabled: Boolean,
+            isInternetAvailable: Boolean,
+            hasGeminiKey: Boolean
+        ): Boolean = liveSwitchEnabled && isInternetAvailable && hasGeminiKey
+
+        fun resolveLiveModel(preferred: String): String {
+            val clean = preferred.removePrefix("models/").trim()
+            return if (clean.contains("live", ignoreCase = true) ||
+                clean.contains("native-audio", ignoreCase = true)
+            ) {
+                clean
+            } else {
+                DEFAULT_LIVE_MODEL
+            }
+        }
+
         fun buildSetupPayload(
             liveModel: String,
             systemInstruction: String,

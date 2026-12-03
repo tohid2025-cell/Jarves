@@ -112,7 +112,12 @@ data class JarvisStrings(
     val websiteLabel: String,
     val openKeyPageShort: String,
     val selectedBadge: String,
-    val previewVoiceButton: String
+    val previewVoiceButton: String,
+    val liveModeSwitchLabel: String,
+    val liveModeOnlineBadge: String,
+    val offlineFallbackBadge: String,
+    val offlineFallbackActive: String,
+    val switchOffFallbackBadge: String
 )
 
 object AppStrings {
@@ -183,8 +188,8 @@ object AppStrings {
         getOfficialApiKeyHint = "Opens the official API key page in your browser (goes straight to keys if signed in).",
         customBaseUrlLabel = "Custom Base URL",
         voiceOptionsSection = "Voice & Live Audio",
-        geminiLiveLabel = "Use Gemini Live API",
-        geminiLiveDesc = "Real-time bidirectional voice stream when Gemini is active (auto-falls back to speech recognition if unavailable).",
+        geminiLiveLabel = "Auto Live Voice (LiveVoiceController)",
+        geminiLiveDesc = "Uses LiveVoiceController (direct AudioRecord & AudioTrack via Gemini Live, no STT/TTS) when internet is available, and falls back to VoiceController offline.",
         autoSpeakLabel = "Speak replies aloud",
         autoSpeakDesc = "Automatically read Jarvis responses using device speech output.",
         activeBadge = "Active",
@@ -226,7 +231,12 @@ object AppStrings {
         websiteLabel = "Website",
         openKeyPageShort = "Get Key",
         selectedBadge = "Selected",
-        previewVoiceButton = "Test Speaker & Preview Voice"
+        previewVoiceButton = "Test Speaker & Preview Voice",
+        liveModeSwitchLabel = "Live Voice",
+        liveModeOnlineBadge = "Online • Live Audio",
+        offlineFallbackBadge = "Offline • Fallback",
+        offlineFallbackActive = "No internet — using VoiceController offline fallback",
+        switchOffFallbackBadge = "Standard Voice"
     )
 
     private val bengali = JarvisStrings(
@@ -296,8 +306,8 @@ object AppStrings {
         getOfficialApiKeyHint = "ব্রাউজারে অফিসিয়াল API কী পেজ খুলবে (লগইন করা থাকলে সরাসরি কী পেজে নিয়ে যাবে)।",
         customBaseUrlLabel = "কাস্টম Base URL",
         voiceOptionsSection = "ভয়েস ও লাইভ অডিও",
-        geminiLiveLabel = "Gemini Live API ব্যবহার করুন",
-        geminiLiveDesc = "জেমিনি সক্রিয় থাকলে রিয়েল-টাইম ভয়েস স্ট্রিম চলবে (সম্ভব না হলে স্বয়ংক্রিয়ভাবে স্পিচ রিকগনিশন চলবে)।",
+        geminiLiveLabel = "অটো লাইভ ভয়েস (LiveVoiceController)",
+        geminiLiveDesc = "ইন্টারনেট থাকলে সরাসরি LiveVoiceController (AudioRecord ও AudioTrack, কোনো STT/TTS ধাপ ছাড়া) ব্যবহার করবে, আর ইন্টারনেট না থাকলে VoiceController চলবে।",
         autoSpeakLabel = "উত্তর মুখে বলুন (TTS)",
         autoSpeakDesc = "জারভিসের উত্তর স্বয়ংক্রিয়ভাবে ফোনের ভয়েসে শোনাবে।",
         activeBadge = "সক্রিয়",
@@ -339,7 +349,12 @@ object AppStrings {
         websiteLabel = "ওয়েবসাইট",
         openKeyPageShort = "কী নিন",
         selectedBadge = "নির্বাচিত",
-        previewVoiceButton = "ভয়েস ও স্পিকার টেস্ট করুন"
+        previewVoiceButton = "ভয়েস ও স্পিকার টেস্ট করুন",
+        liveModeSwitchLabel = "লাইভ ভয়েস",
+        liveModeOnlineBadge = "অনলাইন • লাইভ অডিও",
+        offlineFallbackBadge = "অফলাইন • ফলব্যাক",
+        offlineFallbackActive = "ইন্টারনেট নেই — VoiceController অফলাইন মোড চলছে",
+        switchOffFallbackBadge = "সাধারণ ভয়েস"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {
