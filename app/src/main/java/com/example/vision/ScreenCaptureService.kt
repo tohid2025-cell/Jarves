@@ -59,10 +59,19 @@ object ScreenFrameBus {
     }
 
     fun stopSharing(context: Context) {
+        if (!_isSharing.value) return
+        _isSharing.value = false
         val intent = Intent(context, ScreenCaptureService::class.java).apply {
             action = ScreenCaptureService.ACTION_STOP
         }
-        context.startService(intent)
+        try {
+            context.startService(intent)
+        } catch (_: Exception) {
+            try {
+                context.stopService(Intent(context, ScreenCaptureService::class.java))
+            } catch (_: Exception) {
+            }
+        }
     }
 }
 
@@ -195,7 +204,10 @@ class ScreenCaptureService : Service() {
     private fun stopCaptureAndSelf() {
         ScreenFrameBus.setSharing(false)
         releaseCaptureResources()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
         stopSelf()
     }
 

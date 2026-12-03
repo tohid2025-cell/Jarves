@@ -27,6 +27,7 @@ import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
 import com.example.vision.ScreenFrameBus
 import com.example.voice.LiveVoiceController
+import com.example.voice.LiveVoiceServiceBus
 import com.example.voice.VoiceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,6 +194,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         ScreenFrameBus.onFrameCaptured = { bytes ->
             liveVoiceController.sendImageFrame(bytes)
         }
+        LiveVoiceServiceBus.onStopLiveRequested = {
+            viewModelScope.launch(Dispatchers.Main) {
+                liveVoiceController.stopSession(notifyEnded = true)
+            }
+        }
         registerNetworkMonitor()
         appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
         checkForUpdates(autoDownloadIfAvailable = false)
@@ -211,12 +217,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return
             val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = refreshConnectivitySnapshot()
-                override fun onLost(network: Network) = refreshConnectivitySnapshot()
+                override fun onAvailable(network: Network) {
+                    viewModelScope.launch(Dispatchers.Main) { refreshConnectivitySnapshot() }
+                }
+
+                override fun onLost(network: Network) {
+                    viewModelScope.launch(Dispatchers.Main) { refreshConnectivitySnapshot() }
+                }
+
                 override fun onCapabilitiesChanged(
                     network: Network,
                     networkCapabilities: android.net.NetworkCapabilities
-                ) = refreshConnectivitySnapshot()
+                ) {
+                    viewModelScope.launch(Dispatchers.Main) { refreshConnectivitySnapshot() }
+                }
             }
             cm.registerDefaultNetworkCallback(callback)
             networkCallback = callback
@@ -242,40 +256,50 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val voiceController = VoiceController(
         context = application,
         onPartialResult = { partial ->
-            runtimeState.update { it.copy(partialTranscript = partial) }
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { it.copy(partialTranscript = partial) }
+            }
         },
         onFinalResult = { transcript ->
-            runtimeState.update {
-                it.copy(
-                    partialTranscript = "",
-                    audioAmplitude = 0f,
-                    voiceState = VoiceSessionState.IDLE
-                )
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update {
+                    it.copy(
+                        partialTranscript = "",
+                        audioAmplitude = 0f,
+                        voiceState = VoiceSessionState.IDLE
+                    )
+                }
+                sendMessage(transcript, fromVoice = true)
             }
-            sendMessage(transcript, fromVoice = true)
         },
         onRmsChanged = { amp ->
-            runtimeState.update { it.copy(audioAmplitude = amp) }
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { it.copy(audioAmplitude = amp) }
+            }
         },
         onRecognitionError = { message ->
-            appendDiagnostic("Speech error: $message")
-            runtimeState.update {
-                it.copy(
-                    voiceState = VoiceSessionState.IDLE,
-                    partialTranscript = "",
-                    audioAmplitude = 0f,
-                    errorMessage = message
-                )
+            viewModelScope.launch(Dispatchers.Main) {
+                appendDiagnostic("Speech error: $message")
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        partialTranscript = "",
+                        audioAmplitude = 0f,
+                        errorMessage = message
+                    )
+                }
             }
         },
         onSpeakingStateChanged = { speaking ->
-            runtimeState.update { state ->
-                val nextVoiceState = when {
-                    speaking -> VoiceSessionState.SPEAKING
-                    state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
-                    else -> state.voiceState
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { state ->
+                    val nextVoiceState = when {
+                        speaking -> VoiceSessionState.SPEAKING
+                        state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
+                        else -> state.voiceState
+                    }
+                    state.copy(voiceState = nextVoiceState)
                 }
-                state.copy(voiceState = nextVoiceState)
             }
         }
     )
@@ -284,6 +308,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         context = application,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
+                LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
@@ -336,6 +361,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onSessionEnded = {
             viewModelScope.launch(Dispatchers.Main) {
+                LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
                 ScreenFrameBus.stopSharing(getApplication())
                 runtimeState.update {
                     it.copy(
@@ -350,6 +376,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onFallbackToOffline = { reason ->
             viewModelScope.launch(Dispatchers.Main) {
                 val lang = uiState.value.language
+                LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
                 ScreenFrameBus.stopSharing(getApplication())
                 appendDiagnostic("Fallback to VoiceController: $reason")
                 runtimeState.update {
@@ -475,6 +502,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         voiceController.stopSpeaking()
 
         if (useLiveVoice) {
+            LiveVoiceServiceBus.startIfPermitted(getApplication())
+            LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LIVE_CONNECTING,
@@ -558,6 +587,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        LiveVoiceServiceBus.startIfPermitted(getApplication())
+        LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
         runtimeState.update {
             it.copy(
                 voiceState = VoiceSessionState.LIVE_CONNECTING,
@@ -971,9 +1002,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Exception) {
         }
         networkCallback = null
+        LiveVoiceServiceBus.onStopLiveRequested = null
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
         liveVoiceController.release()
+        LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()
     }
 }

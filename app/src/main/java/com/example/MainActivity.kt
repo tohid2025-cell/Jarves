@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.ui.JarvisApp
 import com.example.ui.theme.JarvisTheme
+import com.example.voice.LiveVoiceServiceBus
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,5 +22,22 @@ class MainActivity : ComponentActivity() {
                 JarvisApp()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        LiveVoiceServiceBus.startIfPermitted(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LiveVoiceServiceBus.startIfPermitted(this)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations && !LiveVoiceServiceBus.isLiveSessionActive.value) {
+            LiveVoiceServiceBus.stop(this)
+        }
+        super.onDestroy()
     }
 }

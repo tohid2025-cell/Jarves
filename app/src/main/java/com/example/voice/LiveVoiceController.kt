@@ -12,6 +12,8 @@ import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.util.Base64
 import com.example.data.network.EthernetAwareHttpFactory
@@ -22,6 +24,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,6 +57,21 @@ class LiveVoiceController(
         pingIntervalSeconds = 20
     ).build()
 
+    // Single-threaded executor serializes initAudioPlayback, startAudioCapture, and cleanupAudio
+    // so AudioRecord/AudioTrack are never released while initializing or reading/writing.
+    private val audioLifecycleExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LiveVoiceAudioLifecycle").apply { isDaemon = true }
+    }
+    private val audioTrackLock = Any()
+    private val transcriptLock = Any()
+    private val socketLock = Any()
+
+    private val mainHandler: Handler? = try {
+        Handler(Looper.getMainLooper())
+    } catch (_: Throwable) {
+        null
+    }
+
     @Volatile
     private var webSocket: WebSocket? = null
     @Volatile
@@ -65,7 +83,10 @@ class LiveVoiceController(
     private val isModelSpeaking = AtomicBoolean(false)
     @Volatile
     private var lastAudioEnqueuedAtMs = 0L
+    @Volatile
+    private var lastAmplitudePostedAtMs = 0L
 
+    private var watchdogThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
@@ -81,6 +102,15 @@ class LiveVoiceController(
 
     fun isLiveActive(): Boolean = isRunning && setupCompleted
 
+    private fun postToMain(block: () -> Unit) {
+        val handler = mainHandler
+        if (handler == null || Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            handler.post(block)
+        }
+    }
+
     fun startSession(
         apiKey: String,
         preferredModel: String,
@@ -89,13 +119,17 @@ class LiveVoiceController(
     ) {
         stopSession(notifyEnded = false)
         if (apiKey.isBlank()) {
-            onDiagnosticEvent("Aborted LiveVoiceController: Missing Gemini API key")
-            onFallbackToOffline("Missing Gemini API key — using VoiceController fallback.")
+            postToMain {
+                onDiagnosticEvent("Aborted LiveVoiceController: Missing Gemini API key")
+                onFallbackToOffline("Missing Gemini API key — using VoiceController fallback.")
+            }
             return
         }
         if (context != null && !EthernetAwareHttpFactory.isInternetAvailable(context)) {
-            onDiagnosticEvent("Offline detected -> switching to VoiceController fallback")
-            onFallbackToOffline("No internet connection — using VoiceController offline fallback.")
+            postToMain {
+                onDiagnosticEvent("Offline detected -> switching to VoiceController fallback")
+                onFallbackToOffline("No internet connection — using VoiceController offline fallback.")
+            }
             return
         }
 
@@ -108,110 +142,155 @@ class LiveVoiceController(
         setupCompleted = false
         isModelSpeaking.set(false)
         lastAudioEnqueuedAtMs = 0L
-        pendingInputTranscript.clear()
-        pendingOutputTranscript.clear()
+        synchronized(transcriptLock) {
+            pendingInputTranscript.clear()
+            pendingOutputTranscript.clear()
+        }
         playbackQueue.clear()
 
-        // Pre-warm AudioTrack concurrently during WebSocket TLS handshake
-        thread(start = true, isDaemon = true, name = "LiveAudioPrewarm") {
+        // Pre-warm AudioTrack serially during WebSocket TLS handshake
+        audioLifecycleExecutor.execute {
             if (sessionSeq.get() == currentSessionId && isRunning) {
-                initAudioPlayback()
+                initAudioPlayback(currentSessionId)
             }
         }
 
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
-        onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, voice=$voiceName) via $netName")
+        postToMain {
+            onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, voice=$voiceName) via $netName")
+        }
 
-        thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog") {
+        watchdogThread = thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog") {
             try {
                 Thread.sleep(10_000)
                 if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
-                    onDiagnosticEvent("Live setup timed out (10s) -> VoiceController fallback")
-                    cleanupAudio()
                     isRunning = false
-                    try {
-                        webSocket?.cancel()
-                    } catch (_: Exception) {
+                    synchronized(socketLock) {
+                        try {
+                            webSocket?.cancel()
+                        } catch (_: Exception) {
+                        }
+                        webSocket = null
                     }
-                    webSocket = null
-                    onFallbackToOffline("Gemini Live timed out (10s) — switched to VoiceController.")
+                    audioLifecycleExecutor.execute { cleanupAudio() }
+                    postToMain {
+                        onDiagnosticEvent("Live setup timed out (10s) -> VoiceController fallback")
+                        onFallbackToOffline("Gemini Live timed out (10s) — switched to VoiceController.")
+                    }
                 }
             } catch (_: InterruptedException) {
             }
         }
 
         val request = Request.Builder().url(wsUrl).build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (sessionSeq.get() != currentSessionId) return
-                onDiagnosticEvent("Live WS connected (HTTP ${response.code}), sending setup...")
+                if (sessionSeq.get() != currentSessionId || !isRunning) return
+                postToMain {
+                    onDiagnosticEvent("Live WS connected (HTTP ${response.code}), sending setup...")
+                }
 
                 val setupPayload = buildSetupPayload(
                     liveModel = liveModel,
                     systemInstruction = systemInstruction,
                     voiceName = voiceName
                 )
-                webSocket.send(setupPayload.toString())
+                try {
+                    webSocket.send(setupPayload.toString())
+                } catch (_: Exception) {
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (sessionSeq.get() != currentSessionId) return
-                handleServerMessage(text)
+                if (sessionSeq.get() != currentSessionId || !isRunning) return
+                handleServerMessage(currentSessionId, text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (sessionSeq.get() != currentSessionId) return
-                handleServerMessage(bytes.utf8())
+                if (sessionSeq.get() != currentSessionId || !isRunning) return
+                handleServerMessage(currentSessionId, bytes.utf8())
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
-                flushRemainingUserTranscript()
-                cleanupAudio()
                 isRunning = false
+                setupCompleted = false
+                synchronized(socketLock) {
+                    if (this@LiveVoiceController.webSocket === webSocket) {
+                        this@LiveVoiceController.webSocket = null
+                    }
+                }
+                flushRemainingUserTranscript()
+                audioLifecycleExecutor.execute { cleanupAudio() }
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
-                onDiagnosticEvent("Live WS closed$detail")
-                if (!wasSetup) {
-                    onFallbackToOffline("Live closed$detail — using VoiceController.")
-                } else {
-                    onSessionEnded()
+                postToMain {
+                    onDiagnosticEvent("Live WS closed$detail")
+                    onAmplitudeChanged(0f)
+                    if (!wasSetup) {
+                        onFallbackToOffline("Live closed$detail — using VoiceController.")
+                    } else {
+                        onSessionEnded()
+                    }
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (sessionSeq.get() != currentSessionId) return
                 val wasSetup = setupCompleted
-                flushRemainingUserTranscript()
-                cleanupAudio()
                 isRunning = false
+                setupCompleted = false
+                synchronized(socketLock) {
+                    if (this@LiveVoiceController.webSocket === webSocket) {
+                        this@LiveVoiceController.webSocket = null
+                    }
+                }
+                flushRemainingUserTranscript()
+                audioLifecycleExecutor.execute { cleanupAudio() }
                 val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
                 val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
-                onDiagnosticEvent("Live WS failure: $errMsg")
-                if (!wasSetup) {
-                    onFallbackToOffline("Live failed ($errMsg) — using VoiceController.")
-                } else {
-                    onSessionEnded()
+                postToMain {
+                    onDiagnosticEvent("Live WS failure: $errMsg")
+                    onAmplitudeChanged(0f)
+                    if (!wasSetup) {
+                        onFallbackToOffline("Live failed ($errMsg) — using VoiceController.")
+                    } else {
+                        onSessionEnded()
+                    }
                 }
             }
         })
+        synchronized(socketLock) {
+            if (sessionSeq.get() == currentSessionId && isRunning) {
+                webSocket = socket
+            } else {
+                try {
+                    socket.cancel()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     /**
      * Streams a compressed JPEG frame from camera or screen share into the active Gemini Live session.
      */
     fun sendImageFrame(jpegBytes: ByteArray) {
-        val socket = webSocket ?: return
+        val socket = synchronized(socketLock) { webSocket } ?: return
         if (!isRunning || !setupCompleted || jpegBytes.isEmpty()) return
         if (socket.queueSize() > 512_000L) return
 
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        socket.send(
-            """{"realtimeInput":{"mediaChunks":[{"mimeType":"image/jpeg","data":"$b64"}]}}"""
-        )
+        try {
+            socket.send(
+                """{"realtimeInput":{"mediaChunks":[{"mimeType":"image/jpeg","data":"$b64"}]}}"""
+            )
+        } catch (_: Exception) {
+        }
     }
 
-    private fun handleServerMessage(raw: String) {
+    private fun handleServerMessage(sessionId: Int, raw: String) {
+        if (sessionSeq.get() != sessionId || !isRunning) return
         try {
             val json = JSONObject(raw)
 
@@ -219,23 +298,30 @@ class LiveVoiceController(
             if (errorObj != null) {
                 val errCode = errorObj.optInt("code", -1)
                 val errMsg = errorObj.optString("message", "Unknown Gemini Live error")
-                onDiagnosticEvent("Gemini Live error $errCode: $errMsg")
+                postToMain { onDiagnosticEvent("Gemini Live error $errCode: $errMsg") }
                 if (!setupCompleted) {
                     stopSession(notifyEnded = false)
-                    onFallbackToOffline("Gemini Live error ($errCode): $errMsg")
+                    postToMain { onFallbackToOffline("Gemini Live error ($errCode): $errMsg") }
                 }
                 return
             }
 
             if (json.has("setupComplete")) {
+                if (sessionSeq.get() != sessionId || !isRunning) return
                 setupCompleted = true
-                onDiagnosticEvent("LiveVoiceController ready! Streaming 20ms AudioRecord -> AudioTrack")
-                if (audioTrack == null) {
-                    initAudioPlayback()
+                audioLifecycleExecutor.execute {
+                    if (sessionSeq.get() == sessionId && isRunning) {
+                        if (audioTrack == null) {
+                            initAudioPlayback(sessionId)
+                        }
+                        startAudioCapture(sessionId)
+                    }
                 }
-                startAudioCapture()
                 playReadyChime()
-                onSetupReady()
+                postToMain {
+                    onDiagnosticEvent("LiveVoiceController ready! Streaming 20ms AudioRecord -> AudioTrack")
+                    onSetupReady()
+                }
                 return
             }
 
@@ -243,22 +329,29 @@ class LiveVoiceController(
 
             if (serverContent.optBoolean("interrupted", false)) {
                 flushAudioPlayback()
-                pendingOutputTranscript.clear()
+                synchronized(transcriptLock) {
+                    pendingOutputTranscript.clear()
+                }
             }
 
             val inputTranscript = serverContent.optJSONObject("inputTranscription")
                 ?.optString("text")
                 .orEmpty()
             if (inputTranscript.isNotBlank()) {
-                pendingInputTranscript.append(inputTranscript)
-                onUserTranscriptPartial(pendingInputTranscript.toString().trim())
+                val partial = synchronized(transcriptLock) {
+                    pendingInputTranscript.append(inputTranscript)
+                    pendingInputTranscript.toString().trim()
+                }
+                postToMain { onUserTranscriptPartial(partial) }
             }
 
             val outputTranscript = serverContent.optJSONObject("outputTranscription")
                 ?.optString("text")
                 .orEmpty()
             if (outputTranscript.isNotBlank()) {
-                pendingOutputTranscript.append(outputTranscript)
+                synchronized(transcriptLock) {
+                    pendingOutputTranscript.append(outputTranscript)
+                }
             }
 
             val modelTurn = serverContent.optJSONObject("modelTurn")
@@ -268,7 +361,9 @@ class LiveVoiceController(
                     val part = parts.optJSONObject(i) ?: continue
                     val partText = part.optString("text")
                     if (partText.isNotBlank() && outputTranscript.isBlank()) {
-                        pendingOutputTranscript.append(partText)
+                        synchronized(transcriptLock) {
+                            pendingOutputTranscript.append(partText)
+                        }
                     }
                     val inlineData = part.optJSONObject("inlineData")
                     val mimeType = inlineData?.optString("mimeType").orEmpty()
@@ -281,40 +376,51 @@ class LiveVoiceController(
 
             if (serverContent.optBoolean("turnComplete", false)) {
                 flushRemainingUserTranscript()
-                val reply = pendingOutputTranscript.toString().trim()
-                pendingOutputTranscript.clear()
+                val reply = synchronized(transcriptLock) {
+                    val text = pendingOutputTranscript.toString().trim()
+                    pendingOutputTranscript.clear()
+                    text
+                }
                 if (reply.isNotEmpty()) {
-                    onAssistantTurnComplete(reply)
+                    postToMain { onAssistantTurnComplete(reply) }
                 }
             }
         } catch (e: Exception) {
-            onDiagnosticEvent("Live frame note: ${e.message}")
+            postToMain { onDiagnosticEvent("Live frame note: ${e.message}") }
         }
     }
 
     private fun flushRemainingUserTranscript() {
-        val spoken = pendingInputTranscript.toString().trim()
-        pendingInputTranscript.clear()
+        val spoken = synchronized(transcriptLock) {
+            val text = pendingInputTranscript.toString().trim()
+            pendingInputTranscript.clear()
+            text
+        }
         if (spoken.isNotEmpty()) {
-            onUserTranscript(spoken)
+            postToMain { onUserTranscript(spoken) }
         }
     }
 
     private fun playReadyChime() {
         thread(start = true, isDaemon = true, name = "LiveReadyTone") {
+            var toneGen: ToneGenerator? = null
             try {
-                val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+                toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
                 toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 65)
                 Thread.sleep(90)
-                toneGen.release()
             } catch (_: Exception) {
+            } finally {
+                try {
+                    toneGen?.release()
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startAudioCapture() {
-        if (audioRecord != null) return
+    private fun startAudioCapture(sessionId: Int) {
+        if (audioRecord != null || !isRunning || sessionSeq.get() != sessionId) return
         val sampleRate = INPUT_SAMPLE_RATE_HZ
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -347,10 +453,17 @@ class LiveVoiceController(
         }
 
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder?.release()
-            onDiagnosticEvent("AudioRecord init failed on device")
-            stopSession(notifyEnded = false)
-            onFallbackToOffline("Microphone stream unavailable; using VoiceController.")
+            try {
+                recorder?.release()
+            } catch (_: Exception) {
+            }
+            if (sessionSeq.get() == sessionId && isRunning) {
+                stopSession(notifyEnded = false)
+                postToMain {
+                    onDiagnosticEvent("AudioRecord init failed on device")
+                    onFallbackToOffline("Microphone stream unavailable; using VoiceController.")
+                }
+            }
             return
         }
 
@@ -368,8 +481,38 @@ class LiveVoiceController(
         } catch (_: Exception) {
         }
 
+        if (sessionSeq.get() != sessionId || !isRunning) {
+            try {
+                echoCanceler?.release()
+            } catch (_: Exception) {
+            }
+            echoCanceler = null
+            try {
+                noiseSuppressor?.release()
+            } catch (_: Exception) {
+            }
+            noiseSuppressor = null
+            try {
+                recorder.release()
+            } catch (_: Exception) {
+            }
+            return
+        }
+
         audioRecord = recorder
-        recorder.startRecording()
+        try {
+            recorder.startRecording()
+        } catch (e: Exception) {
+            cleanupAudio()
+            if (sessionSeq.get() == sessionId) {
+                isRunning = false
+                postToMain {
+                    onDiagnosticEvent("AudioRecord start failed: ${e.message}")
+                    onFallbackToOffline("Microphone start failed; using VoiceController.")
+                }
+            }
+            return
+        }
 
         recordThread = thread(start = true, name = "LiveVoiceAudioRecord") {
             try {
@@ -378,25 +521,45 @@ class LiveVoiceController(
             }
             val buffer = ByteArray(CHUNK_BYTES) // 20ms PCM16 mono chunks @ 16kHz
 
-            while (isRunning && recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    val amplitude = computeNormalizedRms(buffer, read)
-                    onAmplitudeChanged(amplitude)
+            try {
+                while (isRunning &&
+                    sessionSeq.get() == sessionId &&
+                    recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                ) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (!isRunning || sessionSeq.get() != sessionId) break
+                    if (read > 0) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastAmplitudePostedAtMs >= 40L) {
+                            lastAmplitudePostedAtMs = now
+                            val amplitude = computeNormalizedRms(buffer, read)
+                            postToMain {
+                                if (isRunning && sessionSeq.get() == sessionId) {
+                                    onAmplitudeChanged(amplitude)
+                                }
+                            }
+                        }
 
-                    val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
-                    val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                    webSocket?.send(
-                        """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
-                    )
+                        val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
+                        val socket = synchronized(socketLock) { webSocket }
+                        try {
+                            socket?.send(
+                                """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
+                            )
+                        } catch (_: Exception) {
+                        }
+                    } else if (read < 0) {
+                        break
+                    }
                 }
+            } catch (_: Throwable) {
             }
         }
     }
 
-    @Synchronized
-    private fun initAudioPlayback() {
-        if (audioTrack != null || !isRunning) return
+    private fun initAudioPlayback(sessionId: Int) {
+        if (audioTrack != null || !isRunning || sessionSeq.get() != sessionId) return
 
         // Keep MODE_NORMAL + USAGE_MEDIA so speaker output is never trapped in the call earpiece
         try {
@@ -447,8 +610,27 @@ class LiveVoiceController(
             builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         }
 
-        val track = builder.build().also { it.play() }
-        audioTrack = track
+        val track = try {
+            builder.build().also { it.play() }
+        } catch (_: Exception) {
+            null
+        } ?: return
+
+        if (!isRunning || sessionSeq.get() != sessionId) {
+            try {
+                track.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                track.release()
+            } catch (_: Exception) {
+            }
+            return
+        }
+
+        synchronized(audioTrackLock) {
+            audioTrack = track
+        }
         playbackQueue.clear()
 
         playbackThread = thread(start = true, name = "LiveVoiceAudioTrack") {
@@ -456,8 +638,8 @@ class LiveVoiceController(
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
             }
-            while (isRunning) {
-                try {
+            try {
+                while (isRunning && sessionSeq.get() == sessionId) {
                     val chunk = playbackQueue.poll(80, TimeUnit.MILLISECONDS)
                     if (chunk == null) {
                         if (isModelSpeaking.get() &&
@@ -467,17 +649,24 @@ class LiveVoiceController(
                         }
                         continue
                     }
-                    if (!isRunning) break
+                    // Empty sentinel wakes the loop immediately when stopping
+                    if (chunk.isEmpty() || !isRunning || sessionSeq.get() != sessionId) break
+
                     var offset = 0
-                    while (offset < chunk.size && isRunning) {
-                        val written = track.write(chunk, offset, chunk.size - offset)
+                    while (offset < chunk.size && isRunning && sessionSeq.get() == sessionId) {
+                        val written = synchronized(audioTrackLock) {
+                            if (!isRunning || audioTrack !== track) {
+                                -1
+                            } else {
+                                track.write(chunk, offset, chunk.size - offset)
+                            }
+                        }
                         if (written <= 0) break
                         offset += written
                     }
-                } catch (_: InterruptedException) {
-                    break
-                } catch (_: Exception) {
                 }
+            } catch (_: InterruptedException) {
+            } catch (_: Throwable) {
             }
         }
     }
@@ -493,13 +682,19 @@ class LiveVoiceController(
     private fun flushAudioPlayback() {
         isModelSpeaking.set(false)
         playbackQueue.clear()
-        try {
-            audioTrack?.let { track ->
-                track.pause()
-                track.flush()
-                track.play()
+        synchronized(audioTrackLock) {
+            try {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.pause()
+                        track.flush()
+                        if (isRunning) {
+                            track.play()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
     }
 
@@ -519,19 +714,51 @@ class LiveVoiceController(
     }
 
     fun stopSession(notifyEnded: Boolean = true) {
+        val wasRunning = isRunning || setupCompleted || synchronized(socketLock) { webSocket != null }
         sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
         isModelSpeaking.set(false)
-        flushRemainingUserTranscript()
+
         try {
-            webSocket?.close(1000, "User ended session")
+            watchdogThread?.interrupt()
         } catch (_: Exception) {
         }
-        webSocket = null
-        cleanupAudio()
-        if (notifyEnded) {
-            onSessionEnded()
+        watchdogThread = null
+
+        flushRemainingUserTranscript()
+
+        val socketToClose = synchronized(socketLock) {
+            val existing = webSocket
+            webSocket = null
+            existing
+        }
+        try {
+            socketToClose?.close(1000, "User ended session")
+        } catch (_: Exception) {
+        }
+
+        // Wake playback thread immediately without blocking the Main thread
+        playbackQueue.clear()
+        playbackQueue.offer(STOP_SENTINEL)
+        try {
+            playbackThread?.interrupt()
+        } catch (_: Exception) {
+        }
+
+        audioLifecycleExecutor.execute {
+            cleanupAudio()
+        }
+
+        if (notifyEnded && wasRunning) {
+            postToMain {
+                onAmplitudeChanged(0f)
+                onSessionEnded()
+            }
+        } else {
+            postToMain {
+                onAmplitudeChanged(0f)
+            }
         }
     }
 
@@ -542,12 +769,48 @@ class LiveVoiceController(
     private fun cleanupAudio() {
         isModelSpeaking.set(false)
         playbackQueue.clear()
+        playbackQueue.offer(STOP_SENTINEL)
+
+        val rec = audioRecord
+        val recThread = recordThread
+        val playThread = playbackThread
+        val trk = synchronized(audioTrackLock) { audioTrack }
+
         try {
-            playbackThread?.interrupt()
+            playThread?.interrupt()
         } catch (_: Exception) {
         }
-        playbackThread = null
 
+        // 1. Stop AudioRecord & AudioTrack FIRST so any native read()/write() unblocks immediately
+        try {
+            if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                rec.stop()
+            }
+        } catch (_: Exception) {
+        }
+
+        synchronized(audioTrackLock) {
+            try {
+                if (trk != null && trk.state == AudioTrack.STATE_INITIALIZED) {
+                    trk.pause()
+                    trk.flush()
+                    trk.stop()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        // 2. Join audio worker threads BEFORE releasing native AudioRecord/AudioTrack/AudioEffect handles
+        try {
+            recThread?.join(500)
+        } catch (_: Exception) {
+        }
+        try {
+            playThread?.join(500)
+        } catch (_: Exception) {
+        }
+
+        // 3. Safely release AudioEffect handles before releasing AudioRecord
         try {
             echoCanceler?.release()
         } catch (_: Exception) {
@@ -561,32 +824,34 @@ class LiveVoiceController(
         noiseSuppressor = null
 
         try {
-            audioRecord?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            audioRecord?.release()
+            rec?.release()
         } catch (_: Exception) {
         }
         audioRecord = null
-
-        try {
-            audioTrack?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            audioTrack?.release()
-        } catch (_: Exception) {
-        }
-        audioTrack = null
         recordThread = null
 
+        synchronized(audioTrackLock) {
+            try {
+                trk?.release()
+            } catch (_: Exception) {
+            }
+            if (audioTrack === trk) {
+                audioTrack = null
+            }
+        }
+        playbackThread = null
+        playbackQueue.clear()
+
         try {
-            val prevMode = previousAudioMode
-            if (prevMode != null) {
-                val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.mode = prevMode
-                previousAudioMode = null
+            val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+                val prevMode = previousAudioMode
+                if (prevMode != null) {
+                    am.mode = prevMode
+                    previousAudioMode = null
+                }
             }
         } catch (_: Exception) {
         }
@@ -597,6 +862,7 @@ class LiveVoiceController(
         const val OUTPUT_SAMPLE_RATE_HZ = 24000
         const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        private val STOP_SENTINEL = ByteArray(0)
 
         fun shouldUseLiveVoice(
             liveSwitchEnabled: Boolean,
