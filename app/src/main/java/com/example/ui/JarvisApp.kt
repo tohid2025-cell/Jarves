@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
+import com.example.ui.screens.VoiceEnrollmentScreen
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.SurfaceCard
@@ -65,6 +68,7 @@ object JarvisRoutes {
     const val MEMORY = "memory"
     const val GUIDE = "guide"
     const val SETTINGS = "settings"
+    const val VOICE_ENROLLMENT = "voice_enrollment"
 }
 
 private data class NavDestinationItem(
@@ -79,6 +83,7 @@ private data class NavDestinationItem(
 fun JarvisApp(
     viewModel: JarvisViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(uiState.language)
     val navController = rememberNavController()
@@ -91,6 +96,14 @@ fun JarvisApp(
         if (banner != null) {
             snackbarHostState.showSnackbar(banner)
             viewModel.dismissBanner()
+        }
+    }
+
+    LaunchedEffect(uiState.toastMessage) {
+        val toastMsg = uiState.toastMessage
+        if (!toastMsg.isNullOrBlank()) {
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+            viewModel.consumeToast()
         }
     }
 
@@ -297,7 +310,28 @@ fun JarvisApp(
                                 onCheckForUpdates = { viewModel.checkForUpdates(autoDownloadIfAvailable = true) },
                                 onConsumePendingUpdateDownload = viewModel::consumePendingUpdateDownload,
                                 onRunDiagnostics = viewModel::runDiagnostics,
+                                onClearChatCache = { viewModel.clearChatCache(speakConfirmation = true) },
+                                onToggleOnlyMyVoice = { enabled ->
+                                    viewModel.setOnlyMyVoiceEnabled(enabled) {
+                                        viewModel.refreshVoiceprintStatus()
+                                        navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
+                                    }
+                                },
+                                onUpdateSpeakerThreshold = viewModel::setSpeakerSimilarityThreshold,
+                                onOpenEnrollment = {
+                                    viewModel.refreshVoiceprintStatus()
+                                    navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
+                                },
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
+                            )
+                        }
+                        composable(JarvisRoutes.VOICE_ENROLLMENT) {
+                            VoiceEnrollmentScreen(
+                                uiState = uiState,
+                                onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
+                                onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
+                                onDeleteVoiceprint = viewModel::deleteVoiceprint,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }

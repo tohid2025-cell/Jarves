@@ -1,10 +1,16 @@
 package com.example.voice
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -12,13 +18,21 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.model.AppLanguage
 import com.example.model.JarvisVoice
+import com.example.voice.verification.SpeakerFeatureExtractor
+import com.example.voice.verification.SpeakerVerificationCoordinator
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 class VoiceController(
     private val context: Context,
+    private val speakerVerifier: SpeakerVerificationCoordinator? = null,
     private val onPartialResult: (String) -> Unit,
     private val onFinalResult: (String) -> Unit,
+    private val onVerificationRejected: () -> Unit = {},
     private val onRmsChanged: (Float) -> Unit,
     private val onRecognitionError: (String) -> Unit,
     private val onSpeakingStateChanged: (Boolean) -> Unit
@@ -29,6 +43,16 @@ class VoiceController(
     @Volatile
     private var ttsReady = false
     private val pendingSpeakQueue = ArrayDeque<Triple<String, AppLanguage, JarvisVoice>>()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val verifyExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "VoiceControllerVerify").apply { isDaemon = true }
+    }
+    private val pcmLock = Any()
+    private val capturedPcm = ByteArrayOutputStream()
+    private val isCapturingSidecar = AtomicBoolean(false)
+    private var sidecarAudioRecord: AudioRecord? = null
+    private var sidecarThread: Thread? = null
 
     init {
         initTts()
@@ -82,23 +106,44 @@ class VoiceController(
         }
 
         destroyRecognizer()
+        stopSidecarCapture()
+        synchronized(pcmLock) {
+            capturedPcm.reset()
+        }
+
+        val shouldVerify = speakerVerifier?.shouldGateSpeech() == true
         val recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
         speechRecognizer = recognizer
 
         recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (shouldVerify) {
+                    startSidecarCapture()
+                }
+            }
+
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                 onRmsChanged(normalized)
             }
 
-            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onBufferReceived(buffer: ByteArray?) {
+                if (shouldVerify && buffer != null && buffer.isNotEmpty() && sidecarAudioRecord == null) {
+                    synchronized(pcmLock) {
+                        if (capturedPcm.size() < 256_000) {
+                            capturedPcm.write(buffer)
+                        }
+                    }
+                }
+            }
+
             override fun onEndOfSpeech() {
                 onRmsChanged(0f)
             }
 
             override fun onError(error: Int) {
+                stopSidecarCapture()
                 onRmsChanged(0f)
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try again."
@@ -112,17 +157,38 @@ class VoiceController(
             }
 
             override fun onResults(results: Bundle?) {
+                val audioSnapshot = stopSidecarCapture()
                 onRmsChanged(0f)
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val transcript = list?.firstOrNull()?.trim().orEmpty()
-                if (transcript.isNotEmpty()) {
-                    onFinalResult(transcript)
-                } else {
+                if (transcript.isEmpty()) {
                     onRecognitionError("No speech recognized.")
+                    return
+                }
+                val activeVerifier = speakerVerifier
+                if (shouldVerify && activeVerifier != null && activeVerifier.shouldGateSpeech()) {
+                    verifyExecutor.execute {
+                        val accepted = if (audioSnapshot.size >= 10_666) { // >= 0.33s @ 16kHz PCM16
+                            activeVerifier.evaluatePcm16(audioSnapshot)
+                        } else {
+                            false
+                        }
+                        mainHandler.post {
+                            if (accepted) {
+                                onFinalResult(transcript)
+                            } else {
+                                // Ignore unrecognized speaker silently without sending to AI
+                                onVerificationRejected()
+                            }
+                        }
+                    }
+                } else {
+                    onFinalResult(transcript)
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
+                if (shouldVerify) return // Do not leak unverified partial text
                 val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val partial = list?.firstOrNull()?.trim().orEmpty()
                 if (partial.isNotEmpty()) {
@@ -147,7 +213,93 @@ class VoiceController(
         recognizer.startListening(intent)
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startSidecarCapture() {
+        if (isCapturingSidecar.get()) return
+        val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(1280)
+
+        val candidate = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf
+            )
+        } catch (_: Exception) {
+            null
+        }
+        if (candidate == null || candidate.state != AudioRecord.STATE_INITIALIZED) {
+            try {
+                candidate?.release()
+            } catch (_: Exception) {
+            }
+            return
+        }
+        sidecarAudioRecord = candidate
+        try {
+            candidate.startRecording()
+            isCapturingSidecar.set(true)
+            sidecarThread = thread(start = true, name = "VoiceControllerVerifyMic") {
+                val buf = ByteArray(640)
+                try {
+                    while (isCapturingSidecar.get() &&
+                        candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                    ) {
+                        val read = candidate.read(buf, 0, buf.size)
+                        if (!isCapturingSidecar.get()) break
+                        if (read > 0) {
+                            synchronized(pcmLock) {
+                                if (capturedPcm.size() < 256_000) { // max 8s @ 16kHz PCM16
+                                    capturedPcm.write(buf, 0, read)
+                                }
+                            }
+                        } else if (read < 0) {
+                            break
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Exception) {
+            stopSidecarCapture()
+        }
+    }
+
+    private fun stopSidecarCapture(): ByteArray {
+        isCapturingSidecar.set(false)
+        val rec = sidecarAudioRecord
+        sidecarAudioRecord = null
+        val t = sidecarThread
+        sidecarThread = null
+        try {
+            if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                rec.stop()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            t?.join(300)
+        } catch (_: Exception) {
+        }
+        try {
+            rec?.release()
+        } catch (_: Exception) {
+        }
+        return synchronized(pcmLock) {
+            val bytes = capturedPcm.toByteArray()
+            capturedPcm.reset()
+            bytes
+        }
+    }
+
     fun stopListening() {
+        stopSidecarCapture()
         try {
             speechRecognizer?.stopListening()
         } catch (_: Exception) {
@@ -270,6 +422,7 @@ class VoiceController(
     }
 
     fun release() {
+        stopSidecarCapture()
         destroyRecognizer()
         pendingSpeakQueue.clear()
         try {

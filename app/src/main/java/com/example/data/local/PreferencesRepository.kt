@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.voice.verification.SpeakerVerificationSnapshot
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -25,7 +27,9 @@ data class JarvisPreferencesSnapshot(
     val useGeminiLive: Boolean = true,
     val autoSpeakReplies: Boolean = true,
     val selectedVoice: JarvisVoice = JarvisVoice.PUCK,
-    val githubRepo: String = DEFAULT_GITHUB_REPO
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val speakerVerificationEnabled: Boolean = false,
+    val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD
 ) {
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
@@ -42,6 +46,8 @@ class PreferencesRepository(private val context: Context) {
     private val autoSpeakKey = booleanPreferencesKey("auto_speak_replies")
     private val selectedVoiceKey = stringPreferencesKey("selected_voice")
     private val githubRepoKey = stringPreferencesKey("github_repo")
+    private val speakerVerificationEnabledKey = booleanPreferencesKey("speaker_verification_enabled")
+    private val speakerSimilarityThresholdKey = floatPreferencesKey("speaker_similarity_threshold")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -61,7 +67,11 @@ class PreferencesRepository(private val context: Context) {
                 selectedVoice = JarvisVoice.fromApiName(prefs[selectedVoiceKey]),
                 githubRepo = prefs[githubRepoKey]
                     ?.takeIf { it.isNotBlank() && '/' in it }
-                    ?: JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO
+                    ?: JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
+                speakerVerificationEnabled = prefs[speakerVerificationEnabledKey] ?: false,
+                speakerSimilarityThreshold = (prefs[speakerSimilarityThresholdKey]
+                    ?: SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD)
+                    .coerceIn(0.30f, 0.90f)
             )
         }
 
@@ -101,5 +111,15 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setGithubRepo(repo: String) {
         context.jarvisPrefsDataStore.edit { it[githubRepoKey] = repo.trim() }
+    }
+
+    suspend fun setSpeakerVerificationEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[speakerVerificationEnabledKey] = enabled }
+    }
+
+    suspend fun setSpeakerSimilarityThreshold(threshold: Float) {
+        context.jarvisPrefsDataStore.edit {
+            it[speakerSimilarityThresholdKey] = threshold.coerceIn(0.30f, 0.90f)
+        }
     }
 }

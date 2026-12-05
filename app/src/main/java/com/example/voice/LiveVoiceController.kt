@@ -17,6 +17,8 @@ import android.os.Looper
 import android.os.Process
 import android.util.Base64
 import com.example.data.network.EthernetAwareHttpFactory
+import com.example.voice.verification.SpeakerFeatureExtractor
+import com.example.voice.verification.SpeakerVerificationCoordinator
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -24,6 +26,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -39,6 +42,7 @@ import kotlin.math.sqrt
  */
 class LiveVoiceController(
     private val context: Context? = null,
+    private val speakerVerifier: SpeakerVerificationCoordinator? = null,
     private val onSetupReady: () -> Unit,
     private val onUserTranscriptPartial: (String) -> Unit = {},
     private val onUserTranscript: (String) -> Unit,
@@ -62,9 +66,13 @@ class LiveVoiceController(
     private val audioLifecycleExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "LiveVoiceAudioLifecycle").apply { isDaemon = true }
     }
+    private val verificationExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "LiveVoiceSpeakerVerify").apply { isDaemon = true }
+    }
     private val audioTrackLock = Any()
     private val transcriptLock = Any()
     private val socketLock = Any()
+    private val gateLock = Any()
 
     private val mainHandler: Handler? = try {
         Handler(Looper.getMainLooper())
@@ -100,7 +108,25 @@ class LiveVoiceController(
     private val pendingInputTranscript = StringBuilder()
     private val pendingOutputTranscript = StringBuilder()
 
+    private enum class GateState {
+        IDLE_SILENCE,
+        BUFFERING_FOR_VERIFY,
+        VERIFYING_IN_FLIGHT,
+        VERIFIED_STREAMING,
+        REJECTED_WAIT_SILENCE
+    }
+
+    private var gateState = GateState.IDLE_SILENCE
+    private val preRollFrames = ArrayDeque<ByteArray>()
+    private val pendingTurnFrames = mutableListOf<ByteArray>()
+    private val verifyPcmStream = ByteArrayOutputStream()
+    private var quietChunkStreak = 0
+
     fun isLiveActive(): Boolean = isRunning && setupCompleted
+
+    fun interruptCurrentPlayback() {
+        flushAudioPlayback()
+    }
 
     private fun postToMain(block: () -> Unit) {
         val handler = mainHandler
@@ -540,20 +566,149 @@ class LiveVoiceController(
                             }
                         }
 
-                        val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
-                        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                        val socket = synchronized(socketLock) { webSocket }
-                        try {
-                            socket?.send(
-                                """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
-                            )
-                        } catch (_: Exception) {
+                        val chunk = buffer.copyOf(read)
+                        val verifier = speakerVerifier
+                        if (verifier?.shouldGateSpeech() == true) {
+                            handleGatedAudioChunk(sessionId, verifier, chunk)
+                        } else {
+                            sendAudioChunkToSocket(chunk)
                         }
                     } else if (read < 0) {
                         break
                     }
                 }
             } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun sendAudioChunkToSocket(chunk: ByteArray) {
+        if (!isRunning || chunk.isEmpty()) return
+        val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
+        val socket = synchronized(socketLock) { webSocket }
+        try {
+            socket?.send(
+                """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Buffers speech onset + 300ms pre-roll frames so an on-device speaker embedding (~0.75s speech)
+     * can be verified via cosine similarity before any audio reaches Gemini Live.
+     * Unverified voices are silently dropped.
+     */
+    private fun handleGatedAudioChunk(
+        sessionId: Int,
+        verifier: SpeakerVerificationCoordinator,
+        chunk: ByteArray
+    ) {
+        val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
+        val isSpeech = rms >= SPEECH_ONSET_RMS
+        var bytesToVerify: ByteArray? = null
+        var chunksToStreamNow: List<ByteArray>? = null
+
+        synchronized(gateLock) {
+            when (gateState) {
+                GateState.IDLE_SILENCE -> {
+                    preRollFrames.addLast(chunk)
+                    while (preRollFrames.size > PRE_ROLL_CHUNKS) {
+                        preRollFrames.removeFirst()
+                    }
+                    if (isSpeech) {
+                        gateState = GateState.BUFFERING_FOR_VERIFY
+                        pendingTurnFrames.clear()
+                        verifyPcmStream.reset()
+                        for (pre in preRollFrames) {
+                            pendingTurnFrames.add(pre)
+                            verifyPcmStream.write(pre)
+                        }
+                        preRollFrames.clear()
+                        quietChunkStreak = 0
+                    }
+                }
+
+                GateState.BUFFERING_FOR_VERIFY -> {
+                    pendingTurnFrames.add(chunk)
+                    verifyPcmStream.write(chunk)
+                    quietChunkStreak = if (isSpeech) 0 else quietChunkStreak + 1
+                    if (verifyPcmStream.size() >= VERIFY_WINDOW_BYTES) {
+                        gateState = GateState.VERIFYING_IN_FLIGHT
+                        bytesToVerify = verifyPcmStream.toByteArray()
+                        verifyPcmStream.reset()
+                    } else if (quietChunkStreak >= SILENCE_RESET_CHUNKS) {
+                        // Too brief / non-speech burst -> discard silently
+                        gateState = GateState.IDLE_SILENCE
+                        pendingTurnFrames.clear()
+                        verifyPcmStream.reset()
+                        quietChunkStreak = 0
+                    }
+                }
+
+                GateState.VERIFYING_IN_FLIGHT -> {
+                    // Keep buffering chronologically while ONNX inference (~40ms) finishes
+                    if (pendingTurnFrames.size < MAX_BUFFERED_CHUNKS) {
+                        pendingTurnFrames.add(chunk)
+                    }
+                }
+
+                GateState.VERIFIED_STREAMING -> {
+                    chunksToStreamNow = listOf(chunk)
+                    if (isSpeech) {
+                        quietChunkStreak = 0
+                    } else {
+                        quietChunkStreak++
+                        if (quietChunkStreak >= SILENCE_END_TURN_CHUNKS) {
+                            gateState = GateState.IDLE_SILENCE
+                            quietChunkStreak = 0
+                        }
+                    }
+                }
+
+                GateState.REJECTED_WAIT_SILENCE -> {
+                    if (isSpeech) {
+                        quietChunkStreak = 0
+                    } else {
+                        quietChunkStreak++
+                        if (quietChunkStreak >= SILENCE_RESET_CHUNKS) {
+                            gateState = GateState.IDLE_SILENCE
+                            quietChunkStreak = 0
+                        }
+                    }
+                }
+            }
+        }
+
+        chunksToStreamNow?.forEach { sendAudioChunkToSocket(it) }
+
+        val payload = bytesToVerify
+        if (payload != null) {
+            verificationExecutor.execute {
+                if (!isRunning || sessionSeq.get() != sessionId) return@execute
+                val accepted = try {
+                    verifier.evaluatePcm16(payload)
+                } catch (_: Throwable) {
+                    false
+                }
+                val flushBatch: List<ByteArray>? = synchronized(gateLock) {
+                    if (!isRunning || sessionSeq.get() != sessionId) {
+                        pendingTurnFrames.clear()
+                        gateState = GateState.IDLE_SILENCE
+                        null
+                    } else if (accepted) {
+                        gateState = GateState.VERIFIED_STREAMING
+                        quietChunkStreak = 0
+                        pendingTurnFrames.toList().also { pendingTurnFrames.clear() }
+                    } else {
+                        // Silently ignore non-enrolled speaker audio
+                        gateState = GateState.REJECTED_WAIT_SILENCE
+                        quietChunkStreak = 0
+                        pendingTurnFrames.clear()
+                        null
+                    }
+                }
+                flushBatch?.forEach { frame -> sendAudioChunkToSocket(frame) }
             }
         }
     }
@@ -842,6 +997,14 @@ class LiveVoiceController(
         playbackThread = null
         playbackQueue.clear()
 
+        synchronized(gateLock) {
+            gateState = GateState.IDLE_SILENCE
+            preRollFrames.clear()
+            pendingTurnFrames.clear()
+            verifyPcmStream.reset()
+            quietChunkStreak = 0
+        }
+
         try {
             val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
@@ -862,6 +1025,12 @@ class LiveVoiceController(
         const val OUTPUT_SAMPLE_RATE_HZ = 24000
         const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        private const val SPEECH_ONSET_RMS = 0.025f
+        private const val PRE_ROLL_CHUNKS = 15 // 300ms pre-roll before onset
+        private const val VERIFY_WINDOW_BYTES = 32_000 // ~1.0s (300ms pre-roll + ~700ms speech) @ 16kHz PCM16
+        private const val SILENCE_RESET_CHUNKS = 25 // 500ms
+        private const val SILENCE_END_TURN_CHUNKS = 35 // 700ms
+        private const val MAX_BUFFERED_CHUNKS = 120
         private val STOP_SENTINEL = ByteArray(0)
 
         fun shouldUseLiveVoice(

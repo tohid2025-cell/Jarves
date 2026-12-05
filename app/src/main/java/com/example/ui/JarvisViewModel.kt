@@ -7,6 +7,7 @@ import android.net.Network
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.ChatCacheCommands
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.JarvisDatabase
 import com.example.data.local.JarvisPreferencesSnapshot
@@ -29,6 +30,8 @@ import com.example.vision.ScreenFrameBus
 import com.example.voice.LiveVoiceController
 import com.example.voice.LiveVoiceServiceBus
 import com.example.voice.VoiceController
+import com.example.voice.verification.SpeakerVerificationCoordinator
+import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,7 +76,9 @@ data class JarvisUiState(
     val isOnline: Boolean = false,
     val isCameraLiveActive: Boolean = false,
     val useFrontCamera: Boolean = false,
-    val isScreenSharing: Boolean = false
+    val isScreenSharing: Boolean = false,
+    val toastMessage: String? = null,
+    val speakerVerification: SpeakerVerificationSnapshot = SpeakerVerificationSnapshot()
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -109,6 +114,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val keyVault = SecureKeyVault(application)
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
+    private val speakerVerifier = SpeakerVerificationCoordinator(application)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private data class RuntimeState(
@@ -131,18 +137,31 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val networkLabel: String = "",
         val isOnline: Boolean = false,
         val isCameraLiveActive: Boolean = false,
-        val useFrontCamera: Boolean = false
+        val useFrontCamera: Boolean = false,
+        val toastMessage: String? = null
     )
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
 
-    val uiState: StateFlow<JarvisUiState> = combine(
+    private val persistedDataFlow = combine(
         prefsRepo.preferencesFlow,
         repository.allNotesFlow,
-        repository.allMessagesFlow,
+        repository.allMessagesFlow
+    ) { prefs, notes, messages ->
+        speakerVerifier.syncPreferences(
+            enabled = prefs.speakerVerificationEnabled,
+            threshold = prefs.speakerSimilarityThreshold
+        )
+        Triple(prefs, notes, messages)
+    }
+
+    val uiState: StateFlow<JarvisUiState> = combine(
+        persistedDataFlow,
         runtimeState,
-        ScreenFrameBus.isSharing
-    ) { prefs, notes, messages, runtime, screenSharing ->
+        ScreenFrameBus.isSharing,
+        speakerVerifier.state
+    ) { persisted, runtime, screenSharing, verification ->
+        val (prefs, notes, messages) = persisted
         JarvisUiState(
             activeProvider = prefs.activeProvider,
             language = prefs.language,
@@ -174,7 +193,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             isOnline = runtime.isOnline,
             isCameraLiveActive = runtime.isCameraLiveActive,
             useFrontCamera = runtime.useFrontCamera,
-            isScreenSharing = screenSharing
+            isScreenSharing = screenSharing,
+            toastMessage = runtime.toastMessage,
+            speakerVerification = verification
         )
     }.stateIn(
         scope = viewModelScope,
@@ -186,7 +207,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             maskedKeysBySlot = runtimeState.value.maskedKeysBySlot,
             githubTokenMask = runtimeState.value.githubTokenMask,
             networkLabel = runtimeState.value.networkLabel,
-            isOnline = runtimeState.value.isOnline
+            isOnline = runtimeState.value.isOnline,
+            speakerVerification = speakerVerifier.state.value
         )
     )
 
@@ -255,6 +277,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private val voiceController = VoiceController(
         context = application,
+        speakerVerifier = speakerVerifier,
         onPartialResult = { partial ->
             viewModelScope.launch(Dispatchers.Main) {
                 runtimeState.update { it.copy(partialTranscript = partial) }
@@ -270,6 +293,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 sendMessage(transcript, fromVoice = true)
+            }
+        },
+        onVerificationRejected = {
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update {
+                    it.copy(
+                        partialTranscript = "",
+                        audioAmplitude = 0f,
+                        voiceState = VoiceSessionState.IDLE
+                    )
+                }
             }
         },
         onRmsChanged = { amp ->
@@ -306,6 +340,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private val liveVoiceController = LiveVoiceController(
         context = application,
+        speakerVerifier = speakerVerifier,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
@@ -328,6 +363,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
                 runtimeState.update { it.copy(partialTranscript = "") }
+                if (ChatCacheCommands.isClearCacheCommand(transcript)) {
+                    clearChatCache(speakConfirmation = true, fromLiveVoice = true)
+                    return@launch
+                }
                 val extracted = repository.extractMemoryNoteIfPresent(transcript)
                 if (extracted != null) {
                     repository.addNote(extracted, source = "voice_live")
@@ -624,6 +663,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val text = rawText.trim()
         if (text.isEmpty() && imageBase64.isNullOrBlank()) return
+        if (text.isNotEmpty() && imageBase64.isNullOrBlank() && ChatCacheCommands.isClearCacheCommand(text)) {
+            clearChatCache(speakConfirmation = true, fromLiveVoice = false)
+            return
+        }
         val promptText = text.ifEmpty { "Read any text in this image and explain what is shown." }
 
         val state = uiState.value
@@ -978,9 +1021,115 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearChatHistory() {
+        clearChatCache(speakConfirmation = false, fromLiveVoice = false)
+    }
+
+    /**
+     * Deletes ONLY ChatMessageEntity rows (chat cache), keeping MemoryNoteEntity intact.
+     * Shows a short toast/banner and confirms by voice when requested.
+     */
+    fun clearChatCache(
+        speakConfirmation: Boolean = true,
+        fromLiveVoice: Boolean = false
+    ) {
         viewModelScope.launch {
             repository.clearChatHistory()
+            val state = uiState.value
+            val strings = AppStrings.forLanguage(state.language)
+            runtimeState.update {
+                it.copy(
+                    streamingReply = "",
+                    statusBanner = strings.cacheClearedToast,
+                    toastMessage = strings.cacheClearedToast
+                )
+            }
+            if (fromLiveVoice) {
+                liveVoiceController.interruptCurrentPlayback()
+            }
+            if (speakConfirmation) {
+                if (!fromLiveVoice && state.voiceState != VoiceSessionState.LIVE_ACTIVE) {
+                    runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
+                }
+                voiceController.speak(
+                    text = strings.cacheClearedVoice,
+                    language = state.language,
+                    voice = state.selectedVoice,
+                    flushExisting = true
+                )
+            }
         }
+    }
+
+    fun setOnlyMyVoiceEnabled(enabled: Boolean, onRequireEnrollment: () -> Unit) {
+        speakerVerifier.refreshModelAndVoiceprintState()
+        val snap = speakerVerifier.state.value
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        if (enabled && !snap.hasVoiceprint) {
+            runtimeState.update {
+                it.copy(
+                    statusBanner = strings.enrollFirstPrompt,
+                    toastMessage = strings.enrollFirstPrompt
+                )
+            }
+            onRequireEnrollment()
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setSpeakerVerificationEnabled(enabled)
+        }
+    }
+
+    fun setSpeakerSimilarityThreshold(threshold: Float) {
+        viewModelScope.launch {
+            prefsRepo.setSpeakerSimilarityThreshold(threshold)
+        }
+    }
+
+    suspend fun computeEnrollmentEmbedding(samples: FloatArray): Result<FloatArray> {
+        return withContext(Dispatchers.Default) {
+            speakerVerifier.computePhraseEmbedding(samples)
+        }
+    }
+
+    fun saveEnrolledEmbeddings(embeddings: List<FloatArray>) {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        speakerVerifier.saveEnrolledEmbeddings(embeddings).fold(
+            onSuccess = {
+                runtimeState.update {
+                    it.copy(
+                        statusBanner = strings.enrollmentSavedBanner,
+                        toastMessage = strings.enrollmentSavedBanner
+                    )
+                }
+            },
+            onFailure = { err ->
+                runtimeState.update {
+                    it.copy(errorMessage = err.message ?: "Failed to save voiceprint.")
+                }
+            }
+        )
+    }
+
+    fun deleteVoiceprint() {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        speakerVerifier.deleteVoiceprint()
+        viewModelScope.launch {
+            prefsRepo.setSpeakerVerificationEnabled(false)
+        }
+        runtimeState.update {
+            it.copy(
+                statusBanner = strings.enrollmentDeletedBanner,
+                toastMessage = strings.enrollmentDeletedBanner
+            )
+        }
+    }
+
+    fun refreshVoiceprintStatus() {
+        speakerVerifier.refreshModelAndVoiceprintState()
+    }
+
+    fun consumeToast() {
+        runtimeState.update { it.copy(toastMessage = null) }
     }
 
     fun dismissBanner() {
@@ -1008,5 +1157,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()
+        speakerVerifier.release()
     }
 }

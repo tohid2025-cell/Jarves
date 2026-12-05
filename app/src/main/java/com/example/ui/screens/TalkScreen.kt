@@ -39,9 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +58,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -184,7 +182,6 @@ fun TalkScreen(
     var bookmarkDraft by remember { mutableStateOf("") }
     var draftText by rememberSaveable { mutableStateOf("") }
     var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
     val inputFocusRequester = remember { FocusRequester() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -235,16 +232,6 @@ fun TalkScreen(
                     attachedImageBase64 = b64
                     showTextInput = true
                 }
-            }
-        }
-    }
-
-    LaunchedEffect(uiState.chatMessages.size, uiState.streamingReply, isImeVisible) {
-        if (uiState.chatMessages.isNotEmpty() || uiState.streamingReply.isNotBlank()) {
-            val targetIdx = (uiState.chatMessages.size +
-                if (uiState.streamingReply.isNotBlank()) 1 else 0) - 1
-            if (targetIdx >= 0) {
-                listState.animateScrollToItem(targetIdx)
             }
         }
     }
@@ -938,26 +925,70 @@ fun TalkScreen(
                 }
             }
 
-            // Chat timeline or starter prompts
+            // Hidden-chat centered Private Voice Stage (no conversation transcript rendered on screen)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                if (uiState.chatMessages.isEmpty() && uiState.streamingReply.isBlank()) {
-                    Column(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceCard.copy(alpha = 0.85f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(vertical = 12.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .fillMaxWidth()
+                            .testTag("hidden_chat_stage_card")
                     ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(CyanPulse.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = strings.hiddenChatStageTitle,
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.hiddenChatStageTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = strings.hiddenChatStageSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (uiState.voiceState == VoiceSessionState.IDLE && !isImeVisible) {
+                        Spacer(Modifier.height(14.dp))
                         Text(
                             text = strings.starterTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextSecondary
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
                         listOf(
                             strings.starterPrompt1,
                             strings.starterPrompt2,
@@ -983,42 +1014,7 @@ fun TalkScreen(
                                     text = "“$prompt”",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(uiState.chatMessages, key = { it.id }) { msg ->
-                            ChatBubbleItem(
-                                message = msg,
-                                assistantTitle = strings.appTitle,
-                                pinContentDescription = strings.pinToMemory,
-                                onPinClick = { onPinMessageToMemory(msg) }
-                            )
-                        }
-                        if (uiState.streamingReply.isNotBlank()) {
-                            item(key = "streaming_reply_bubble") {
-                                ChatBubbleItem(
-                                    message = ChatMessageEntity(
-                                        id = -1L,
-                                        role = "assistant",
-                                        content = uiState.streamingReply,
-                                        providerId = uiState.activeProvider.id,
-                                        modelName = uiState.activeModel,
-                                        languageCode = uiState.language.code
-                                    ),
-                                    assistantTitle = strings.appTitle,
-                                    pinContentDescription = strings.pinToMemory,
-                                    onPinClick = {
-                                        onAddBookmarkNote(uiState.streamingReply)
-                                    }
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                 )
                             }
                         }
@@ -1026,12 +1022,12 @@ fun TalkScreen(
                 }
             }
 
-            // Live partial transcript or active state indicator
+            // Active state indicator (no conversation transcript shown)
             val statusLabel = when (uiState.voiceState) {
                 VoiceSessionState.IDLE -> strings.tapToSpeak
-                VoiceSessionState.LISTENING -> uiState.partialTranscript.ifBlank { strings.tapToStop }
+                VoiceSessionState.LISTENING -> strings.tapToStop
                 VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
-                VoiceSessionState.LIVE_ACTIVE -> uiState.partialTranscript.ifBlank { strings.tapToEndLive }
+                VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
                 VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
                 VoiceSessionState.SPEAKING -> strings.speaking
             }
@@ -1395,7 +1391,6 @@ fun TalkScreen(
     }
 
     if (showBookmarkDialog) {
-        val lastMsg = uiState.chatMessages.lastOrNull()?.content.orEmpty()
         AlertDialog(
             onDismissRequest = { showBookmarkDialog = false },
             containerColor = SurfaceCard,
@@ -1408,33 +1403,6 @@ fun TalkScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (lastMsg.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                onAddBookmarkNote(lastMsg)
-                                showBookmarkDialog = false
-                            },
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("bookmark_last_message_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
-                                contentDescription = null,
-                                tint = CyanPulse,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = strings.bookmarkLastReply,
-                                color = CyanPulse,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
                     OutlinedTextField(
                         value = bookmarkDraft,
                         onValueChange = { bookmarkDraft = it },
@@ -1660,73 +1628,6 @@ private fun BigVoiceMicOrb(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChatBubbleItem(
-    message: ChatMessageEntity,
-    assistantTitle: String,
-    pinContentDescription: String,
-    onPinClick: () -> Unit
-) {
-    val isUser = message.role == "user"
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
-    ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
-            ),
-            color = if (isUser) CyanDeep.copy(alpha = 0.28f) else SurfaceElevated,
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (isUser) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
-            ),
-            modifier = Modifier.widthIn(max = 520.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (isUser) "You" else "$assistantTitle • ${message.modelName}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isUser) CyanPulse else VioletAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    IconButton(
-                        onClick = onPinClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.BookmarkAdd,
-                            contentDescription = pinContentDescription,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextPrimary
-                )
             }
         }
     }

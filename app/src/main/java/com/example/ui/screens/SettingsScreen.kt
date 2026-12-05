@@ -31,8 +31,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -49,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -117,6 +121,10 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     onConsumePendingUpdateDownload: () -> Unit,
     onRunDiagnostics: () -> Unit,
+    onClearChatCache: () -> Unit,
+    onToggleOnlyMyVoice: (Boolean) -> Unit,
+    onUpdateSpeakerThreshold: (Float) -> Unit,
+    onOpenEnrollment: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -783,6 +791,179 @@ fun SettingsScreen(
                         color = CyanPulse,
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+            }
+
+            // 5b. Only My Voice (On-Device Speaker Verification)
+            SettingsSectionCard(title = strings.speakerVerificationSection) {
+                val verification = uiState.speakerVerification
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = strings.onlyMyVoiceLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = strings.onlyMyVoiceDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val statusColor = if (verification.hasVoiceprint) EmeraldOk else AmberWarn
+                        val statusText = if (verification.hasVoiceprint) {
+                            String.format(strings.voiceprintEnrolledBadge, verification.enrolledPhraseCount)
+                        } else {
+                            strings.voiceprintNotEnrolledBadge
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = statusColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = verification.enabled,
+                        onCheckedChange = onToggleOnlyMyVoice,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BgObsidian,
+                            checkedTrackColor = CyanPulse
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("toggle_only_my_voice")
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Button(
+                    onClick = onOpenEnrollment,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("open_voice_enrollment_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.RecordVoiceOver,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (verification.hasVoiceprint) {
+                            strings.manageVoiceprintButton
+                        } else {
+                            strings.enrollVoiceButton
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.similarityThresholdLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.2f", verification.threshold),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyanPulse
+                    )
+                }
+                Slider(
+                    value = verification.threshold,
+                    onValueChange = onUpdateSpeakerThreshold,
+                    valueRange = 0.35f..0.85f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyanPulse,
+                        activeTrackColor = CyanPulse,
+                        inactiveTrackColor = SurfaceElevated
+                    ),
+                    modifier = Modifier.testTag("speaker_threshold_slider")
+                )
+
+                // Debug line visible ONLY in Settings for threshold tuning
+                val lastScore = verification.lastSimilarityScore
+                val debugLine = if (lastScore != null) {
+                    val outcome = if (verification.lastAccepted == true) "ACCEPTED" else "IGNORED"
+                    String.format(java.util.Locale.US, strings.debugScoreLabel, lastScore, outcome)
+                } else {
+                    strings.debugScoreEmpty
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SurfaceElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = debugLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (verification.lastAccepted) {
+                            true -> EmeraldOk
+                            false -> RoseAlert
+                            null -> TextSecondary
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("speaker_debug_score_text")
+                    )
+                }
+            }
+
+            // 5c. Chat Cache & Memory (Separate Stores)
+            SettingsSectionCard(title = strings.cacheAndMemorySection) {
+                Text(
+                    text = String.format(strings.chatCacheCountLabel, uiState.chatMessages.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = String.format(strings.memoryCountLabel, uiState.memoryNotes.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldOk
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onClearChatCache,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert.copy(alpha = 0.75f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("settings_clear_cache_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteSweep,
+                        contentDescription = null,
+                        tint = RoseAlert,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.clearCacheButton, color = RoseAlert)
                 }
             }
 

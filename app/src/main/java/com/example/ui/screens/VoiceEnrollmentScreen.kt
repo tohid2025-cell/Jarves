@@ -1,0 +1,628 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.i18n.AppStrings
+import com.example.model.AppLanguage
+import com.example.ui.JarvisUiState
+import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.BgObsidian
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.voice.verification.EnrollmentRecorder
+import com.example.voice.verification.SpeakerFeatureExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val ENROLLMENT_PHRASES_EN = listOf(
+    "Hey Jarvis, check my schedule for today and tell me the weather.",
+    "Jarvis, remember that I prefer short and direct voice answers.",
+    "Turn on private mode and keep my notes organized on this phone.",
+    "Clear the chat cache, keep my saved memories safe, and stay ready."
+)
+
+private val ENROLLMENT_PHRASES_BN = listOf(
+    "হ্যালো জারভিস, আজকের সময়সূচি আর আবহাওয়ার খবর বলো।",
+    "জারভিস, মনে রাখো আমি সংক্ষিপ্ত এবং স্পষ্ট উত্তর পছন্দ করি।",
+    "আমার ফোনের সব নোট নিরাপদে রাখো এবং এখন কথা বলার জন্য প্রস্তুত হও।",
+    "চ্যাট ক্যাশ পরিষ্কার করো, কিন্তু আমার সেভ করা মেমোরি সবসময় সুরক্ষিত রাখো।"
+)
+
+@Composable
+fun VoiceEnrollmentScreen(
+    uiState: JarvisUiState,
+    onComputePhraseEmbedding: suspend (FloatArray) -> Result<FloatArray>,
+    onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
+    onDeleteVoiceprint: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val strings = AppStrings.forLanguage(uiState.language)
+    val verification = uiState.speakerVerification
+    val phrases = if (uiState.language == AppLanguage.BENGALI) {
+        ENROLLMENT_PHRASES_BN
+    } else {
+        ENROLLMENT_PHRASES_EN
+    }
+
+    val recorder = remember { EnrollmentRecorder() }
+    DisposableEffect(Unit) {
+        onDispose { recorder.release() }
+    }
+
+    var currentPhraseIdx by remember { mutableIntStateOf(0) }
+    var isRecording by remember { mutableStateOf(false) }
+    var isProcessingPhrase by remember { mutableStateOf(false) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    var micAmplitude by remember { mutableFloatStateOf(0f) }
+    var enrollmentError by remember { mutableStateOf<String?>(null) }
+    var showEnrollFlow by remember(verification.hasVoiceprint) {
+        mutableStateOf(!verification.hasVoiceprint)
+    }
+    val collectedEmbeddings = remember { mutableStateListOf<FloatArray>() }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            enrollmentError = strings.micPermissionNeeded
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            elapsedSeconds = 0
+            while (isRecording) {
+                delay(1000)
+                elapsedSeconds += 1
+                if (elapsedSeconds >= 6) {
+                    // Auto-stop at 6s per phrase (~16-20s total across 4 phrases)
+                    isRecording = false
+                    isProcessingPhrase = true
+                    val samples = withContext(Dispatchers.IO) {
+                        recorder.stopAndExtractSamples()
+                    }
+                    micAmplitude = 0f
+                    if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2) {
+                        isProcessingPhrase = false
+                        enrollmentError = "Too quiet — please speak for 4–5 seconds clearly."
+                    } else {
+                        val embResult = withContext(Dispatchers.Default) {
+                            onComputePhraseEmbedding(samples)
+                        }
+                        isProcessingPhrase = false
+                        embResult.fold(
+                            onSuccess = { emb ->
+                                collectedEmbeddings.add(emb)
+                                enrollmentError = null
+                                if (currentPhraseIdx + 1 >= phrases.size) {
+                                    onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                                    collectedEmbeddings.clear()
+                                    currentPhraseIdx = 0
+                                    showEnrollFlow = false
+                                } else {
+                                    currentPhraseIdx += 1
+                                }
+                            },
+                            onFailure = { err ->
+                                enrollmentError = err.message ?: "Failed to extract voice embedding."
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun startOrStopPhrase() {
+        if (isProcessingPhrase) return
+        if (isRecording) {
+            isRecording = false
+            isProcessingPhrase = true
+            scope.launch {
+                val samples = withContext(Dispatchers.IO) {
+                    recorder.stopAndExtractSamples()
+                }
+                micAmplitude = 0f
+                if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2) {
+                    isProcessingPhrase = false
+                    enrollmentError = "Please speak for at least 3–5 seconds per phrase."
+                    return@launch
+                }
+                val embResult = withContext(Dispatchers.Default) {
+                    onComputePhraseEmbedding(samples)
+                }
+                isProcessingPhrase = false
+                embResult.fold(
+                    onSuccess = { emb ->
+                        collectedEmbeddings.add(emb)
+                        enrollmentError = null
+                        if (currentPhraseIdx + 1 >= phrases.size) {
+                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                            collectedEmbeddings.clear()
+                            currentPhraseIdx = 0
+                            showEnrollFlow = false
+                        } else {
+                            currentPhraseIdx += 1
+                        }
+                    },
+                    onFailure = { err ->
+                        enrollmentError = err.message ?: "Failed to extract voice embedding."
+                    }
+                )
+            }
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                return
+            }
+            enrollmentError = null
+            val started = recorder.startRecording(
+                onAmplitude = { amp -> micAmplitude = amp },
+                onError = { msg ->
+                    isRecording = false
+                    enrollmentError = msg
+                }
+            )
+            if (started) {
+                isRecording = true
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BgObsidian),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 700.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("enrollment_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = strings.cancel,
+                        tint = TextPrimary
+                    )
+                }
+                Text(
+                    text = strings.enrollmentTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary
+                )
+            }
+
+            // On-device privacy card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = EmeraldOk,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = strings.enrollmentPrivacyNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            // Missing ONNX asset notice
+            if (!verification.isModelPresent) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = AmberWarn.copy(alpha = 0.14f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("missing_onnx_model_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WarningAmber,
+                                contentDescription = null,
+                                tint = AmberWarn
+                            )
+                            Text(
+                                text = strings.enrollmentMissingModelTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = AmberWarn
+                            )
+                        }
+                        Text(
+                            text = strings.enrollmentMissingModelDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // Voiceprint status + Re-enroll / Delete controls
+            if (verification.hasVoiceprint) {
+                val enrolledDate = verification.enrolledAtMs?.let { ts ->
+                    SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+                }.orEmpty()
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = EmeraldOk
+                            )
+                            Text(
+                                text = String.format(
+                                    strings.voiceprintEnrolledBadge,
+                                    verification.enrolledPhraseCount
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EmeraldOk
+                            )
+                        }
+                        if (enrolledDate.isNotBlank()) {
+                            Text(
+                                text = "Saved: $enrolledDate (${verification.modelAssetName ?: "speaker_embedding.onnx"})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    collectedEmbeddings.clear()
+                                    currentPhraseIdx = 0
+                                    enrollmentError = null
+                                    showEnrollFlow = true
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("re_enroll_voiceprint_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.enrollmentReEnroll, color = CyanPulse)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    recorder.release()
+                                    isRecording = false
+                                    collectedEmbeddings.clear()
+                                    currentPhraseIdx = 0
+                                    onDeleteVoiceprint()
+                                    showEnrollFlow = true
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("delete_voiceprint_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = RoseAlert,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.enrollmentDeleteVoiceprint, color = RoseAlert)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Guided 4-phrase recording flow (~15-20s total)
+            if (showEnrollFlow) {
+                val ampScale by animateFloatAsState(
+                    targetValue = if (isRecording) 1.08f + (micAmplitude * 0.25f) else 1f,
+                    animationSpec = spring(stiffness = 300f),
+                    label = "enrollAmp"
+                )
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = String.format(
+                                    strings.enrollmentProgressLabel,
+                                    currentPhraseIdx + 1,
+                                    phrases.size
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CyanPulse
+                            )
+                            Text(
+                                text = if (isRecording) "${elapsedSeconds}s / 5s" else "~15–20s total",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = {
+                                (currentPhraseIdx.toFloat() / phrases.size.toFloat()).coerceIn(0f, 1f)
+                            },
+                            color = CyanPulse,
+                            trackColor = SurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SurfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "“${phrases[currentPhraseIdx]}”",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(110.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(98.dp)
+                                    .scale(ampScale)
+                                    .clip(CircleShape)
+                                    .background(
+                                        (if (isRecording) RoseAlert else CyanPulse).copy(alpha = 0.18f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        (if (isRecording) RoseAlert else CyanPulse).copy(alpha = 0.45f),
+                                        CircleShape
+                                    )
+                            )
+                            Surface(
+                                onClick = { startOrStopPhrase() },
+                                enabled = verification.isModelPresent && !isProcessingPhrase,
+                                shape = CircleShape,
+                                color = when {
+                                    !verification.isModelPresent -> BorderSubtle
+                                    isRecording -> RoseAlert
+                                    else -> CyanPulse
+                                },
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .testTag("enroll_record_phrase_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    when {
+                                        isProcessingPhrase -> CircularProgressIndicator(
+                                            color = BgObsidian,
+                                            strokeWidth = 3.dp,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        isRecording -> Icon(
+                                            imageVector = Icons.Filled.Stop,
+                                            contentDescription = strings.enrollmentStopPhrase,
+                                            tint = BgObsidian,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                        else -> Icon(
+                                            imageVector = Icons.Filled.Mic,
+                                            contentDescription = strings.enrollmentRecordPhrase,
+                                            tint = BgObsidian,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { startOrStopPhrase() },
+                            enabled = verification.isModelPresent && !isProcessingPhrase,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isRecording) RoseAlert else CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("enroll_action_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isRecording) Icons.Filled.GraphicEq else Icons.Filled.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isRecording) {
+                                    strings.enrollmentStopPhrase
+                                } else {
+                                    strings.enrollmentRecordPhrase
+                                }
+                            )
+                        }
+
+                        enrollmentError?.let { err ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = RoseAlert.copy(alpha = 0.16f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = RoseAlert,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

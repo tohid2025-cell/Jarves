@@ -1,11 +1,13 @@
 package com.example
 
+import com.example.data.local.ChatCacheCommands
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.JarvisDao
 import com.example.data.local.JarvisRepository
 import com.example.data.local.MemoryNoteEntity
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.voice.verification.SpeakerFeatureExtractor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -162,5 +164,36 @@ class ExampleUnitTest {
             "gemini-2.5-flash-native-audio-preview-12-2025",
             com.example.voice.LiveVoiceController.resolveLiveModel("models/gemini-2.5-flash-native-audio-preview-12-2025")
         )
+    }
+
+    @Test
+    fun clearCacheCommandDetectionMatchesEnglishAndBengali() {
+        assertTrue(ChatCacheCommands.isClearCacheCommand("clear cache"))
+        assertTrue(ChatCacheCommands.isClearCacheCommand("Clean Cache."))
+        assertTrue(ChatCacheCommands.isClearCacheCommand("Jarvis clear cache"))
+        assertTrue(ChatCacheCommands.isClearCacheCommand("ক্যাশ ক্লিন করো"))
+        assertTrue(ChatCacheCommands.isClearCacheCommand("জারভিস ক্যাশ ক্লিয়ার করো।"))
+        assertTrue(!ChatCacheCommands.isClearCacheCommand("Remember that my flight is at 8 PM"))
+        assertTrue(!ChatCacheCommands.isClearCacheCommand("Tell me what cache means"))
+    }
+
+    @Test
+    fun speakerFeatureExtractorComputesLogMelAndCosineSimilarity() {
+        val sampleCount = SpeakerFeatureExtractor.SAMPLE_RATE_HZ // 1 second
+        val sineWave = FloatArray(sampleCount) { i ->
+            (0.25 * kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * i / SpeakerFeatureExtractor.SAMPLE_RATE_HZ)).toFloat()
+        }
+        val fbank = SpeakerFeatureExtractor.computeLogMelFbank80(sineWave)
+        assertTrue(fbank.size > 90)
+        assertEquals(SpeakerFeatureExtractor.NUM_MEL_BINS, fbank[0].size)
+
+        val e1 = floatArrayOf(1f, 2f, 3f, 0f)
+        val e2 = floatArrayOf(1f, 2f, 3f, 0f)
+        val eOrth = floatArrayOf(0f, 0f, 0f, 5f)
+        assertEquals(1.0f, SpeakerFeatureExtractor.cosineSimilarity(e1, e2), 1e-4f)
+        assertEquals(0.0f, SpeakerFeatureExtractor.cosineSimilarity(e1, eOrth), 1e-4f)
+
+        val avg = SpeakerFeatureExtractor.averageEmbeddings(listOf(e1, e2))
+        assertEquals(1.0f, SpeakerFeatureExtractor.cosineSimilarity(avg, e1), 1e-4f)
     }
 }
