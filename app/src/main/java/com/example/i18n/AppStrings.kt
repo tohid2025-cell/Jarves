@@ -147,7 +147,13 @@ data class JarvisStrings(
     val enrollmentDeleteVoiceprint: String,
     val enrollmentSavedBanner: String,
     val enrollmentDeletedBanner: String,
-    val enrollmentProgressLabel: String
+    val enrollmentProgressLabel: String,
+    val downloadModelButton: String,
+    val importModelButton: String,
+    val downloadingModelLabel: String,
+    val modelSavedInsideAppBadge: String,
+    val modelSavedToast: String,
+    val modelPersistentDesc: String
 )
 
 object AppStrings {
@@ -288,15 +294,21 @@ object AppStrings {
         debugScoreEmpty = "Debug • Last similarity score: -- (speak to test)",
         enrollmentTitle = "Voice Enrollment",
         enrollmentPrivacyNote = "100% on-device. No audio leaves your phone during enrollment or verification.",
-        enrollmentMissingModelTitle = "Speaker ONNX model not found",
-        enrollmentMissingModelDesc = "Place an ECAPA-TDNN ONNX speaker model (e.g. wespeaker_en_voxceleb_ECAPA512.onnx) at app/src/main/assets/speaker_embedding.onnx and rebuild.",
+        enrollmentMissingModelTitle = "Download Voice Model Once (~24 MB)",
+        enrollmentMissingModelDesc = "To keep the app APK small for GitHub, download the on-device ECAPA-TDNN voice model directly inside Jarvis (or import a .onnx file from phone storage). Once downloaded, it stays permanently in app storage and is never deleted by Clear Cache.",
         enrollmentRecordPhrase = "Hold or Tap to Speak Phrase",
         enrollmentStopPhrase = "Stop & Save Phrase",
         enrollmentReEnroll = "Re-enroll",
         enrollmentDeleteVoiceprint = "Delete Voiceprint",
         enrollmentSavedBanner = "Voiceprint saved locally!",
         enrollmentDeletedBanner = "Voiceprint deleted.",
-        enrollmentProgressLabel = "Phrase %d of %d"
+        enrollmentProgressLabel = "Phrase %d of %d",
+        downloadModelButton = "Download Voice Model Inside App",
+        importModelButton = "Import .onnx File",
+        downloadingModelLabel = "Downloading voice model...",
+        modelSavedInsideAppBadge = "Saved in app (%s • %.1f MB) — never deleted by Clear Cache",
+        modelSavedToast = "Voice model saved permanently inside app",
+        modelPersistentDesc = "Stored permanently inside Jarvis internal storage. Safe across Clear Cache and app updates."
     )
 
     private val bengali = JarvisStrings(
@@ -436,15 +448,21 @@ object AppStrings {
         debugScoreEmpty = "ডিবাগ • সর্বশেষ স্কোর: -- (পরীক্ষা করতে কথা বলুন)",
         enrollmentTitle = "ভয়েস এনরোলমেন্ট",
         enrollmentPrivacyNote = "সম্পূর্ণ ফোনের ভেতরেই হয়। কোনো অডিও বাইরে পাঠানো হয় না।",
-        enrollmentMissingModelTitle = "স্পিকার ONNX মডেল পাওয়া যায়নি",
-        enrollmentMissingModelDesc = "ECAPA-TDNN ONNX মডেল ফাইলটি app/src/main/assets/speaker_embedding.onnx হিসেবে রেখে অ্যাপ বিল্ড করুন।",
+        enrollmentMissingModelTitle = "অ্যাপের ভেতর থেকে ভয়েস মডেল ডাউনলোড করুন (~২৪ MB)",
+        enrollmentMissingModelDesc = "GitHub-এর জন্য অ্যাপের সাইজ ছোট রাখতে ভয়েস মডেলটি APK-এর বাইরে রাখা হয়েছে। নিচের বাটনে চাপ দিয়ে এক ক্লিকে অ্যাপের ভেতর থেকে ডাউনলোড করুন (অথবা ফোন থেকে .onnx ফাইল দিন)। একবার ডাউনলোড হলে এটি অ্যাপেই স্থায়ীভাবে থাকবে এবং Clear Cache দিলেও মুছবে না।",
         enrollmentRecordPhrase = "বাক্য বলতে ট্যাপ করুন",
         enrollmentStopPhrase = "থামান ও সেভ করুন",
         enrollmentReEnroll = "পুনরায় এনরোল",
         enrollmentDeleteVoiceprint = "ভয়েসপ্রিন্ট মুছুন",
         enrollmentSavedBanner = "ভয়েসপ্রিন্ট সফলভাবে সেভ হয়েছে!",
         enrollmentDeletedBanner = "ভয়েসপ্রিন্ট মুছে ফেলা হয়েছে।",
-        enrollmentProgressLabel = "বাক্য %d / %d"
+        enrollmentProgressLabel = "বাক্য %d / %d",
+        downloadModelButton = "অ্যাপের ভেতর থেকে মডেল ডাউনলোড করুন",
+        importModelButton = "ফোন থেকে .onnx ফাইল নিন",
+        downloadingModelLabel = "ভয়েস মডেল ডাউনলোড হচ্ছে...",
+        modelSavedInsideAppBadge = "অ্যাপে স্থায়ীভাবে সেভ আছে (%s • %.1f MB) — ক্যাশ ক্লিনে মুছবে না",
+        modelSavedToast = "ভয়েস মডেল অ্যাপের ভেতরে স্থায়ীভাবে সেভ হয়েছে",
+        modelPersistentDesc = "অ্যাপের ইন্টারনাল স্টোরেজে সুরক্ষিত। ক্যাশ ক্লিন বা আপডেট দিলেও এই ডাউনলোড করা মডেল মুছবে না।"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

@@ -322,6 +322,7 @@ fun JarvisApp(
                                     viewModel.refreshVoiceprintStatus()
                                     navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
                                 },
+                                onDownloadSpeakerModel = viewModel::downloadSpeakerModel,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }
@@ -331,6 +332,8 @@ fun JarvisApp(
                                 onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
+                                onDownloadModel = viewModel::downloadSpeakerModel,
+                                onImportModel = viewModel::importSpeakerModel,
                                 onBack = { navController.popBackStack() }
                             )
                         }

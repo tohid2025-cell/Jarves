@@ -8,12 +8,21 @@ import android.content.Context
 import java.io.File
 import java.nio.FloatBuffer
 
+data class ResolvedSpeakerModel(
+    val displayName: String,
+    val localFile: File?,
+    val assetName: String?,
+    val sizeBytes: Long
+)
+
 /**
  * Runs on-device speaker-embedding inference via ONNX Runtime Mobile (com.microsoft.onnxruntime).
  * No audio ever leaves the device.
  *
- * Looks for the ONNX model in app/src/main/assets/, defaulting to "speaker_embedding.onnx"
- * and falling back to common ECAPA-TDNN / WeSpeaker / 3D-Speaker ONNX filenames.
+ * Looks for the ONNX model in TWO places:
+ * 1) Persistent internal storage (`filesDir/speaker_models/speaker_embedding.onnx`) — populated by
+ *    in-app download or file import; protected from Clear Cache and persisted across app updates.
+ * 2) Optional bundled asset in `app/src/main/assets/`.
  */
 class OnnxSpeakerVerifier(context: Context) {
 
@@ -23,11 +32,54 @@ class OnnxSpeakerVerifier(context: Context) {
     @Volatile
     private var cachedSession: OrtSession? = null
     @Volatile
-    private var cachedAssetName: String? = null
+    private var cachedModelPath: String? = null
     @Volatile
     private var cachedEnvironment: OrtEnvironment? = null
 
-    fun findModelAssetName(): String? {
+    fun modelsDirectory(): File {
+        return File(appContext.filesDir, MODELS_DIR_NAME).apply { mkdirs() }
+    }
+
+    fun canonicalLocalModelFile(): File {
+        return File(modelsDirectory(), CANONICAL_MODEL_FILENAME)
+    }
+
+    fun resolveModel(): ResolvedSpeakerModel? {
+        // 1. Check persistent app-internal filesDir/speaker_models first (survives Clear Cache)
+        val dir = modelsDirectory()
+        val localFiles = dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() >= MIN_VALID_MODEL_BYTES }
+            .orEmpty()
+        if (localFiles.isNotEmpty()) {
+            val chosen = PREFERRED_ASSET_NAMES
+                .firstNotNullOfOrNull { preferred -> localFiles.firstOrNull { it.name.equals(preferred, ignoreCase = true) } }
+                ?: localFiles.maxByOrNull { it.lastModified() }
+            if (chosen != null) {
+                return ResolvedSpeakerModel(
+                    displayName = chosen.name,
+                    localFile = chosen,
+                    assetName = null,
+                    sizeBytes = chosen.length()
+                )
+            }
+        }
+
+        // 2. Fallback to bundled asset if present in APK
+        val assetName = findBundledAssetName() ?: return null
+        val assetBytes = try {
+            appContext.assets.openFd(assetName).use { it.length }
+        } catch (_: Exception) {
+            0L
+        }
+        return ResolvedSpeakerModel(
+            displayName = assetName.substringAfterLast('/'),
+            localFile = null,
+            assetName = assetName,
+            sizeBytes = assetBytes
+        )
+    }
+
+    private fun findBundledAssetName(): String? {
         return try {
             val rootFiles = appContext.assets.list("")?.toList().orEmpty()
             val preferredMatch = PREFERRED_ASSET_NAMES.firstOrNull { it in rootFiles }
@@ -44,13 +96,44 @@ class OnnxSpeakerVerifier(context: Context) {
         }
     }
 
-    fun isModelAvailable(): Boolean = findModelAssetName() != null
+    fun findModelAssetName(): String? = resolveModel()?.displayName
+
+    fun isModelAvailable(): Boolean = resolveModel() != null
+
+    fun validateModelFile(file: File): Result<Unit> {
+        if (!file.exists() || file.length() < MIN_VALID_MODEL_BYTES) {
+            return Result.failure(
+                IllegalArgumentException("Model file is incomplete or too small (${file.length()} bytes).")
+            )
+        }
+        return try {
+            val env = cachedEnvironment ?: OrtEnvironment.getEnvironment().also {
+                cachedEnvironment = it
+            }
+            val options = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(1)
+            }
+            env.createSession(file.absolutePath, options).use { session ->
+                if (session.inputInfo.isEmpty() || session.outputInfo.isEmpty()) {
+                    error("ONNX model is missing required input or output tensors.")
+                }
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    t.message ?: "Unsupported or corrupted ONNX speaker model.",
+                    t
+                )
+            )
+        }
+    }
 
     fun computeEmbedding(samples: FloatArray): Result<FloatArray> {
         if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) {
             return Result.failure(IllegalArgumentException("Speech segment too short for speaker verification."))
         }
-        return runCatching {
+        return try {
             val env = cachedEnvironment ?: OrtEnvironment.getEnvironment().also {
                 cachedEnvironment = it
             }
@@ -70,44 +153,51 @@ class OnnxSpeakerVerifier(context: Context) {
                     if (rawVector.isEmpty()) {
                         error("ONNX speaker embedding vector is empty.")
                     }
-                    SpeakerFeatureExtractor.l2Normalize(rawVector)
+                    Result.success(SpeakerFeatureExtractor.l2Normalize(rawVector))
                 }
             } finally {
                 inputTensor.close()
             }
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
     private fun getOrCreateSession(env: OrtEnvironment): OrtSession {
         synchronized(sessionLock) {
-            val existing = cachedSession
-            if (existing != null) return existing
+            val resolved = resolveModel()
+                ?: error("Speaker ONNX model not downloaded or bundled yet.")
 
-            val assetName = findModelAssetName()
-                ?: error("Speaker ONNX model not found in app/src/main/assets/$CANONICAL_MODEL_FILENAME")
-
-            val modelsDir = File(appContext.filesDir, "speaker_models").apply { mkdirs() }
-            val safeFileName = assetName.substringAfterLast('/')
-            val localFile = File(modelsDir, safeFileName)
-            val assetBytesCount = try {
-                appContext.assets.openFd(assetName).use { it.length }
-            } catch (_: Exception) {
-                -1L
-            }
-            if (!localFile.exists() || (assetBytesCount > 0L && localFile.length() != assetBytesCount)) {
-                appContext.assets.open(assetName).use { input ->
-                    localFile.outputStream().use { output ->
-                        input.copyTo(output)
+            val targetFile = if (resolved.localFile != null) {
+                resolved.localFile
+            } else {
+                val assetName = resolved.assetName!!
+                val localFile = File(modelsDirectory(), resolved.displayName)
+                if (!localFile.exists() || (resolved.sizeBytes > 0L && localFile.length() != resolved.sizeBytes)) {
+                    appContext.assets.open(assetName).use { input ->
+                        localFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
                     }
                 }
+                localFile
+            }
+
+            val existing = cachedSession
+            if (existing != null && cachedModelPath == targetFile.absolutePath) {
+                return existing
+            }
+            try {
+                existing?.close()
+            } catch (_: Exception) {
             }
 
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(2)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
-            val created = env.createSession(localFile.absolutePath, options)
-            cachedAssetName = assetName
+            val created = env.createSession(targetFile.absolutePath, options)
+            cachedModelPath = targetFile.absolutePath
             cachedSession = created
             return created
         }
@@ -185,25 +275,32 @@ class OnnxSpeakerVerifier(context: Context) {
         }
     }
 
-    fun release() {
+    fun resetSession() {
         synchronized(sessionLock) {
             try {
                 cachedSession?.close()
             } catch (_: Exception) {
             }
             cachedSession = null
-            cachedAssetName = null
+            cachedModelPath = null
         }
+    }
+
+    fun release() {
+        resetSession()
     }
 
     companion object {
         const val CANONICAL_MODEL_FILENAME = "speaker_embedding.onnx"
+        const val MODELS_DIR_NAME = "speaker_models"
+        const val MIN_VALID_MODEL_BYTES = 512L * 1024L // 512 KB sanity floor
         private val PREFERRED_ASSET_NAMES = listOf(
             "speaker_embedding.onnx",
+            "voxceleb_ECAPA512_LM.onnx",
+            "voxceleb_ECAPA512.onnx",
             "ecapa_tdnn.onnx",
             "wespeaker_en_voxceleb_ECAPA512.onnx",
             "wespeaker_en_voxceleb_ECAPA1024_LM.onnx",
-            "voxceleb_ECAPA512.onnx",
             "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
         )
     }

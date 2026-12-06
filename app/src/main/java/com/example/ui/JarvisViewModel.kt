@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -1126,6 +1127,54 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshVoiceprintStatus() {
         speakerVerifier.refreshModelAndVoiceprintState()
+    }
+
+    fun downloadSpeakerModel() {
+        viewModelScope.launch {
+            val strings = AppStrings.forLanguage(uiState.value.language)
+            speakerVerifier.downloadDefaultModel().fold(
+                onSuccess = {
+                    runtimeState.update {
+                        it.copy(
+                            statusBanner = strings.modelSavedToast,
+                            toastMessage = strings.modelSavedToast,
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(
+                            errorMessage = err.message ?: "Failed to download voice model."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun importSpeakerModel(uri: Uri) {
+        viewModelScope.launch {
+            val strings = AppStrings.forLanguage(uiState.value.language)
+            speakerVerifier.importModelFromUri(uri).fold(
+                onSuccess = {
+                    runtimeState.update {
+                        it.copy(
+                            statusBanner = strings.modelSavedToast,
+                            toastMessage = strings.modelSavedToast,
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(
+                            errorMessage = err.message ?: "Failed to import ONNX file."
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun consumeToast() {

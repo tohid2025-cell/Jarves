@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -125,6 +127,7 @@ fun SettingsScreen(
     onToggleOnlyMyVoice: (Boolean) -> Unit,
     onUpdateSpeakerThreshold: (Float) -> Unit,
     onOpenEnrollment: () -> Unit,
+    onDownloadSpeakerModel: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -843,6 +846,68 @@ fun SettingsScreen(
                             .minimumInteractiveComponentSize()
                             .testTag("toggle_only_my_voice")
                     )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                if (verification.isModelPresent) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = EmeraldOk.copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = EmeraldOk,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    strings.modelSavedInsideAppBadge,
+                                    verification.modelAssetName ?: "speaker_embedding.onnx",
+                                    verification.modelSizeMb.coerceAtLeast(0.1f)
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldOk
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onDownloadSpeakerModel,
+                        enabled = !verification.isDownloadingModel,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.75f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_download_onnx_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudDownload,
+                            contentDescription = null,
+                            tint = AmberWarn,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (verification.isDownloadingModel) {
+                                val pct = verification.downloadProgress?.let { (it * 100f).toInt() }
+                                if (pct != null) "${strings.downloadingModelLabel} ($pct%)" else strings.downloadingModelLabel
+                            } else {
+                                strings.downloadModelButton
+                            },
+                            color = AmberWarn
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))

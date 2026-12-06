@@ -1,6 +1,7 @@
 package com.example.voice.verification
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,6 +10,12 @@ import kotlinx.coroutines.flow.update
 data class SpeakerVerificationSnapshot(
     val isModelPresent: Boolean = false,
     val modelAssetName: String? = null,
+    val modelSizeBytes: Long = 0L,
+    val isDownloadingModel: Boolean = false,
+    val downloadProgress: Float? = null,
+    val downloadedMb: Float = 0f,
+    val totalMb: Float = 0f,
+    val modelActionError: String? = null,
     val hasVoiceprint: Boolean = false,
     val enrolledPhraseCount: Int = 0,
     val enrolledAtMs: Long? = null,
@@ -18,6 +25,9 @@ data class SpeakerVerificationSnapshot(
     val lastAccepted: Boolean? = null,
     val lastCheckedAtMs: Long? = null
 ) {
+    val modelSizeMb: Float
+        get() = modelSizeBytes.toFloat() / (1024f * 1024f)
+
     companion object {
         const val DEFAULT_SIMILARITY_THRESHOLD = 0.62f
     }
@@ -30,6 +40,7 @@ data class SpeakerVerificationSnapshot(
 class SpeakerVerificationCoordinator(context: Context) {
 
     private val verifier = OnnxSpeakerVerifier(context)
+    private val modelManager = SpeakerModelManager(context, verifier)
     private val store = VoiceprintStore(context)
 
     @Volatile
@@ -45,11 +56,12 @@ class SpeakerVerificationCoordinator(context: Context) {
     val state: StateFlow<SpeakerVerificationSnapshot> = _state.asStateFlow()
 
     private fun buildInitialSnapshot(): SpeakerVerificationSnapshot {
-        val asset = verifier.findModelAssetName()
+        val resolved = verifier.resolveModel()
         val rec = cachedRecord
         return SpeakerVerificationSnapshot(
-            isModelPresent = asset != null,
-            modelAssetName = asset,
+            isModelPresent = resolved != null,
+            modelAssetName = resolved?.displayName,
+            modelSizeBytes = resolved?.sizeBytes ?: 0L,
             hasVoiceprint = rec != null,
             enrolledPhraseCount = rec?.phraseCount ?: 0,
             enrolledAtMs = rec?.enrolledAtMs,
@@ -59,18 +71,114 @@ class SpeakerVerificationCoordinator(context: Context) {
     }
 
     fun refreshModelAndVoiceprintState() {
-        val asset = verifier.findModelAssetName()
+        val resolved = verifier.resolveModel()
         val rec = store.loadVoiceprint()
         cachedRecord = rec
         _state.update {
             it.copy(
-                isModelPresent = asset != null,
-                modelAssetName = asset,
+                isModelPresent = resolved != null,
+                modelAssetName = resolved?.displayName,
+                modelSizeBytes = resolved?.sizeBytes ?: 0L,
                 hasVoiceprint = rec != null,
                 enrolledPhraseCount = rec?.phraseCount ?: 0,
                 enrolledAtMs = rec?.enrolledAtMs
             )
         }
+    }
+
+    suspend fun downloadDefaultModel(): Result<Long> {
+        if (_state.value.isDownloadingModel) {
+            return Result.failure(IllegalStateException("Model download already in progress."))
+        }
+        _state.update {
+            it.copy(
+                isDownloadingModel = true,
+                downloadProgress = 0f,
+                downloadedMb = 0f,
+                totalMb = 0f,
+                modelActionError = null
+            )
+        }
+        val result = modelManager.downloadDefaultModel { downloadedBytes, totalBytes ->
+            val downloadedMb = downloadedBytes.toFloat() / (1024f * 1024f)
+            val totalMb = if (totalBytes > 0L) totalBytes.toFloat() / (1024f * 1024f) else 0f
+            val progress = if (totalBytes > 0L) {
+                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            _state.update {
+                it.copy(
+                    downloadProgress = progress,
+                    downloadedMb = downloadedMb,
+                    totalMb = totalMb
+                )
+            }
+        }
+        result.fold(
+            onSuccess = {
+                val resolved = verifier.resolveModel()
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = 1f,
+                        isModelPresent = resolved != null,
+                        modelAssetName = resolved?.displayName,
+                        modelSizeBytes = resolved?.sizeBytes ?: it.modelSizeBytes,
+                        modelActionError = null
+                    )
+                }
+            },
+            onFailure = { err ->
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = null,
+                        modelActionError = err.message ?: "Failed to download model."
+                    )
+                }
+            }
+        )
+        return result
+    }
+
+    suspend fun importModelFromUri(uri: Uri): Result<Long> {
+        if (_state.value.isDownloadingModel) {
+            return Result.failure(IllegalStateException("Model download already in progress."))
+        }
+        _state.update {
+            it.copy(
+                isDownloadingModel = true,
+                downloadProgress = null,
+                modelActionError = null
+            )
+        }
+        val result = modelManager.importModelFromUri(uri)
+        result.fold(
+            onSuccess = {
+                val resolved = verifier.resolveModel()
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = 1f,
+                        isModelPresent = resolved != null,
+                        modelAssetName = resolved?.displayName,
+                        modelSizeBytes = resolved?.sizeBytes ?: it.modelSizeBytes,
+                        modelActionError = null
+                    )
+                }
+            },
+            onFailure = { err ->
+                _state.update {
+                    it.copy(
+                        isDownloadingModel = false,
+                        downloadProgress = null,
+                        modelActionError = err.message ?: "Failed to import ONNX file."
+                    )
+                }
+            }
+        )
+        return result
     }
 
     fun syncPreferences(enabled: Boolean, threshold: Float) {
@@ -100,7 +208,8 @@ class SpeakerVerificationCoordinator(context: Context) {
         if (avg.isEmpty()) {
             return Result.failure(IllegalStateException("Could not compute voiceprint from recorded phrases."))
         }
-        val assetName = verifier.findModelAssetName() ?: OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME
+        val resolved = verifier.resolveModel()
+        val assetName = resolved?.displayName ?: OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME
         val saved = store.saveVoiceprint(
             embedding = avg,
             phraseCount = embeddings.size,
@@ -113,6 +222,7 @@ class SpeakerVerificationCoordinator(context: Context) {
                 enrolledPhraseCount = saved.phraseCount,
                 enrolledAtMs = saved.enrolledAtMs,
                 modelAssetName = assetName,
+                modelSizeBytes = resolved?.sizeBytes ?: it.modelSizeBytes,
                 isModelPresent = verifier.isModelAvailable()
             )
         }

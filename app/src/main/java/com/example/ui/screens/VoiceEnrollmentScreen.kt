@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,11 +29,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -112,6 +116,8 @@ fun VoiceEnrollmentScreen(
     onComputePhraseEmbedding: suspend (FloatArray) -> Result<FloatArray>,
     onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
     onDeleteVoiceprint: () -> Unit,
+    onDownloadModel: () -> Unit,
+    onImportModel: (Uri) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -148,6 +154,14 @@ fun VoiceEnrollmentScreen(
     ) { granted ->
         if (!granted) {
             enrollmentError = strings.micPermissionNeeded
+        }
+    }
+
+    val onnxPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportModel(uri)
         }
     }
 
@@ -319,7 +333,7 @@ fun VoiceEnrollmentScreen(
                 }
             }
 
-            // Missing ONNX asset notice
+            // Persistent ONNX model card (one-tap download inside app or protected storage badge)
             if (!verification.isModelPresent) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = AmberWarn.copy(alpha = 0.14f)),
@@ -331,7 +345,7 @@ fun VoiceEnrollmentScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -352,6 +366,146 @@ fun VoiceEnrollmentScreen(
                             text = strings.enrollmentMissingModelDesc,
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary
+                        )
+
+                        if (verification.isDownloadingModel) {
+                            val pct = verification.downloadProgress?.let { (it * 100f).toInt() }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (verification.downloadProgress != null) {
+                                    LinearProgressIndicator(
+                                        progress = { verification.downloadProgress },
+                                        color = CyanPulse,
+                                        trackColor = SurfaceElevated,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(50))
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = CyanPulse,
+                                        trackColor = SurfaceElevated,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(50))
+                                    )
+                                }
+                                val progressText = buildString {
+                                    append(strings.downloadingModelLabel)
+                                    if (verification.downloadedMb > 0f) {
+                                        append(String.format(Locale.US, " %.1f MB", verification.downloadedMb))
+                                        if (verification.totalMb > 0f) {
+                                            append(String.format(Locale.US, " / %.1f MB", verification.totalMb))
+                                        }
+                                    }
+                                    if (pct != null) {
+                                        append(" ($pct%)")
+                                    }
+                                }
+                                Text(
+                                    text = progressText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CyanPulse
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onDownloadModel,
+                            enabled = !verification.isDownloadingModel,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("download_onnx_model_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (verification.isDownloadingModel) {
+                                    strings.downloadingModelLabel
+                                } else {
+                                    strings.downloadModelButton
+                                }
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onnxPickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !verification.isDownloadingModel,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("import_onnx_model_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                tint = TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.importModelButton, color = TextPrimary)
+                        }
+
+                        verification.modelActionError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RoseAlert
+                            )
+                        }
+                    }
+                }
+            } else {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("persistent_onnx_model_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = EmeraldOk,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    strings.modelSavedInsideAppBadge,
+                                    verification.modelAssetName ?: "speaker_embedding.onnx",
+                                    verification.modelSizeMb.coerceAtLeast(0.1f)
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmeraldOk
+                            )
+                        }
+                        Text(
+                            text = strings.modelPersistentDesc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
                         )
                     }
                 }
