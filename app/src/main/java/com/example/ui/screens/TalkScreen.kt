@@ -655,24 +655,46 @@ fun TalkScreen(
                 }
             }
 
-            // Status / Error Banner
+            // Status / Error Banner (visible in red so mic/model/timeout errors show on-device without Logcat)
             AnimatedVisibility(visible = uiState.errorMessage != null) {
                 uiState.errorMessage?.let { err ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = RoseAlert.copy(alpha = 0.16f)),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert.copy(alpha = 0.5f)),
+                        colors = CardDefaults.cardColors(containerColor = RoseAlert.copy(alpha = 0.20f)),
+                        border = androidx.compose.foundation.BorderStroke(1.2.dp, RoseAlert.copy(alpha = 0.75f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clickable { onDismissError() }
+                            .testTag("talk_error_banner")
                     ) {
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = strings.errorDismissHint,
+                                tint = RoseAlert,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RoseAlert
+                                )
+                                Text(
+                                    text = strings.errorDismissHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = RoseAlert.copy(alpha = 0.78f)
+                                )
+                            }
+                        }
                     }
                 }
             }

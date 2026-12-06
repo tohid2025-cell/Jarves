@@ -32,114 +32,25 @@ import kotlin.math.max
 
 /**
  * Pure Kotlin wake/sleep phrase matcher supporting English & Bengali speech recognition outputs.
+ * Delegates fuzzy/phonetic matching and GitHub-synced Bengali variants to [BengaliCommandDictionary].
  */
 object WakePhraseMatcher {
 
-    private val PUNCT_REGEX = Regex("[\\p{Punct}।,!?\"'`;:\\-–—]+")
-    private val SPACE_REGEX = Regex("\\s+")
+    fun normalize(raw: String): String = BengaliCommandDictionary.normalizeRaw(raw)
 
-    private val SLEEP_PHRASES = listOf(
-        "bye jarvis",
-        "by jarvis",
-        "buy jarvis",
-        "goodbye jarvis",
-        "good bye jarvis",
-        "ok bye jarvis",
-        "okay bye jarvis",
-        "bye jarves",
-        "bye jarvish",
-        "bye service",
-        "stop jarvis",
-        "end jarvis",
-        "বাই জারভিস",
-        "বাই জারভেস",
-        "বাই জার্ভিস",
-        "বিদায় জারভিস",
-        "বিদায় জারভেস",
-        "বিদায় জার্ভিস",
-        "জারভিস বন্ধ করো",
-        "জারভিস থামো"
-    )
+    fun isSleepPhrase(raw: String): Boolean = BengaliCommandDictionary.isSleepPhrase(raw)
 
-    private val SHORT_EXACT_SLEEP = setOf(
-        "bye",
-        "goodbye",
-        "good bye",
-        "বিদায়",
-        "কথা শেষ"
-    )
-
-    private val WAKE_PHRASES = listOf(
-        "hey jarvis",
-        "hey jarves",
-        "hey jarvish",
-        "hey service",
-        "he jarvis",
-        "hi jarvis",
-        "hi jarves",
-        "hello jarvis",
-        "hello jarves",
-        "ok jarvis",
-        "okay jarvis",
-        "a jarvis",
-        "হেই জারভিস",
-        "হেই জারভেস",
-        "হেই জার্ভিস",
-        "হে জারভিস",
-        "হে জারভেস",
-        "হাই জারভিস",
-        "হাই জারভেস",
-        "হ্যালো জারভিস",
-        "হ্যালো জারভেস",
-        "ওকে জারভিস",
-        "ওকে জারভেস",
-        "এই জারভিস",
-        "এই জারভেস"
-    )
-
-    private val SHORT_WAKE_TOKENS = listOf(
-        "jarvis",
-        "jarves",
-        "jarvish",
-        "জারভিস",
-        "জারভেস",
-        "জার্ভিস"
-    )
-
-    fun normalize(raw: String): String {
-        return raw.lowercase(Locale.US)
-            .replace(PUNCT_REGEX, " ")
-            .replace(SPACE_REGEX, " ")
-            .trim()
-    }
-
-    fun isSleepPhrase(raw: String): Boolean {
-        val norm = normalize(raw)
-        if (norm.isEmpty()) return false
-        if (SLEEP_PHRASES.any { it in norm }) return true
-        if (norm in SHORT_EXACT_SLEEP) return true
-        return false
-    }
-
-    fun isWakePhrase(raw: String): Boolean {
-        val norm = normalize(raw)
-        if (norm.isEmpty() || isSleepPhrase(norm)) return false
-        if (WAKE_PHRASES.any { it in norm }) return true
-        val words = norm.split(' ')
-        if (words.size <= 3 && SHORT_WAKE_TOKENS.any { token -> token in norm }) {
-            return true
-        }
-        return false
-    }
+    fun isWakePhrase(raw: String): Boolean = BengaliCommandDictionary.isWakePhrase(raw)
 }
 
 /**
- * Lightweight always-on standby listener for "Hey Jarvis" / "হেই জারভিস".
+ * Unified always-on standby listener for "Hey Jarvis" / "হেই জারভিস".
  *
- * - On Android 13+ (API 33+): uses low-overhead AudioRecord RMS VAD (zero Google mic beeps during silence),
- *   runs optional on-device speaker verification if "Only My Voice" is active, and pipes buffered
- *   PCM16 audio to SpeechRecognizer via EXTRA_AUDIO_SOURCE.
- * - On Android < 13: runs a controlled SpeechRecognizer standby loop with fast partial matching.
+ * Uses ONE exclusive [AudioRecord] stream protected by [MicOwnershipManager] across ALL Android API levels:
+ * - Never contends with SpeechRecognizer or EnrollmentRecorder.
+ * - Verifies on-device voiceprint FIRST (when "Only My Voice" is enabled) from the SAME AudioRecord buffer.
+ * - Transcribes via API 33+ muted EXTRA_AUDIO_SOURCE pipe, or Gemini WAV fallback on the same buffer,
+ *   eliminating repetitive Google mic start/stop beeps during standby.
  */
 class WakeWordController(
     private val context: Context,
@@ -148,10 +59,12 @@ class WakeWordController(
     private val onStatusUpdate: (String) -> Unit = {},
     private val onAmplitudeChanged: (Float) -> Unit = {},
     private val onSpeechHeard: (String) -> Unit = {},
+    private val onTranscribeFallbackWav: ((wavBytes: ByteArray, language: AppLanguage) -> String?)? = null,
     private val onError: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val beepMuter = SpeechBeepMuter(appContext)
     private val lifecycleExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "WakeWordLifecycle").apply { isDaemon = true }
     }
@@ -168,7 +81,13 @@ class WakeWordController(
     @Volatile
     private var speechRecognizer: SpeechRecognizer? = null
     @Volatile
-    private var legacyRestartRunnable: Runnable? = null
+    private var activePipeReadFd: ParcelFileDescriptor? = null
+
+    init {
+        MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
+            forceReleaseForOwnershipSync()
+        }
+    }
 
     fun isRunning(): Boolean = isStandbyActive.get()
 
@@ -181,38 +100,36 @@ class WakeWordController(
             cleanupHardwareSync()
             if (wakeSeq.get() != seq || !isStandbyActive.get()) return@execute
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                startApi33VadLoop(seq)
-            } else {
-                postMain {
-                    if (wakeSeq.get() == seq && isStandbyActive.get()) {
-                        startLegacyRecognizerAttempt(seq)
-                    }
-                }
+            MicOwnershipManager.acquireExclusive(MIC_OWNER_ID, settleDelayMs = 95L)
+            if (wakeSeq.get() != seq || !isStandbyActive.get()) {
+                MicOwnershipManager.release(MIC_OWNER_ID)
+                return@execute
             }
+
+            startUnifiedAudioRecordLoop(seq, preferredSourceIndex = 0)
         }
     }
 
     /**
-     * Stops wake standby and waits briefly for the AudioRecord handle to close
-     * before handing the microphone over to LiveVoiceController / VoiceController.
+     * Stops wake standby and ensures AudioRecord is released before transferring the mic.
      */
-    fun stopStandbyAndWait(maxWaitMs: Long = 350L, onReleased: (() -> Unit)? = null) {
+    fun stopStandbyAndWait(maxWaitMs: Long = 500L, onReleased: (() -> Unit)? = null) {
         wakeSeq.incrementAndGet()
         isStandbyActive.set(false)
-        cancelLegacyRestart()
+        val latch = CountDownLatch(1)
 
         lifecycleExecutor.execute {
             cleanupHardwareSync()
+            MicOwnershipManager.release(MIC_OWNER_ID)
+            latch.countDown()
             postMain {
                 onAmplitudeChanged(0f)
                 onReleased?.invoke()
             }
         }
-        if (onReleased == null) {
-            // Best-effort wait when caller invokes synchronously from background
+        if (onReleased == null && Looper.myLooper() != Looper.getMainLooper()) {
             try {
-                vadThread?.join(maxWaitMs.coerceIn(50L, 400L))
+                latch.await(maxWaitMs.coerceIn(100L, 800L), TimeUnit.MILLISECONDS)
             } catch (_: Exception) {
             }
         }
@@ -221,14 +138,22 @@ class WakeWordController(
     fun release() {
         wakeSeq.incrementAndGet()
         isStandbyActive.set(false)
-        cancelLegacyRestart()
         lifecycleExecutor.execute {
             cleanupHardwareSync()
+            MicOwnershipManager.release(MIC_OWNER_ID)
         }
     }
 
+    private fun forceReleaseForOwnershipSync() {
+        wakeSeq.incrementAndGet()
+        isStandbyActive.set(false)
+        cleanupHardwareSync()
+        MicOwnershipManager.release(MIC_OWNER_ID)
+        postMain { onAmplitudeChanged(0f) }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun startApi33VadLoop(seq: Int) {
+    private fun startUnifiedAudioRecordLoop(seq: Int, preferredSourceIndex: Int) {
         val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -236,32 +161,48 @@ class WakeWordController(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(CHUNK_BYTES * 2)
 
-        val recorder = listOf(
+        val candidateSources = listOf(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC
-        ).firstNotNullOfOrNull { src ->
+        )
+
+        var chosenSourceIdx = preferredSourceIndex
+        var recorder: AudioRecord? = null
+        for (idx in preferredSourceIndex until candidateSources.size) {
+            val src = candidateSources[idx]
             try {
-                val candidate = AudioRecord(
+                val cand = AudioRecord(
                     src,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     minBuf
                 )
-                if (candidate.state == AudioRecord.STATE_INITIALIZED) candidate else {
-                    candidate.release()
-                    null
+                if (cand.state == AudioRecord.STATE_INITIALIZED) {
+                    recorder = cand
+                    chosenSourceIdx = idx
+                    break
+                } else {
+                    cand.release()
                 }
+            } catch (e: SecurityException) {
+                isStandbyActive.set(false)
+                MicOwnershipManager.release(MIC_OWNER_ID)
+                postMain {
+                    onStatusUpdate("Mic permission missing")
+                    onError("Microphone permission required for Hey Jarvis.")
+                }
+                return
             } catch (_: Exception) {
-                null
             }
         }
 
         if (recorder == null) {
             isStandbyActive.set(false)
+            MicOwnershipManager.release(MIC_OWNER_ID)
             postMain {
                 onStatusUpdate("Wake mic busy")
-                onError("Wake-word microphone could not open.")
+                onError("Wake-word microphone could not open (busy by another app).")
             }
             return
         }
@@ -271,6 +212,7 @@ class WakeWordController(
                 recorder.release()
             } catch (_: Exception) {
             }
+            MicOwnershipManager.release(MIC_OWNER_ID)
             return
         }
 
@@ -284,7 +226,9 @@ class WakeWordController(
             }
             audioRecord = null
             isStandbyActive.set(false)
+            MicOwnershipManager.release(MIC_OWNER_ID)
             postMain {
+                onStatusUpdate("Wake mic start failed")
                 onError("Wake-word mic start failed: ${e.message ?: "busy"}")
             }
             return
@@ -303,6 +247,11 @@ class WakeWordController(
             var quietChunks = 0
             var lastUiAmpMs = 0L
 
+            var initialCheckChunks = 0
+            var maxInitialRms = 0f
+            var deadSignalReported = false
+            var negativeReadStreak = 0
+
             try {
                 while (isStandbyActive.get() &&
                     wakeSeq.get() == seq &&
@@ -310,17 +259,44 @@ class WakeWordController(
                 ) {
                     val read = recorder.read(buf, 0, buf.size)
                     if (!isStandbyActive.get() || wakeSeq.get() != seq) break
-                    if (read <= 0) {
-                        if (read < 0) break
+
+                    if (read < 0) {
+                        negativeReadStreak++
+                        if (negativeReadStreak >= 5) {
+                            deadSignalReported = true
+                            val msg = "Wake mic read failed (code $read). Microphone may be busy."
+                            isStandbyActive.set(false)
+                            postMain { onError(msg) }
+                            break
+                        }
                         continue
                     }
+                    if (read == 0) {
+                        initialCheckChunks++
+                        if (initialCheckChunks >= 45 && maxInitialRms == 0f) {
+                            deadSignalReported = true
+                            break
+                        }
+                        continue
+                    }
+                    negativeReadStreak = 0
 
                     val chunk = buf.copyOf(read)
                     val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
+                    if (initialCheckChunks < 45) {
+                        initialCheckChunks++
+                        if (rms > maxInitialRms) maxInitialRms = rms
+                        if (initialCheckChunks == 45 && maxInitialRms == 0f) {
+                            // HAL delivered pure digital zeros -> try fallback source or surface error
+                            deadSignalReported = true
+                            break
+                        }
+                    }
+
                     val now = System.currentTimeMillis()
                     if (now - lastUiAmpMs >= 65L) {
                         lastUiAmpMs = now
-                        val normAmp = (rms / 0.18f).coerceIn(0f, 1f)
+                        val normAmp = (rms / 0.16f).coerceIn(0f, 1f)
                         postMain {
                             if (isStandbyActive.get() && wakeSeq.get() == seq) {
                                 onAmplitudeChanged(normAmp)
@@ -335,7 +311,7 @@ class WakeWordController(
                         preRoll.addLast(chunk)
                         while (preRoll.size > PRE_ROLL_CHUNKS) preRoll.removeFirst()
 
-                        val onsetThresh = max(ONSET_MIN_RMS, ambientRms * 2.4f).coerceAtMost(0.026f)
+                        val onsetThresh = max(ONSET_MIN_RMS, ambientRms * 2.2f).coerceAtMost(0.022f)
                         if (rms >= onsetThresh) {
                             inSpeech = true
                             quietChunks = 0
@@ -367,8 +343,16 @@ class WakeWordController(
                             quietChunks = 0
                             phraseStream.reset()
 
-                            // Check optional speaker verification FIRST when enabled
+                            // 1. Check on-device voiceprint FIRST on the SAME AudioRecord capture
                             val verifier = speakerVerifier
+                            val svState = verifier?.state?.value
+                            if (svState != null && svState.enabled && !svState.isModelPresent) {
+                                postMain {
+                                    onError("Only My Voice is ON but the voice model is missing.")
+                                }
+                                isStandbyActive.set(false)
+                                break
+                            }
                             if (verifier?.shouldGateSpeech() == true && capturedPcm.size >= MIN_PHRASE_BYTES) {
                                 val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(capturedPcm)
                                 val eval = try {
@@ -378,48 +362,97 @@ class WakeWordController(
                                 }
                                 if (eval.isFailure) {
                                     val errNote = eval.exceptionOrNull()?.message ?: "Voice check error"
-                                    postMain { onStatusUpdate("Voice check error: $errNote") }
+                                    postMain { onError("Voiceprint check error: $errNote") }
                                     continue
                                 }
                                 val (score, accepted) = eval.getOrThrow()
                                 if (!accepted) {
                                     postMain {
-                                        onSpeechHeard(String.format(Locale.US, "Standby ignored other voice (%.2f)", score))
+                                        onSpeechHeard(
+                                            String.format(
+                                                Locale.US,
+                                                "Standby ignored other voice (%.2f < %.2f)",
+                                                score,
+                                                svState?.threshold ?: 0.54f
+                                            )
+                                        )
                                     }
                                     continue
                                 }
                             }
 
-                            if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                                postMain { onStatusUpdate("Device SpeechRecognizer unavailable") }
-                                continue
+                            // 2. Transcribe that SAME capturedPcm cleanly without dual mic open
+                            var transcript: String? = null
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                SpeechRecognizer.isRecognitionAvailable(appContext)
+                            ) {
+                                transcript = recognizePcmViaPipeSync(seq, capturedPcm, activeLanguage)
+                            }
+                            if (!isStandbyActive.get() || wakeSeq.get() != seq) break
+
+                            if (transcript.isNullOrBlank() && onTranscribeFallbackWav != null) {
+                                val wav = VoiceController.encodePcm16ToWav(capturedPcm, sampleRate)
+                                transcript = try {
+                                    onTranscribeFallbackWav.invoke(wav, activeLanguage)
+                                } catch (_: Throwable) {
+                                    null
+                                }
                             }
 
-                            val transcript = recognizePcmViaPipeSync(seq, capturedPcm, activeLanguage)
                             if (!isStandbyActive.get() || wakeSeq.get() != seq) break
 
                             if (!transcript.isNullOrBlank()) {
-                                if (WakePhraseMatcher.isWakePhrase(transcript)) {
-                                    isStandbyActive.set(false)
+                                val fixed = BengaliCommandDictionary.normalizeTranscriptForAssistant(transcript)
+                                if (WakePhraseMatcher.isWakePhrase(fixed)) {
                                     wakeSeq.incrementAndGet()
+                                    isStandbyActive.set(false)
                                     playWakeAckTone()
-                                    cleanupHardwareSync()
+                                    releaseAudioRecordOnlySync(recorder)
+                                    MicOwnershipManager.release(MIC_OWNER_ID)
+                                    try {
+                                        Thread.sleep(60L)
+                                    } catch (_: InterruptedException) {
+                                    }
                                     postMain {
                                         onAmplitudeChanged(0f)
-                                        onSpeechHeard("Wake word: \"$transcript\"")
-                                        onWakeDetected(transcript)
+                                        onSpeechHeard("Wake word: \"$fixed\"")
+                                        onWakeDetected(fixed)
                                     }
-                                    break
+                                    return@thread
                                 } else {
                                     postMain {
-                                        onSpeechHeard("Heard: \"$transcript\"")
+                                        onSpeechHeard("Heard: \"$fixed\"")
                                     }
                                 }
                             }
                         }
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                if (isStandbyActive.get() && wakeSeq.get() == seq) {
+                    postMain { onError("Wake mic error: ${t.message ?: "failed"}") }
+                }
+            } finally {
+                releaseAudioRecordOnlySync(recorder)
+            }
+
+            if (deadSignalReported && isStandbyActive.get() && wakeSeq.get() == seq) {
+                if (chosenSourceIdx + 1 < candidateSources.size) {
+                    postMain { onStatusUpdate("Switching wake mic source...") }
+                    lifecycleExecutor.execute {
+                        if (isStandbyActive.get() && wakeSeq.get() == seq) {
+                            startUnifiedAudioRecordLoop(seq, preferredSourceIndex = chosenSourceIdx + 1)
+                        }
+                    }
+                } else {
+                    isStandbyActive.set(false)
+                    MicOwnershipManager.release(MIC_OWNER_ID)
+                    postMain {
+                        onError("Microphone signal is 0.00 (no audio from mic — close other audio apps).")
+                    }
+                }
+            } else if (!isStandbyActive.get()) {
+                MicOwnershipManager.release(MIC_OWNER_ID)
             }
         }
     }
@@ -432,7 +465,30 @@ class WakeWordController(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<String?>(null)
+        val writeStarted = AtomicBoolean(false)
+        val writeFdRef = AtomicReference<ParcelFileDescriptor?>(null)
         var writerThread: Thread? = null
+
+        fun startWritingPipeOnce() {
+            if (!writeStarted.compareAndSet(false, true)) return
+            val wfd = writeFdRef.getAndSet(null) ?: return
+            writerThread = thread(start = true, name = "WakePipeWriter") {
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(wfd).use { out ->
+                        var offset = 0
+                        while (offset < pcmBytes.size && isStandbyActive.get() && wakeSeq.get() == seq) {
+                            val len = minOf(3200, pcmBytes.size - offset)
+                            out.write(pcmBytes, offset, len)
+                            offset += len
+                        }
+                        // Append ~280ms trailing silence so on-device/cloud ASR finalizes cleanly
+                        out.write(ByteArray(9000))
+                        out.flush()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
 
         postMain {
             if (!isStandbyActive.get() || wakeSeq.get() != seq) {
@@ -449,13 +505,24 @@ class WakeWordController(
             speechRecognizer = recognizer
 
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    beepMuter.restoreAfterReady(180L)
+                    startWritingPipeOnce()
+                }
+
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
+                override fun onEndOfSpeech() {
+                    beepMuter.restoreNow()
+                }
 
                 override fun onError(error: Int) {
+                    beepMuter.restoreNow()
+                    try {
+                        writeFdRef.getAndSet(null)?.close()
+                    } catch (_: Exception) {
+                    }
                     destroyRecognizerOnMain()
                     latch.countDown()
                 }
@@ -468,12 +535,14 @@ class WakeWordController(
                         .orEmpty()
                     if (WakePhraseMatcher.isWakePhrase(partial)) {
                         resultRef.compareAndSet(null, partial)
+                        beepMuter.restoreNow()
                         destroyRecognizerOnMain()
                         latch.countDown()
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
+                    beepMuter.restoreNow()
                     val text = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -492,6 +561,9 @@ class WakeWordController(
                 val pipe = ParcelFileDescriptor.createPipe()
                 val readFd = pipe[0]
                 val writeFd = pipe[1]
+                activePipeReadFd = readFd
+                writeFdRef.set(writeFd)
+
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.speechLocaleTag)
@@ -504,33 +576,30 @@ class WakeWordController(
                     putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SpeakerFeatureExtractor.SAMPLE_RATE_HZ)
                 }
 
-                writerThread = thread(start = true, name = "WakePipeWriter") {
-                    try {
-                        ParcelFileDescriptor.AutoCloseOutputStream(writeFd).use { out ->
-                            out.write(pcmBytes)
-                            // Append 250ms trailing silence so ASR finalizes cleanly
-                            out.write(ByteArray(8000))
-                            out.flush()
-                        }
-                    } catch (_: Exception) {
-                    }
-                }
+                beepMuter.muteBriefly(650L)
                 recognizer.startListening(intent)
+                mainHandler.postDelayed({ startWritingPipeOnce() }, 220L)
             } catch (_: Exception) {
+                beepMuter.restoreNow()
+                try {
+                    writeFdRef.getAndSet(null)?.close()
+                } catch (_: Exception) {
+                }
                 destroyRecognizerOnMain()
                 latch.countDown()
             }
         }
 
         try {
-            latch.await(4500L, TimeUnit.MILLISECONDS)
+            latch.await(4200L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
         try {
-            writerThread?.join(200L)
+            writerThread?.join(250L)
         } catch (_: Exception) {
         }
         postMain {
+            beepMuter.restoreNow()
             if (resultRef.get() == null) {
                 destroyRecognizerOnMain()
             }
@@ -538,130 +607,8 @@ class WakeWordController(
         return resultRef.get()
     }
 
-    private fun startLegacyRecognizerAttempt(seq: Int) {
-        if (!isStandbyActive.get() || wakeSeq.get() != seq) return
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onError("Speech recognition service unavailable for wake word.")
-            isStandbyActive.set(false)
-            return
-        }
-        destroyRecognizerOnMain()
-        val recognizer = try {
-            SpeechRecognizer.createSpeechRecognizer(appContext)
-        } catch (_: Exception) {
-            scheduleLegacyRetry(seq, 1200L)
-            return
-        }
-        speechRecognizer = recognizer
-
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                onStatusUpdate("Listening for \"Hey Jarvis\"...")
-            }
-
-            override fun onBeginningOfSpeech() {}
-
-            override fun onRmsChanged(rmsdB: Float) {
-                if (!isStandbyActive.get() || wakeSeq.get() != seq) return
-                onAmplitudeChanged(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {
-                onAmplitudeChanged(0f)
-            }
-
-            override fun onError(error: Int) {
-                if (!isStandbyActive.get() || wakeSeq.get() != seq) return
-                destroyRecognizerOnMain()
-                onAmplitudeChanged(0f)
-                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    isStandbyActive.set(false)
-                    onError("Microphone permission required for Hey Jarvis.")
-                    return
-                }
-                val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 900L else 450L
-                scheduleLegacyRetry(seq, delayMs)
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                if (!isStandbyActive.get() || wakeSeq.get() != seq) return
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (WakePhraseMatcher.isWakePhrase(partial)) {
-                    triggerLegacyWake(partial)
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                if (!isStandbyActive.get() || wakeSeq.get() != seq) return
-                val text = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (WakePhraseMatcher.isWakePhrase(text)) {
-                    triggerLegacyWake(text)
-                } else {
-                    if (text.isNotEmpty()) {
-                        onSpeechHeard("Heard: \"$text\"")
-                    }
-                    destroyRecognizerOnMain()
-                    scheduleLegacyRetry(seq, 350L)
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLanguage.speechLocaleTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        try {
-            recognizer.startListening(intent)
-        } catch (_: Exception) {
-            destroyRecognizerOnMain()
-            scheduleLegacyRetry(seq, 1000L)
-        }
-    }
-
-    private fun triggerLegacyWake(phrase: String) {
-        wakeSeq.incrementAndGet()
-        isStandbyActive.set(false)
-        cancelLegacyRestart()
-        destroyRecognizerOnMain()
-        onAmplitudeChanged(0f)
-        playWakeAckTone()
-        onSpeechHeard("Wake word: \"$phrase\"")
-        mainHandler.postDelayed({
-            onWakeDetected(phrase)
-        }, 120L)
-    }
-
-    private fun scheduleLegacyRetry(seq: Int, delayMs: Long) {
-        cancelLegacyRestart()
-        val runnable = Runnable {
-            if (isStandbyActive.get() && wakeSeq.get() == seq) {
-                startLegacyRecognizerAttempt(seq)
-            }
-        }
-        legacyRestartRunnable = runnable
-        mainHandler.postDelayed(runnable, delayMs)
-    }
-
-    private fun cancelLegacyRestart() {
-        legacyRestartRunnable?.let { mainHandler.removeCallbacks(it) }
-        legacyRestartRunnable = null
-    }
-
     private fun destroyRecognizerOnMain() {
+        beepMuter.restoreNow()
         try {
             speechRecognizer?.cancel()
         } catch (_: Exception) {
@@ -671,6 +618,28 @@ class WakeWordController(
         } catch (_: Exception) {
         }
         speechRecognizer = null
+        try {
+            activePipeReadFd?.close()
+        } catch (_: Exception) {
+        }
+        activePipeReadFd = null
+    }
+
+    private fun releaseAudioRecordOnlySync(rec: AudioRecord?) {
+        val target = rec ?: audioRecord
+        if (target != null && audioRecord === target) {
+            audioRecord = null
+        }
+        try {
+            if (target != null && target.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                target.stop()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            target?.release()
+        } catch (_: Exception) {
+        }
     }
 
     private fun cleanupHardwareSync() {
@@ -685,9 +654,11 @@ class WakeWordController(
             }
         } catch (_: Exception) {
         }
-        try {
-            t?.join(400L)
-        } catch (_: Exception) {
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(450L)
+            } catch (_: Exception) {
+            }
         }
         try {
             rec?.release()
@@ -733,12 +704,13 @@ class WakeWordController(
     }
 
     companion object {
+        const val MIC_OWNER_ID = "wake_standby"
         private const val CHUNK_BYTES = 640 // 20ms @ 16kHz PCM16 mono
-        private const val PRE_ROLL_CHUNKS = 13 // 260ms
-        private const val ONSET_MIN_RMS = 0.0085f
-        private const val CONTINUE_RMS = 0.0055f
+        private const val PRE_ROLL_CHUNKS = 14 // 280ms
+        private const val ONSET_MIN_RMS = 0.0080f
+        private const val CONTINUE_RMS = 0.0052f
         private const val END_PAUSE_CHUNKS = 20 // 400ms pause ends phrase
-        private const val MIN_PHRASE_BYTES = 12_800 // 0.40s
+        private const val MIN_PHRASE_BYTES = 11_200 // 0.35s
         private const val MAX_PHRASE_BYTES = 80_000 // 2.50s
     }
 }

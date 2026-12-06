@@ -261,4 +261,34 @@ class ExampleUnitTest {
         assertTrue(com.example.voice.WakePhraseMatcher.isSleepPhrase("বিদায় জারভেস।"))
         assertTrue(!com.example.voice.WakePhraseMatcher.isSleepPhrase("hello how are you"))
     }
+
+    @Test
+    fun bengaliFuzzyCommandDictionaryRecognizesPronunciationVariants() {
+        val dict = com.example.voice.BengaliCommandDictionary
+        // Wake variations (spelling / phonetic)
+        assertTrue(dict.isWakePhrase("হে জরভিস"))
+        assertTrue(dict.isWakePhrase("হেই জার্ভিস"))
+        assertTrue(dict.isWakePhrase("হ্যালো জারভিস"))
+        assertTrue(dict.isWakePhrase("এই জার্বিস"))
+        assertTrue(dict.isWakePhrase("hey jarves"))
+        assertTrue(dict.isWakePhrase("hey service"))
+
+        // Sleep variations ("বাই জারভিস" ASR distortions)
+        assertTrue(dict.isSleepPhrase("বাই জার্ভিস"))
+        assertTrue(dict.isSleepPhrase("বায় জারভিস"))
+        assertTrue(dict.isSleepPhrase("বাই জরভিস"))
+        assertTrue(dict.isSleepPhrase("ভাই জারভিস"))
+        assertTrue(dict.isSleepPhrase("buy jarvis"))
+        assertTrue(dict.isSleepPhrase("জারভিস থামো"))
+        assertTrue(!dict.isWakePhrase("বায় জার্ভিস"))
+
+        // Clear cache fuzzy Bengali ASR variations
+        assertTrue(dict.isClearCacheCommand("কেশ ক্লিন করো"))
+        assertTrue(dict.isClearCacheCommand("ক্যাশ কিলিন করো"))
+        assertTrue(!dict.isClearCacheCommand("আমার নাম রনি"))
+        assertTrue(!dict.isWakePhrase("আজ আবহাওয়া কেমন"))
+        assertTrue(!dict.isSleepPhrase("আজকে কাজ আছে"))
+
+        assertEquals("বাই জারভিস", dict.normalizeTranscriptForAssistant("বায় জরভিস"))
+    }
 }

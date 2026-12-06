@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import android.content.Context
+import android.util.Base64
 import com.example.data.local.ChatMessageEntity
 import com.example.model.AiProvider
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.concurrent.TimeUnit
 
 class AiProviderClient(context: Context? = null) {
 
@@ -98,6 +100,80 @@ class AiProviderClient(context: Context? = null) {
             }
         } catch (e: Exception) {
             Result.failure(Exception(e.message ?: "Network request failed"))
+        }
+    }
+
+    /**
+     * Lightweight single-shot audio transcription using the same AudioRecord PCM/WAV capture
+     * without launching a noisy system SpeechRecognizer beep.
+     */
+    suspend fun transcribeVoiceCommandAudio(
+        apiKey: String,
+        wavBytes: ByteArray,
+        languageCode: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Missing Gemini API key"))
+        }
+        if (wavBytes.size <= 44) {
+            return@withContext Result.failure(IllegalArgumentException("Audio buffer is empty"))
+        }
+        try {
+            val shortClient = client.newBuilder()
+                .callTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
+            val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+            val langHint = if (languageCode == "bn") {
+                "Bengali or English (watch for 'হেই জারভিস', 'বাই জারভিস', 'hey jarvis', 'bye jarvis', 'ক্যাশ ক্লিন করো', 'মনে রাখো')"
+            } else {
+                "English or Bengali (watch for 'hey jarvis', 'bye jarvis', 'হেই জারভিস', 'বাই জারভিস', 'clear cache')"
+            }
+            val prompt = "Transcribe the exact spoken words verbatim in $langHint. Output ONLY the plain transcript text and nothing else. If there is only noise or silence, return an empty string."
+            val parts = JSONArray()
+                .put(JSONObject().put("text", prompt))
+                .put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "audio/wav")
+                            .put("data", b64)
+                    )
+                )
+            val bodyJson = JSONObject()
+                .put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", parts)
+                    )
+                )
+                .put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("temperature", 0.0)
+                        .put("maxOutputTokens", 48)
+                        .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                )
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", apiKey.trim())
+                .addHeader("Content-Type", "application/json")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+            shortClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val rawErr = resp.body?.string().orEmpty()
+                    return@withContext Result.failure(Exception(parseApiError(resp.code, rawErr, "Gemini STT")))
+                }
+                val raw = resp.body?.string().orEmpty()
+                val text = extractGeminiTextFromJson(raw).trim()
+                Result.success(text)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

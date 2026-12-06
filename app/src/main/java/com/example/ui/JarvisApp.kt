@@ -332,6 +332,8 @@ fun JarvisApp(
                         composable(JarvisRoutes.VOICE_ENROLLMENT) {
                             VoiceEnrollmentScreen(
                                 uiState = uiState,
+                                onEnterEnrollment = viewModel::enterEnrollmentScreen,
+                                onLeaveEnrollment = viewModel::leaveEnrollmentScreen,
                                 onPrepareEnrollment = viewModel::preloadSpeakerModel,
                                 onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,

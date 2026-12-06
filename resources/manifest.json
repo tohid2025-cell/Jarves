@@ -18,6 +18,21 @@
       ]
     },
     {
+      "id": "bengali_commands_pack",
+      "kind": "knowledge_pack",
+      "title_en": "Bengali Fuzzy Voice & Command Dictionary",
+      "title_bn": "বাংলা ভয়েস ও উচ্চারণ ডিকশনারি প্যাক",
+      "description_en": "Updatable GitHub dictionary of Bengali/English command variants and fuzzy ASR spelling fixes.",
+      "description_bn": "GitHub থেকে আপডেটযোগ্য বাংলা-ইংরেজি কমান্ড ও কাছাকাছি উচ্চারণ মেলানোর তালিকা।",
+      "version": "1.1",
+      "size_mb": 0.01,
+      "file_name": "bengali_commands.json",
+      "urls": [
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bengali_commands.json",
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/master/resources/bengali_commands.json"
+      ]
+    },
+    {
       "id": "bilingual_prompt_pack",
       "kind": "knowledge_pack",
       "title_en": "Bilingual Voice & Prompt Pack",

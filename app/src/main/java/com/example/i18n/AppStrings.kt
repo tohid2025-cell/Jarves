@@ -185,7 +185,10 @@ data class JarvisStrings(
     val recognitionWaitingLabel: String,
     val recognitionGateOffLabel: String,
     val recognitionModelMissingLabel: String,
-    val recognitionSignalLabel: String
+    val recognitionSignalLabel: String,
+    val byeSessionStoppedMicReleased: String,
+    val voiceStartupTimeoutError: String,
+    val errorDismissHint: String
 )
 
 object AppStrings {
@@ -372,7 +375,10 @@ object AppStrings {
         recognitionWaitingLabel = "Waiting for voice check (threshold %.2f)",
         recognitionGateOffLabel = "Voice Gate OFF — accepting all voices",
         recognitionModelMissingLabel = "Only My Voice ON — voice model missing",
-        recognitionSignalLabel = "Mic Signal"
+        recognitionSignalLabel = "Mic Signal",
+        byeSessionStoppedMicReleased = "Session stopped & mic released. Say \"Hey Jarvis\" anytime to start.",
+        voiceStartupTimeoutError = "Timed out after 10s starting microphone/voice session. Check mic access or close conflicting audio apps.",
+        errorDismissHint = "Tap to dismiss"
     )
 
     private val bengali = JarvisStrings(
@@ -558,7 +564,10 @@ object AppStrings {
         recognitionWaitingLabel = "ভয়েস যাচাইয়ের অপেক্ষায় (সীমা %.2f)",
         recognitionGateOffLabel = "ভয়েস লক বন্ধ — সব ভয়েস গ্রহণ করছে",
         recognitionModelMissingLabel = "ভয়েস লক চালু কিন্তু মডেল ডাউনলোড নেই",
-        recognitionSignalLabel = "মাইক সিগন্যাল"
+        recognitionSignalLabel = "মাইক সিগন্যাল",
+        byeSessionStoppedMicReleased = "কথোপকথন বন্ধ ও মাইক্রোফোন রিলিজ করা হয়েছে। শুরু করতে \"হেই জারভিস\" বলুন।",
+        voiceStartupTimeoutError = "১০ সেকেন্ডের মধ্যে মাইক্রোফোন বা ভয়েস সেশন চালু হয়নি (টাইমআউট) — মাইক্রোফোন ব্যস্ত বা নেটওয়ার্ক সমস্যা।",
+        errorDismissHint = "বাদ দিতে ট্যাপ করুন"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

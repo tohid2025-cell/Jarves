@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
+import com.example.voice.BengaliCommandDictionary
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,12 +95,51 @@ class AppResourceManager(
     private val packErrors = mutableMapOf<String, String?>()
 
     init {
+        applyInstalledBengaliDictionary()
         rebuildPackList(lastRepoSlug)
+    }
+
+    fun applyInstalledBengaliDictionary() {
+        try {
+            val file = File(File(resourcesRoot, BENGALI_COMMANDS_PACK_ID), "bengali_commands.json")
+            if (file.isFile && file.length() > 0L) {
+                BengaliCommandDictionary.updateFromJson(file.readText(Charsets.UTF_8))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun syncBengaliDictionaryFromGithub(repoInput: String = lastRepoSlug): Boolean = withContext(Dispatchers.IO) {
+        val ownerRepo = AppUpdateChecker.parseGithubOwnerRepo(repoInput) ?: lastRepoSlug
+        for (branch in listOf("main", "master")) {
+            val url = "https://raw.githubusercontent.com/$ownerRepo/$branch/resources/bengali_commands.json"
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("Cache-Control", "no-cache")
+                    .addHeader("User-Agent", "Jarvis-Android-App")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val raw = resp.body?.string().orEmpty()
+                        if (raw.isNotBlank() && BengaliCommandDictionary.updateFromJson(raw)) {
+                            val dir = File(resourcesRoot, BENGALI_COMMANDS_PACK_ID).apply { mkdirs() }
+                            File(dir, "bengali_commands.json").writeText(raw, Charsets.UTF_8)
+                            rebuildPackList(ownerRepo)
+                            return@withContext true
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        false
     }
 
     fun refreshState(repoInput: String = lastRepoSlug) {
         val ownerRepo = AppUpdateChecker.parseGithubOwnerRepo(repoInput) ?: lastRepoSlug
         lastRepoSlug = ownerRepo
+        applyInstalledBengaliDictionary()
         rebuildPackList(ownerRepo)
     }
 
@@ -265,6 +305,9 @@ class AppResourceManager(
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
                 }
+                if (pack.id == BENGALI_COMMANDS_PACK_ID) {
+                    applyInstalledBengaliDictionary()
+                }
                 Result.success(targetFile.length())
             } catch (t: Throwable) {
                 if (tempFile.exists()) tempFile.delete()
@@ -318,6 +361,9 @@ class AppResourceManager(
                 if (!tempFile.renameTo(targetFile)) {
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
+                }
+                if (pack.id == BENGALI_COMMANDS_PACK_ID) {
+                    applyInstalledBengaliDictionary()
                 }
                 packErrors.remove(packId)
                 rebuildPackList(lastRepoSlug)
@@ -468,6 +514,21 @@ class AppResourceManager(
                 )
             ),
             ResourcePackUiItem(
+                id = BENGALI_COMMANDS_PACK_ID,
+                titleEn = "Bengali Fuzzy Voice & Command Dictionary",
+                titleBn = "বাংলা ভয়েস ও উচ্চারণ ডিকশনারি প্যাক",
+                descriptionEn = "Updatable GitHub dictionary of Bengali/English command variants and fuzzy ASR fixes.",
+                descriptionBn = "GitHub থেকে আপডেটযোগ্য বাংলা-ইংরেজি কমান্ড ও কাছাকাছি উচ্চারণ মেলানোর তালিকা।",
+                kind = ResourcePackKind.KNOWLEDGE_PACK,
+                version = "1.1",
+                approxSizeMb = 0.01f,
+                fileName = "bengali_commands.json",
+                downloadUrls = listOf(
+                    "https://raw.githubusercontent.com/$ownerRepo/main/resources/bengali_commands.json",
+                    "https://raw.githubusercontent.com/$ownerRepo/master/resources/bengali_commands.json"
+                )
+            ),
+            ResourcePackUiItem(
                 id = BILINGUAL_PACK_ID,
                 titleEn = "Bilingual Voice & Prompt Pack",
                 titleBn = "বাংলা-ইংরেজি ভয়েস ও স্মার্ট প্রম্পট প্যাক",
@@ -490,6 +551,7 @@ class AppResourceManager(
         const val CACHED_MANIFEST_FILE = "cached_manifest.json"
         const val REMOTE_MANIFEST_PATH = "resources/manifest.json"
         const val SPEAKER_MODEL_PACK_ID = "speaker_ecapa_tdnn"
+        const val BENGALI_COMMANDS_PACK_ID = "bengali_commands_pack"
         const val BILINGUAL_PACK_ID = "bilingual_prompt_pack"
 
         private val ALLOWED_EXTENSIONS = setOf("onnx", "tflite", "json", "txt", "bin", "wav", "ogg", "mp3")

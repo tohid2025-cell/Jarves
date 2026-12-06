@@ -4,13 +4,17 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import com.example.voice.MicOwnershipManager
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Records 16kHz PCM16 mono audio snippets during enrollment (e.g. 4 phrases of ~4-5s = ~16-20s total),
- * trims silence, and returns normalized FloatArray samples for on-device ONNX embedding computation.
+ * Records 16kHz PCM16 mono audio snippets during enrollment (4 phrases of ~4-5s = ~16-20s total),
+ * acquires exclusive microphone ownership via MicOwnershipManager so no background WakeWord/LiveVoice
+ * controller competes for the mic, and returns normalized FloatArray samples for on-device ONNX inference.
  */
 class EnrollmentRecorder {
 
@@ -19,20 +23,37 @@ class EnrollmentRecorder {
     private var recordThread: Thread? = null
     private val pcmStream = ByteArrayOutputStream()
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var lastError: String? = null
 
+    init {
+        MicOwnershipManager.registerReleaser(OWNER_ID) {
+            stopRecordingInternal()
+        }
+    }
+
     fun isRecording(): Boolean = isRecordingFlag.get()
 
     fun getLastError(): String? = lastError
+
+    private fun postMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun startRecording(
         onAmplitude: (Float) -> Unit,
         onError: (String) -> Unit
     ): Boolean {
-        stopRecordingInternal()
+        // Ensure ALL other mic consumers (WakeWord / LiveVoice / VoiceController) are 100% stopped first
+        MicOwnershipManager.acquireExclusive(OWNER_ID, settleDelayMs = 110L)
+        stopRecordingInternal(keepOwnership = true)
         lastError = null
 
         val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
@@ -60,19 +81,20 @@ class EnrollmentRecorder {
                     null
                 }
             } catch (t: Throwable) {
-                initFailureReason = t.message
+                initFailureReason = "${t.javaClass.simpleName}: ${t.message ?: "init failed"}"
                 null
             }
         }
 
         if (recorder == null) {
+            MicOwnershipManager.release(OWNER_ID)
             val msg = if (!initFailureReason.isNullOrBlank()) {
-                "Could not initialize microphone: $initFailureReason"
+                "Mic init failed: $initFailureReason"
             } else {
-                "Could not initialize microphone (may be in use by another app or call)."
+                "Microphone is busy or unavailable (another session or app may hold the mic)."
             }
             lastError = msg
-            onError(msg)
+            postMain { onError(msg) }
             return false
         }
 
@@ -85,15 +107,17 @@ class EnrollmentRecorder {
             recorder.startRecording()
             if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 stopRecordingInternal()
-                val msg = "Microphone refused to start recording (mic may be busy)."
+                val msg = "Microphone refused to start recording (mic busy or blocked by system)."
                 lastError = msg
-                onError(msg)
+                postMain { onError(msg) }
                 return false
             }
             isRecordingFlag.set(true)
             recordThread = thread(start = true, name = "VoiceEnrollmentRecord") {
                 val buf = ByteArray(640) // 20ms @ 16kHz
                 var lastAmpMs = 0L
+                var silentZeroReads = 0
+                var sawNonZeroAudio = false
                 try {
                     while (isRecordingFlag.get() &&
                         recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
@@ -102,25 +126,37 @@ class EnrollmentRecorder {
                         if (!isRecordingFlag.get()) break
                         if (read > 0) {
                             synchronized(lock) {
-                                // Cap single phrase at 8 seconds (16000 * 2 * 8 = 256,000 bytes)
                                 if (pcmStream.size() < 256_000) {
                                     pcmStream.write(buf, 0, read)
                                 }
                             }
+                            val rms = SpeakerFeatureExtractor.computeRmsPcm16(buf, read)
+                            if (rms > 0.0001f) {
+                                sawNonZeroAudio = true
+                            } else if (!sawNonZeroAudio) {
+                                silentZeroReads++
+                                if (silentZeroReads == 40) {
+                                    lastError = "Mic is open but receiving 0 signal (mic muted or held by Android)."
+                                }
+                            }
                             val now = System.currentTimeMillis()
-                            if (now - lastAmpMs >= 50L) {
+                            if (now - lastAmpMs >= 45L) {
                                 lastAmpMs = now
-                                val rms = SpeakerFeatureExtractor.computeRmsPcm16(buf, read)
-                                onAmplitude((rms / 0.25f).coerceIn(0f, 1f))
+                                val norm = (rms / 0.18f).coerceIn(0f, 1f)
+                                postMain { onAmplitude(norm) }
                             }
                         } else if (read < 0) {
-                            lastError = "AudioRecord read failed (code $read)."
+                            val errMsg = "AudioRecord read failed (error code $read)."
+                            lastError = errMsg
+                            postMain { onError(errMsg) }
                             break
                         }
                     }
                 } catch (t: Throwable) {
                     if (isRecordingFlag.get()) {
-                        lastError = "Microphone stream interrupted: ${t.message ?: t.javaClass.simpleName}"
+                        val errMsg = "Microphone stream interrupted: ${t.message ?: t.javaClass.simpleName}"
+                        lastError = errMsg
+                        postMain { onError(errMsg) }
                     }
                 }
             }
@@ -129,7 +165,7 @@ class EnrollmentRecorder {
             stopRecordingInternal()
             val msg = "Failed to start recording: ${t.message ?: t.javaClass.simpleName}"
             lastError = msg
-            onError(msg)
+            postMain { onError(msg) }
             false
         }
     }
@@ -149,13 +185,13 @@ class EnrollmentRecorder {
         }
         val overallRms = SpeakerFeatureExtractor.computeRms(floats)
         if (overallRms < 0.0005f) {
-            lastError = "Only silence was recorded — please speak closer to the microphone."
+            lastError = "Only silence recorded (0 signal) — speak closer or restart mic."
             return FloatArray(0)
         }
         return floats
     }
 
-    private fun stopRecordingInternal(): ByteArray {
+    private fun stopRecordingInternal(keepOwnership: Boolean = false): ByteArray {
         isRecordingFlag.set(false)
         val rec = synchronized(lock) {
             val r = audioRecord
@@ -172,12 +208,15 @@ class EnrollmentRecorder {
         } catch (_: Exception) {
         }
         try {
-            t?.join(600)
+            t?.join(450)
         } catch (_: Exception) {
         }
         try {
             rec?.release()
         } catch (_: Exception) {
+        }
+        if (!keepOwnership) {
+            MicOwnershipManager.release(OWNER_ID)
         }
 
         return synchronized(lock) {
@@ -189,5 +228,9 @@ class EnrollmentRecorder {
 
     fun release() {
         stopRecordingInternal()
+    }
+
+    companion object {
+        private const val OWNER_ID = "enrollment"
     }
 }

@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import com.example.model.AppLanguage
+import com.example.voice.BengaliCommandDictionary
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,7 +75,8 @@ class JarvisRepository(private val dao: JarvisDao) {
      * and natural spoken phrasing.
      */
     fun extractMemoryNoteIfPresent(input: String): String? {
-        val trimmed = input.trim()
+        val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(input)
+        val trimmed = normalized.ifBlank { input.trim() }
         if (trimmed.isEmpty()) return null
 
         val englishPrefixes = listOf(
@@ -127,7 +129,7 @@ class JarvisRepository(private val dao: JarvisDao) {
             }
         }
 
-        val bengaliPrefixes = listOf(
+        val bengaliPrefixes = (BengaliCommandDictionary.getRememberPrefixesBn() + listOf(
             "জারভিস মনে করে রাখো যে ",
             "জারভিস মনে করে রাখো ",
             "জারভিস মনে রাখো যে ",
@@ -165,7 +167,7 @@ class JarvisRepository(private val dao: JarvisDao) {
             "বুকমার্ক করো ",
             "মেমোরিতে সেভ করো ",
             "মেমোরিতে রাখো "
-        )
+        )).distinct()
         for (prefix in bengaliPrefixes) {
             if (trimmed.startsWith(prefix)) {
                 val extracted = trimmed.removePrefix(prefix).trim(' ', ':', ',', '-', '.', '।')
@@ -173,7 +175,7 @@ class JarvisRepository(private val dao: JarvisDao) {
             }
         }
 
-        val bengaliSuffixes = listOf(
+        val bengaliSuffixes = (BengaliCommandDictionary.getRememberSuffixesBn() + listOf(
             "এটা মনে করে রাখো",
             "এটা মনে রাখো",
             "এটা মনে রেখো",
@@ -193,7 +195,7 @@ class JarvisRepository(private val dao: JarvisDao) {
             "নোট করে রাখো",
             "বুকমার্ক করে রাখো",
             "মেমোরিতে রাখো"
-        )
+        )).distinct()
         val stripped = trimmed.trimEnd(' ', '.', '।', '!', '?')
         for (suffix in bengaliSuffixes) {
             if (stripped.endsWith(suffix) && stripped.length > suffix.length + 2) {

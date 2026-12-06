@@ -73,6 +73,7 @@ class LiveVoiceController(
     private val transcriptLock = Any()
     private val socketLock = Any()
     private val gateLock = Any()
+    private val cleanupLock = Any()
 
     private val mainHandler: Handler? = try {
         Handler(Looper.getMainLooper())
@@ -123,10 +124,40 @@ class LiveVoiceController(
     private var quietChunkStreak = 0
     private var ambientNoiseRms = 0.004f
 
+    init {
+        MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
+            forceReleaseForOwnershipSync()
+        }
+    }
+
     fun isLiveActive(): Boolean = isRunning && setupCompleted
 
     fun interruptCurrentPlayback() {
         flushAudioPlayback()
+    }
+
+    private fun forceReleaseForOwnershipSync() {
+        sessionSeq.incrementAndGet()
+        isRunning = false
+        setupCompleted = false
+        isModelSpeaking.set(false)
+        try {
+            watchdogThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        watchdogThread = null
+        val socketToClose = synchronized(socketLock) {
+            val existing = webSocket
+            webSocket = null
+            existing
+        }
+        try {
+            socketToClose?.close(1000, "Mic transferred")
+        } catch (_: Exception) {
+        }
+        cleanupAudio()
+        MicOwnershipManager.release(MIC_OWNER_ID)
+        postToMain { onAmplitudeChanged(0f) }
     }
 
     private fun postToMain(block: () -> Unit) {
@@ -369,7 +400,8 @@ class LiveVoiceController(
                     pendingInputTranscript.append(inputTranscript)
                     pendingInputTranscript.toString().trim()
                 }
-                postToMain { onUserTranscriptPartial(partial) }
+                val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(partial)
+                postToMain { onUserTranscriptPartial(normalized) }
             }
 
             val outputTranscript = serverContent.optJSONObject("outputTranscription")
@@ -424,7 +456,8 @@ class LiveVoiceController(
             text
         }
         if (spoken.isNotEmpty()) {
-            postToMain { onUserTranscript(spoken) }
+            val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(spoken)
+            postToMain { onUserTranscript(normalized) }
         }
     }
 
@@ -448,12 +481,11 @@ class LiveVoiceController(
     @SuppressLint("MissingPermission")
     private fun startAudioCapture(sessionId: Int) {
         if (audioRecord != null || !isRunning || sessionSeq.get() != sessionId) return
-        val sampleRate = INPUT_SAMPLE_RATE_HZ
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(CHUNK_BYTES * 2)
+        MicOwnershipManager.acquireExclusive(MIC_OWNER_ID, settleDelayMs = 95L)
+        if (!isRunning || sessionSeq.get() != sessionId) {
+            MicOwnershipManager.release(MIC_OWNER_ID)
+            return
+        }
 
         val isGated = speakerVerifier?.shouldGateSpeech() == true
         val preferredSources = if (isGated) {
@@ -469,8 +501,26 @@ class LiveVoiceController(
                 MediaRecorder.AudioSource.MIC
             )
         }
+        openAndStartCapture(sessionId, preferredSources, allowFallbackRetry = true)
+    }
 
-        val recorder = preferredSources.firstNotNullOfOrNull { source ->
+    @SuppressLint("MissingPermission")
+    private fun openAndStartCapture(
+        sessionId: Int,
+        sources: List<Int>,
+        allowFallbackRetry: Boolean
+    ) {
+        if (audioRecord != null || !isRunning || sessionSeq.get() != sessionId) return
+        val sampleRate = INPUT_SAMPLE_RATE_HZ
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(CHUNK_BYTES * 2)
+
+        var chosenSource = -1
+        var recorder: AudioRecord? = null
+        for (source in sources) {
             try {
                 val candidate = AudioRecord(
                     source,
@@ -480,13 +530,13 @@ class LiveVoiceController(
                     minBuf
                 )
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
-                    candidate
+                    recorder = candidate
+                    chosenSource = source
+                    break
                 } else {
                     candidate.release()
-                    null
                 }
             } catch (_: Exception) {
-                null
             }
         }
 
@@ -495,28 +545,32 @@ class LiveVoiceController(
                 recorder?.release()
             } catch (_: Exception) {
             }
+            MicOwnershipManager.release(MIC_OWNER_ID)
             if (sessionSeq.get() == sessionId && isRunning) {
                 stopSession(notifyEnded = false)
                 postToMain {
-                    onDiagnosticEvent("AudioRecord init failed on device")
-                    onFallbackToOffline("Microphone stream unavailable; using VoiceController.")
+                    onDiagnosticEvent("AudioRecord init failed (mic busy or denied)")
+                    onFallbackToOffline("Microphone stream unavailable; switching to standard voice.")
                 }
             }
             return
         }
 
-        try {
-            if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
-                    enabled = true
+        // Only attach hardware AEC/NS on VOICE_COMMUNICATION; attaching to VOICE_RECOGNITION can mute audio on some OEMs
+        if (chosenSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
+                        enabled = true
+                    }
                 }
-            }
-            if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
-                    enabled = true
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
+                        enabled = true
+                    }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
 
         if (sessionSeq.get() != sessionId || !isRunning) {
@@ -534,6 +588,7 @@ class LiveVoiceController(
                 recorder.release()
             } catch (_: Exception) {
             }
+            MicOwnershipManager.release(MIC_OWNER_ID)
             return
         }
 
@@ -546,7 +601,7 @@ class LiveVoiceController(
                 isRunning = false
                 postToMain {
                     onDiagnosticEvent("AudioRecord start failed: ${e.message}")
-                    onFallbackToOffline("Microphone start failed; using VoiceController.")
+                    onFallbackToOffline("Microphone start failed; using standard voice.")
                 }
             }
             return
@@ -558,6 +613,10 @@ class LiveVoiceController(
             } catch (_: Exception) {
             }
             val buffer = ByteArray(CHUNK_BYTES) // 20ms PCM16 mono chunks @ 16kHz
+            var startupChunks = 0
+            var maxStartupAmp = 0f
+            var deadMicDetected = false
+            var lastErrorRead = 0
 
             try {
                 while (isRunning &&
@@ -568,9 +627,18 @@ class LiveVoiceController(
                     if (!isRunning || sessionSeq.get() != sessionId) break
                     if (read > 0) {
                         val now = System.currentTimeMillis()
+                        val amplitude = computeNormalizedRms(buffer, read)
+                        if (startupChunks < 35) {
+                            startupChunks++
+                            if (amplitude > maxStartupAmp) maxStartupAmp = amplitude
+                            if (startupChunks == 35 && maxStartupAmp == 0f) {
+                                deadMicDetected = true
+                                break
+                            }
+                        }
+
                         if (now - lastAmplitudePostedAtMs >= 40L) {
                             lastAmplitudePostedAtMs = now
-                            val amplitude = computeNormalizedRms(buffer, read)
                             postToMain {
                                 if (isRunning && sessionSeq.get() == sessionId) {
                                     onAmplitudeChanged(amplitude)
@@ -586,10 +654,66 @@ class LiveVoiceController(
                             sendAudioChunkToSocket(chunk)
                         }
                     } else if (read < 0) {
+                        lastErrorRead = read
+                        deadMicDetected = true
                         break
+                    } else {
+                        startupChunks++
+                        if (startupChunks >= 35 && maxStartupAmp == 0f) {
+                            deadMicDetected = true
+                            break
+                        }
                     }
                 }
             } catch (_: Throwable) {
+            }
+
+            if (deadMicDetected && isRunning && sessionSeq.get() == sessionId) {
+                try {
+                    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    echoCanceler?.release()
+                } catch (_: Exception) {
+                }
+                echoCanceler = null
+                try {
+                    noiseSuppressor?.release()
+                } catch (_: Exception) {
+                }
+                noiseSuppressor = null
+                try {
+                    recorder.release()
+                } catch (_: Exception) {
+                }
+                if (audioRecord === recorder) {
+                    audioRecord = null
+                }
+
+                if (allowFallbackRetry && chosenSource != MediaRecorder.AudioSource.MIC) {
+                    postToMain { onDiagnosticEvent("Mic source returned 0 signal — retrying MIC source") }
+                    audioLifecycleExecutor.execute {
+                        if (isRunning && sessionSeq.get() == sessionId) {
+                            openAndStartCapture(
+                                sessionId = sessionId,
+                                sources = listOf(MediaRecorder.AudioSource.MIC),
+                                allowFallbackRetry = false
+                            )
+                        }
+                    }
+                } else {
+                    stopSession(notifyEnded = false)
+                    postToMain {
+                        val reason = if (lastErrorRead < 0) {
+                            "Live microphone read error ($lastErrorRead) — switching to standard voice."
+                        } else {
+                            "Live microphone delivered 0 audio signal — switching to standard voice."
+                        }
+                        onDiagnosticEvent(reason)
+                        onFallbackToOffline(reason)
+                    }
+                }
             }
         }
     }
@@ -971,106 +1095,115 @@ class LiveVoiceController(
     }
 
     private fun cleanupAudio() {
-        isModelSpeaking.set(false)
-        playbackQueue.clear()
-        playbackQueue.offer(STOP_SENTINEL)
+        synchronized(cleanupLock) {
+            isModelSpeaking.set(false)
+            playbackQueue.clear()
+            playbackQueue.offer(STOP_SENTINEL)
 
-        val rec = audioRecord
-        val recThread = recordThread
-        val playThread = playbackThread
-        val trk = synchronized(audioTrackLock) { audioTrack }
+            val rec = audioRecord
+            val recThread = recordThread
+            val playThread = playbackThread
+            val trk = synchronized(audioTrackLock) { audioTrack }
 
-        try {
-            playThread?.interrupt()
-        } catch (_: Exception) {
-        }
-
-        // 1. Stop AudioRecord & AudioTrack FIRST so any native read()/write() unblocks immediately
-        try {
-            if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                rec.stop()
-            }
-        } catch (_: Exception) {
-        }
-
-        synchronized(audioTrackLock) {
             try {
-                if (trk != null && trk.state == AudioTrack.STATE_INITIALIZED) {
-                    trk.pause()
-                    trk.flush()
-                    trk.stop()
+                playThread?.interrupt()
+            } catch (_: Exception) {
+            }
+
+            // 1. Stop AudioRecord & AudioTrack FIRST so any native read()/write() unblocks immediately
+            try {
+                if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    rec.stop()
                 }
             } catch (_: Exception) {
             }
-        }
 
-        // 2. Join audio worker threads BEFORE releasing native AudioRecord/AudioTrack/AudioEffect handles
-        try {
-            recThread?.join(500)
-        } catch (_: Exception) {
-        }
-        try {
-            playThread?.join(500)
-        } catch (_: Exception) {
-        }
-
-        // 3. Safely release AudioEffect handles before releasing AudioRecord
-        try {
-            echoCanceler?.release()
-        } catch (_: Exception) {
-        }
-        echoCanceler = null
-
-        try {
-            noiseSuppressor?.release()
-        } catch (_: Exception) {
-        }
-        noiseSuppressor = null
-
-        try {
-            rec?.release()
-        } catch (_: Exception) {
-        }
-        audioRecord = null
-        recordThread = null
-
-        synchronized(audioTrackLock) {
-            try {
-                trk?.release()
-            } catch (_: Exception) {
-            }
-            if (audioTrack === trk) {
-                audioTrack = null
-            }
-        }
-        playbackThread = null
-        playbackQueue.clear()
-
-        synchronized(gateLock) {
-            gateState = GateState.IDLE_SILENCE
-            preRollFrames.clear()
-            pendingTurnFrames.clear()
-            verifyPcmStream.reset()
-            quietChunkStreak = 0
-            ambientNoiseRms = 0.004f
-        }
-
-        try {
-            val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am != null) {
-                @Suppress("DEPRECATION")
-                am.abandonAudioFocus(null)
-                val prevMode = previousAudioMode
-                if (prevMode != null) {
-                    am.mode = prevMode
-                    previousAudioMode = null
+            synchronized(audioTrackLock) {
+                try {
+                    if (trk != null && trk.state == AudioTrack.STATE_INITIALIZED) {
+                        trk.pause()
+                        trk.flush()
+                        trk.stop()
+                    }
+                } catch (_: Exception) {
                 }
             }
-        } catch (_: Exception) {
+
+            // 2. Join audio worker threads BEFORE releasing native AudioRecord/AudioTrack/AudioEffect handles
+            if (recThread != null && recThread !== Thread.currentThread()) {
+                try {
+                    recThread.join(500)
+                } catch (_: Exception) {
+                }
+            }
+            if (playThread != null && playThread !== Thread.currentThread()) {
+                try {
+                    playThread.join(500)
+                } catch (_: Exception) {
+                }
+            }
+
+            // 3. Safely release AudioEffect handles before releasing AudioRecord
+            try {
+                echoCanceler?.release()
+            } catch (_: Exception) {
+            }
+            echoCanceler = null
+
+            try {
+                noiseSuppressor?.release()
+            } catch (_: Exception) {
+            }
+            noiseSuppressor = null
+
+            try {
+                rec?.release()
+            } catch (_: Exception) {
+            }
+            audioRecord = null
+            recordThread = null
+
+            synchronized(audioTrackLock) {
+                try {
+                    trk?.release()
+                } catch (_: Exception) {
+                }
+                if (audioTrack === trk) {
+                    audioTrack = null
+                }
+            }
+            playbackThread = null
+            playbackQueue.clear()
+
+            synchronized(gateLock) {
+                gateState = GateState.IDLE_SILENCE
+                preRollFrames.clear()
+                pendingTurnFrames.clear()
+                verifyPcmStream.reset()
+                quietChunkStreak = 0
+                ambientNoiseRms = 0.004f
+            }
+
+            MicOwnershipManager.release(MIC_OWNER_ID)
+
+            try {
+                val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {
+                    @Suppress("DEPRECATION")
+                    am.abandonAudioFocus(null)
+                    val prevMode = previousAudioMode
+                    if (prevMode != null) {
+                        am.mode = prevMode
+                        previousAudioMode = null
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
     companion object {
+        const val MIC_OWNER_ID = "live_voice"
         const val INPUT_SAMPLE_RATE_HZ = 16000
         const val OUTPUT_SAMPLE_RATE_HZ = 24000
         const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
