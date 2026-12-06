@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-06",
+  "resources": [
+    {
+      "id": "speaker_ecapa_tdnn",
+      "kind": "speaker_model",
+      "title_en": "Only My Voice • ECAPA-TDNN Model",
+      "title_bn": "শুধু আমার ভয়েস • ECAPA-TDNN মডেল",
+      "description_en": "On-device neural speaker recognition model (~24 MB). Verifies your voiceprint locally before forwarding speech.",
+      "description_bn": "ফোনের ভেতরেই আপনার কণ্ঠস্বর চেনার মডেল (~২৪ MB)। অন্য কারও কণ্ঠ নীরবে বাদ দেয়।",
+      "version": "1.0",
+      "size_mb": 24.0,
+      "file_name": "speaker_embedding.onnx",
+      "urls": [
+        "https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM/resolve/main/voxceleb_ECAPA512_LM.onnx",
+        "https://huggingface.co/Wespeaker/wespeaker-voxceleb-ecapa-tdnn512/resolve/main/voxceleb_ECAPA512.onnx"
+      ]
+    },
+    {
+      "id": "bilingual_prompt_pack",
+      "kind": "knowledge_pack",
+      "title_en": "Bilingual Voice & Prompt Pack",
+      "title_bn": "বাংলা-ইংরেজি ভয়েস ও স্মার্ট প্রম্পট প্যাক",
+      "description_en": "Extensible Bengali and English voice shortcuts, concise-reply tuning, and assistant prompts stored outside the APK.",
+      "description_bn": "APK বড় না করে গিটহাব থেকে ডাউনলোডযোগ্য বাংলা ও ইংরেজি ভয়েস শর্টকাট ও অ্যাসিস্ট্যান্ট প্যাক।",
+      "version": "1.0",
+      "size_mb": 0.02,
+      "file_name": "bilingual_pack.json",
+      "urls": [
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bilingual_pack.json",
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/master/resources/bilingual_pack.json"
+      ]
+    }
+  ]
+}

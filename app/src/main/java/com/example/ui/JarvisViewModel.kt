@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
@@ -20,6 +21,8 @@ import com.example.data.network.AiProviderClient
 import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
 import com.example.data.network.UpdateCheckResult
+import com.example.data.resources.AppResourceManager
+import com.example.data.resources.ResourceCenterSnapshot
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -33,7 +36,9 @@ import com.example.voice.LiveVoiceServiceBus
 import com.example.voice.VoiceController
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import com.example.voice.verification.SpeakerVerificationSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +47,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,7 +85,8 @@ data class JarvisUiState(
     val useFrontCamera: Boolean = false,
     val isScreenSharing: Boolean = false,
     val toastMessage: String? = null,
-    val speakerVerification: SpeakerVerificationSnapshot = SpeakerVerificationSnapshot()
+    val speakerVerification: SpeakerVerificationSnapshot = SpeakerVerificationSnapshot(),
+    val resourceCenter: ResourceCenterSnapshot = ResourceCenterSnapshot()
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -116,7 +123,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
     private val speakerVerifier = SpeakerVerificationCoordinator(application)
+    private val resourceManager = AppResourceManager(application, speakerVerifier)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var activeSendJob: Job? = null
 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -160,8 +169,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         persistedDataFlow,
         runtimeState,
         ScreenFrameBus.isSharing,
-        speakerVerifier.state
-    ) { persisted, runtime, screenSharing, verification ->
+        speakerVerifier.state,
+        resourceManager.state
+    ) { persisted, runtime, screenSharing, verification, resources ->
         val (prefs, notes, messages) = persisted
         JarvisUiState(
             activeProvider = prefs.activeProvider,
@@ -196,7 +206,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             useFrontCamera = runtime.useFrontCamera,
             isScreenSharing = screenSharing,
             toastMessage = runtime.toastMessage,
-            speakerVerification = verification
+            speakerVerification = verification,
+            resourceCenter = resources
         )
     }.stateIn(
         scope = viewModelScope,
@@ -209,7 +220,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             githubTokenMask = runtimeState.value.githubTokenMask,
             networkLabel = runtimeState.value.networkLabel,
             isOnline = runtimeState.value.isOnline,
-            speakerVerification = speakerVerifier.state.value
+            speakerVerification = speakerVerifier.state.value,
+            resourceCenter = resourceManager.state.value
         )
     )
 
@@ -276,38 +288,48 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val voiceController = VoiceController(
-        context = application,
-        speakerVerifier = speakerVerifier,
-        onPartialResult = { partial ->
-            viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update { it.copy(partialTranscript = partial) }
-            }
-        },
-        onFinalResult = { transcript ->
-            viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update {
-                    it.copy(
-                        partialTranscript = "",
-                        audioAmplitude = 0f,
-                        voiceState = VoiceSessionState.IDLE
-                    )
+    private val voiceController: VoiceController by lazy {
+        VoiceController(
+            context = application,
+            speakerVerifier = speakerVerifier,
+            onPartialResult = { partial ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update { it.copy(partialTranscript = partial) }
                 }
-                sendMessage(transcript, fromVoice = true)
-            }
-        },
-        onVerificationRejected = {
-            viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update {
-                    it.copy(
-                        partialTranscript = "",
-                        audioAmplitude = 0f,
-                        voiceState = VoiceSessionState.IDLE
-                    )
+            },
+            onFinalResult = { transcript ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update {
+                        it.copy(
+                            partialTranscript = "",
+                            audioAmplitude = 0f,
+                            voiceState = VoiceSessionState.IDLE
+                        )
+                    }
+                    sendMessage(transcript, fromVoice = true)
                 }
-            }
-        },
-        onRmsChanged = { amp ->
+            },
+            onVerifiedAudioCaptured = { wavBytes, pcmBytes ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    handleVerifiedVoiceAudio(wavBytes, pcmBytes)
+                }
+            },
+            onVerificationRejected = {
+                viewModelScope.launch(Dispatchers.Main) {
+                    val lastScore = speakerVerifier.state.value.lastSimilarityScore
+                    if (lastScore != null) {
+                        appendDiagnostic(String.format(Locale.US, "Voice ignored (%.2f)", lastScore))
+                    }
+                    runtimeState.update {
+                        it.copy(
+                            partialTranscript = "",
+                            audioAmplitude = 0f,
+                            voiceState = VoiceSessionState.IDLE
+                        )
+                    }
+                }
+            },
+            onRmsChanged = { amp ->
             viewModelScope.launch(Dispatchers.Main) {
                 runtimeState.update { it.copy(audioAmplitude = amp) }
             }
@@ -337,7 +359,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-    )
+        )
+    }
 
     private val liveVoiceController = LiveVoiceController(
         context = application,
@@ -494,7 +517,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
                 return
             }
-            VoiceSessionState.THINKING -> return
+            VoiceSessionState.THINKING -> {
+                activeSendJob?.cancel()
+                activeSendJob = null
+                voiceController.stopSpeaking()
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        streamingReply = "",
+                        audioAmplitude = 0f
+                    )
+                }
+                return
+            }
             VoiceSessionState.IDLE -> Unit
         }
 
@@ -551,11 +586,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     statusBanner = strings.connectingLive
                 )
             }
-            val sysPrompt = repository.buildSystemPrompt(
+            val baseSysPrompt = repository.buildSystemPrompt(
                 language = state.language,
                 notes = state.memoryNotes,
                 recentCrossProviderContext = state.chatMessages.takeLast(12)
             )
+            val sysPrompt = appendInstalledResourceContext(baseSysPrompt)
             liveVoiceController.startSession(
                 apiKey = geminiKey,
                 preferredModel = state.activeModel,
@@ -657,6 +693,168 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun appendInstalledResourceContext(basePrompt: String): String {
+        val snippets = resourceManager.loadInstalledKnowledgeSnippets()
+        if (snippets.isEmpty()) return basePrompt
+        return buildString {
+            append(basePrompt)
+            append("\nInstalled Expansion Pack Guidance:\n")
+            for (s in snippets) {
+                append("- ").append(s).append('\n')
+            }
+        }.trim()
+    }
+
+    private fun handleVerifiedVoiceAudio(wavBytes: ByteArray, pcmBytes: ByteArray) {
+        val state = uiState.value
+        val lastScore = speakerVerifier.state.value.lastSimilarityScore
+        if (lastScore != null) {
+            appendDiagnostic(String.format(Locale.US, "Speaker matched (%.2f)", lastScore))
+        }
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        val geminiKey = resolveApiKeyForState(state)
+        if (state.activeProvider == AiProvider.GEMINI && online && geminiKey.isNotBlank()) {
+            sendVerifiedVoiceAudioToGemini(wavBytes)
+        } else {
+            // Non-Gemini providers use Android SpeechRecognizer via single-mic handoff/pipe
+            runtimeState.update { it.copy(voiceState = VoiceSessionState.LISTENING) }
+            voiceController.transcribeVerifiedPcm(pcmBytes, state.language)
+        }
+    }
+
+    private fun sendVerifiedVoiceAudioToGemini(wavBytes: ByteArray) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        val apiKey = resolveApiKeyForState(state)
+        if (apiKey.isBlank()) {
+            runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = strings.noKeySubtitle) }
+            return
+        }
+
+        activeSendJob?.cancel()
+        activeSendJob = viewModelScope.launch {
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.THINKING,
+                    streamingReply = "",
+                    errorMessage = null
+                )
+            }
+            try {
+                val allNotes = repository.getAllNotesSnapshot()
+                val recentHistory = repository.getRecentMessages(limit = 18)
+                val basePrompt = repository.buildSystemPrompt(
+                    language = state.language,
+                    notes = allNotes
+                )
+                val systemPrompt = appendInstalledResourceContext(basePrompt) +
+                    "\nIf the spoken audio asks to clear/clean cache (e.g. 'clear cache' or 'ক্যাশ ক্লিন করো'), respond starting with [CLEAR_CACHE]. " +
+                    "If it asks to remember something (e.g. 'remember that' or 'মনে রাখো'), start with [REMEMBER: <fact>]."
+
+                val audioB64 = withContext(Dispatchers.Default) {
+                    Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+                }
+                val spokeStreamingSentence = java.util.concurrent.atomic.AtomicBoolean(false)
+
+                val result = withTimeout(45_000L) {
+                    aiClient.sendMessage(
+                        provider = AiProvider.GEMINI,
+                        apiKey = apiKey,
+                        model = state.activeModel,
+                        customBaseUrl = state.customBaseUrl,
+                        systemPrompt = systemPrompt,
+                        recentHistory = recentHistory,
+                        userMessage = "[Verified Voice Message]",
+                        audioBase64 = audioB64,
+                        audioMimeType = "audio/wav",
+                        onPartialText = { partial ->
+                            runtimeState.update { it.copy(streamingReply = partial) }
+                        },
+                        onSentenceReady = { sentence, isFirst ->
+                            if (state.autoSpeakReplies &&
+                                !sentence.startsWith("[CLEAR_CACHE]") &&
+                                !sentence.startsWith("[REMEMBER:")
+                            ) {
+                                spokeStreamingSentence.set(true)
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    voiceController.speak(
+                                        text = sentence,
+                                        language = state.language,
+                                        voice = state.selectedVoice,
+                                        flushExisting = isFirst
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+
+                result.fold(
+                    onSuccess = { rawReply ->
+                        var cleanReply = rawReply.trim()
+                        if (cleanReply.startsWith("[CLEAR_CACHE]", ignoreCase = true)) {
+                            clearChatCache(speakConfirmation = true, fromLiveVoice = false)
+                            runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                            return@fold
+                        }
+                        if (cleanReply.startsWith("[REMEMBER:", ignoreCase = true)) {
+                            val endIdx = cleanReply.indexOf(']')
+                            if (endIdx > 10) {
+                                val note = cleanReply.substring(10, endIdx).trim()
+                                if (note.isNotEmpty()) {
+                                    repository.addNote(note, source = "voice")
+                                    runtimeState.update {
+                                        it.copy(statusBanner = "${strings.memorySavedToast}: $note")
+                                    }
+                                }
+                                cleanReply = cleanReply.substring(endIdx + 1).trim()
+                            }
+                        }
+                        repository.addMessage(
+                            role = "user",
+                            content = "[Voice message]",
+                            providerId = AiProvider.GEMINI.id,
+                            modelName = state.activeModel,
+                            languageCode = state.language.code
+                        )
+                        if (cleanReply.isNotEmpty()) {
+                            repository.addMessage(
+                                role = "assistant",
+                                content = cleanReply,
+                                providerId = AiProvider.GEMINI.id,
+                                modelName = state.activeModel,
+                                languageCode = state.language.code
+                            )
+                        }
+                        runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                        if (state.autoSpeakReplies && !spokeStreamingSentence.get() && cleanReply.isNotEmpty()) {
+                            voiceController.speak(cleanReply, state.language, state.selectedVoice)
+                        }
+                    },
+                    onFailure = { err ->
+                        runtimeState.update {
+                            it.copy(
+                                streamingReply = "",
+                                voiceState = VoiceSessionState.IDLE,
+                                errorMessage = err.message ?: "Voice request failed."
+                            )
+                        }
+                    }
+                )
+            } catch (_: CancellationException) {
+                runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+            } catch (t: Throwable) {
+                runtimeState.update {
+                    it.copy(
+                        streamingReply = "",
+                        voiceState = VoiceSessionState.IDLE,
+                        errorMessage = t.message ?: "Request timed out. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
     fun sendMessage(
         rawText: String,
         fromVoice: Boolean = false,
@@ -677,11 +875,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val apiKey = resolveApiKeyForState(state)
 
         if (apiKey.isBlank()) {
-            runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+            runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = strings.noKeySubtitle) }
             return
         }
 
-        viewModelScope.launch {
+        activeSendJob?.cancel()
+        activeSendJob = viewModelScope.launch {
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.THINKING,
@@ -690,102 +889,118 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            // 1. Check if user asked Jarvis to remember a note
-            val extractedNote = repository.extractMemoryNoteIfPresent(promptText)
-            if (extractedNote != null) {
-                repository.addNote(
-                    content = extractedNote,
-                    source = if (fromVoice) "voice" else "chat"
-                )
-                runtimeState.update {
-                    it.copy(statusBanner = "${strings.memorySavedToast}: $extractedNote")
+            try {
+                // 1. Check if user asked Jarvis to remember a note
+                val extractedNote = repository.extractMemoryNoteIfPresent(promptText)
+                if (extractedNote != null) {
+                    repository.addNote(
+                        content = extractedNote,
+                        source = if (fromVoice) "voice" else "chat"
+                    )
+                    runtimeState.update {
+                        it.copy(statusBanner = "${strings.memorySavedToast}: $extractedNote")
+                    }
                 }
-            }
 
-            // 2. Snapshot all saved notes + recent cross-provider chat history BEFORE adding current turn
-            val allNotes = repository.getAllNotesSnapshot()
-            val recentHistory = repository.getRecentMessages(limit = 18)
+                // 2. Snapshot all saved notes + recent cross-provider chat history BEFORE adding current turn
+                val allNotes = repository.getAllNotesSnapshot()
+                val recentHistory = repository.getRecentMessages(limit = 18)
 
-            // 3. Persist user turn locally
-            val storedUserText = if (!imageBase64.isNullOrBlank()) {
-                "[Image] $promptText"
-            } else {
-                promptText
-            }
-            repository.addMessage(
-                role = "user",
-                content = storedUserText,
-                providerId = provider.id,
-                modelName = model,
-                languageCode = state.language.code
-            )
+                // 3. Persist user turn locally
+                val storedUserText = if (!imageBase64.isNullOrBlank()) {
+                    "[Image] $promptText"
+                } else {
+                    promptText
+                }
+                repository.addMessage(
+                    role = "user",
+                    content = storedUserText,
+                    providerId = provider.id,
+                    modelName = model,
+                    languageCode = state.language.code
+                )
 
-            // 4. Build system prompt containing ALL saved memory notes
-            val systemPrompt = repository.buildSystemPrompt(
-                language = state.language,
-                notes = allNotes
-            )
+                // 4. Build system prompt containing ALL saved memory notes + installed resource packs
+                val basePrompt = repository.buildSystemPrompt(
+                    language = state.language,
+                    notes = allNotes
+                )
+                val systemPrompt = appendInstalledResourceContext(basePrompt)
 
-            val spokeStreamingSentence = java.util.concurrent.atomic.AtomicBoolean(false)
+                val spokeStreamingSentence = java.util.concurrent.atomic.AtomicBoolean(false)
 
-            // 5. Stream response in real time and speak each sentence immediately
-            val result = aiClient.sendMessage(
-                provider = provider,
-                apiKey = apiKey,
-                model = model,
-                customBaseUrl = state.customBaseUrl,
-                systemPrompt = systemPrompt,
-                recentHistory = recentHistory,
-                userMessage = promptText,
-                imageBase64 = imageBase64,
-                onPartialText = { partial ->
-                    runtimeState.update { it.copy(streamingReply = partial) }
-                },
-                onSentenceReady = { sentence, isFirst ->
-                    if (state.autoSpeakReplies) {
-                        spokeStreamingSentence.set(true)
-                        viewModelScope.launch(Dispatchers.Main) {
-                            runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
-                            voiceController.speak(
-                                text = sentence,
-                                language = state.language,
-                                voice = state.selectedVoice,
-                                flushExisting = isFirst
+                // 5. Stream response in real time with hard 45s timeout so UI never hangs loading
+                val result = withTimeout(45_000L) {
+                    aiClient.sendMessage(
+                        provider = provider,
+                        apiKey = apiKey,
+                        model = model,
+                        customBaseUrl = state.customBaseUrl,
+                        systemPrompt = systemPrompt,
+                        recentHistory = recentHistory,
+                        userMessage = promptText,
+                        imageBase64 = imageBase64,
+                        onPartialText = { partial ->
+                            runtimeState.update { it.copy(streamingReply = partial) }
+                        },
+                        onSentenceReady = { sentence, isFirst ->
+                            if (state.autoSpeakReplies) {
+                                spokeStreamingSentence.set(true)
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    voiceController.speak(
+                                        text = sentence,
+                                        language = state.language,
+                                        voice = state.selectedVoice,
+                                        flushExisting = isFirst
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+
+                result.fold(
+                    onSuccess = { reply ->
+                        runtimeState.update {
+                            it.copy(
+                                streamingReply = "",
+                                voiceState = VoiceSessionState.IDLE
+                            )
+                        }
+                        repository.addMessage(
+                            role = "assistant",
+                            content = reply,
+                            providerId = provider.id,
+                            modelName = model,
+                            languageCode = state.language.code
+                        )
+                        if (state.autoSpeakReplies && !spokeStreamingSentence.get()) {
+                            voiceController.speak(reply, state.language, state.selectedVoice)
+                        }
+                    },
+                    onFailure = { error ->
+                        runtimeState.update {
+                            it.copy(
+                                streamingReply = "",
+                                voiceState = VoiceSessionState.IDLE,
+                                errorMessage = error.message ?: "Request failed."
                             )
                         }
                     }
+                )
+            } catch (_: CancellationException) {
+                runtimeState.update {
+                    it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE)
                 }
-            )
-
-            result.fold(
-                onSuccess = { reply ->
-                    runtimeState.update { it.copy(streamingReply = "") }
-                    repository.addMessage(
-                        role = "assistant",
-                        content = reply,
-                        providerId = provider.id,
-                        modelName = model,
-                        languageCode = state.language.code
+            } catch (t: Throwable) {
+                runtimeState.update {
+                    it.copy(
+                        streamingReply = "",
+                        voiceState = VoiceSessionState.IDLE,
+                        errorMessage = t.message ?: "Request timed out. Please try again."
                     )
-                    if (state.autoSpeakReplies) {
-                        if (!spokeStreamingSentence.get()) {
-                            runtimeState.update { it.copy(voiceState = VoiceSessionState.SPEAKING) }
-                            voiceController.speak(reply, state.language, state.selectedVoice)
-                        }
-                    } else {
-                        runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
-                    }
-                },
-                onFailure = { error ->
-                    runtimeState.update {
-                        it.copy(
-                            streamingReply = "",
-                            voiceState = VoiceSessionState.IDLE,
-                            errorMessage = error.message ?: "Request failed."
-                        )
-                    }
                 }
-            )
+            }
         }
     }
 
@@ -1127,17 +1342,43 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshVoiceprintStatus() {
         speakerVerifier.refreshModelAndVoiceprintState()
+        resourceManager.refreshState(uiState.value.githubRepo)
+    }
+
+    suspend fun testVoiceprintSample(samples: FloatArray): Result<Pair<Float, Boolean>> {
+        return withContext(Dispatchers.Default) {
+            speakerVerifier.evaluateDetailed(samples)
+        }
     }
 
     fun downloadSpeakerModel() {
+        downloadResourcePack(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+    }
+
+    fun importSpeakerModel(uri: Uri) {
+        importResourcePack(AppResourceManager.SPEAKER_MODEL_PACK_ID, uri)
+    }
+
+    fun syncResourceCatalog() {
+        viewModelScope.launch {
+            resourceManager.syncCatalogFromGithub(uiState.value.githubRepo)
+        }
+    }
+
+    fun downloadResourcePack(packId: String) {
         viewModelScope.launch {
             val strings = AppStrings.forLanguage(uiState.value.language)
-            speakerVerifier.downloadDefaultModel().fold(
+            resourceManager.downloadPack(packId).fold(
                 onSuccess = {
+                    val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
+                        strings.modelSavedToast
+                    } else {
+                        "Resource downloaded & saved inside app"
+                    }
                     runtimeState.update {
                         it.copy(
-                            statusBanner = strings.modelSavedToast,
-                            toastMessage = strings.modelSavedToast,
+                            statusBanner = msg,
+                            toastMessage = msg,
                             errorMessage = null
                         )
                     }
@@ -1145,7 +1386,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 onFailure = { err ->
                     runtimeState.update {
                         it.copy(
-                            errorMessage = err.message ?: "Failed to download voice model."
+                            errorMessage = err.message ?: "Failed to download resource pack."
                         )
                     }
                 }
@@ -1153,15 +1394,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun importSpeakerModel(uri: Uri) {
+    fun importResourcePack(packId: String, uri: Uri) {
         viewModelScope.launch {
             val strings = AppStrings.forLanguage(uiState.value.language)
-            speakerVerifier.importModelFromUri(uri).fold(
+            resourceManager.importPackFromUri(packId, uri).fold(
                 onSuccess = {
+                    val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
+                        strings.modelSavedToast
+                    } else {
+                        "Resource imported inside app"
+                    }
                     runtimeState.update {
                         it.copy(
-                            statusBanner = strings.modelSavedToast,
-                            toastMessage = strings.modelSavedToast,
+                            statusBanner = msg,
+                            toastMessage = msg,
                             errorMessage = null
                         )
                     }
@@ -1169,11 +1415,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 onFailure = { err ->
                     runtimeState.update {
                         it.copy(
-                            errorMessage = err.message ?: "Failed to import ONNX file."
+                            errorMessage = err.message ?: "Failed to import resource file."
                         )
                     }
                 }
             )
+        }
+    }
+
+    fun deleteResourcePack(packId: String) {
+        resourceManager.deletePack(packId)
+        runtimeState.update {
+            it.copy(toastMessage = "Resource removed from device storage")
         }
     }
 

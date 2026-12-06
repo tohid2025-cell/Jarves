@@ -121,6 +121,7 @@ class LiveVoiceController(
     private val pendingTurnFrames = mutableListOf<ByteArray>()
     private val verifyPcmStream = ByteArrayOutputStream()
     private var quietChunkStreak = 0
+    private var ambientNoiseRms = 0.004f
 
     fun isLiveActive(): Boolean = isRunning && setupCompleted
 
@@ -454,11 +455,22 @@ class LiveVoiceController(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(CHUNK_BYTES * 2)
 
-        val recorder = listOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
-        ).firstNotNullOfOrNull { source ->
+        val isGated = speakerVerifier?.shouldGateSpeech() == true
+        val preferredSources = if (isGated) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
+
+        val recorder = preferredSources.firstNotNullOfOrNull { source ->
             try {
                 val candidate = AudioRecord(
                     source,
@@ -605,11 +617,20 @@ class LiveVoiceController(
         chunk: ByteArray
     ) {
         val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
-        val isSpeech = rms >= SPEECH_ONSET_RMS
+        val isAiAudible = isModelSpeaking.get() ||
+            (System.currentTimeMillis() - lastAudioEnqueuedAtMs < 650L)
         var bytesToVerify: ByteArray? = null
         var chunksToStreamNow: List<ByteArray>? = null
 
         synchronized(gateLock) {
+            if (gateState == GateState.IDLE_SILENCE && !isAiAudible && rms < 0.025f) {
+                ambientNoiseRms = (ambientNoiseRms * 0.96f + rms * 0.04f).coerceIn(0.001f, 0.015f)
+            }
+            val dynamicOnset = kotlin.math.max(SPEECH_ONSET_RMS, ambientNoiseRms * 2.3f).coerceAtMost(0.024f)
+            val onsetThreshold = if (isAiAudible) kotlin.math.max(0.028f, dynamicOnset * 2.2f) else dynamicOnset
+            val isSpeech = rms >= onsetThreshold
+            val isContinuation = rms >= SPEECH_CONTINUE_RMS
+
             when (gateState) {
                 GateState.IDLE_SILENCE -> {
                     preRollFrames.addLast(chunk)
@@ -632,17 +653,23 @@ class LiveVoiceController(
                 GateState.BUFFERING_FOR_VERIFY -> {
                     pendingTurnFrames.add(chunk)
                     verifyPcmStream.write(chunk)
-                    quietChunkStreak = if (isSpeech) 0 else quietChunkStreak + 1
+                    quietChunkStreak = if (isContinuation) 0 else quietChunkStreak + 1
                     if (verifyPcmStream.size() >= VERIFY_WINDOW_BYTES) {
                         gateState = GateState.VERIFYING_IN_FLIGHT
                         bytesToVerify = verifyPcmStream.toByteArray()
                         verifyPcmStream.reset()
                     } else if (quietChunkStreak >= SILENCE_RESET_CHUNKS) {
-                        // Too brief / non-speech burst -> discard silently
-                        gateState = GateState.IDLE_SILENCE
-                        pendingTurnFrames.clear()
-                        verifyPcmStream.reset()
-                        quietChunkStreak = 0
+                        if (verifyPcmStream.size() >= MIN_SHORT_VERIFY_BYTES) {
+                            // Short word/phrase completed -> verify instead of dropping silently
+                            gateState = GateState.VERIFYING_IN_FLIGHT
+                            bytesToVerify = verifyPcmStream.toByteArray()
+                            verifyPcmStream.reset()
+                        } else {
+                            gateState = GateState.IDLE_SILENCE
+                            pendingTurnFrames.clear()
+                            verifyPcmStream.reset()
+                            quietChunkStreak = 0
+                        }
                     }
                 }
 
@@ -655,7 +682,7 @@ class LiveVoiceController(
 
                 GateState.VERIFIED_STREAMING -> {
                     chunksToStreamNow = listOf(chunk)
-                    if (isSpeech) {
+                    if (isContinuation) {
                         quietChunkStreak = 0
                     } else {
                         quietChunkStreak++
@@ -667,7 +694,7 @@ class LiveVoiceController(
                 }
 
                 GateState.REJECTED_WAIT_SILENCE -> {
-                    if (isSpeech) {
+                    if (isContinuation) {
                         quietChunkStreak = 0
                     } else {
                         quietChunkStreak++
@@ -686,11 +713,14 @@ class LiveVoiceController(
         if (payload != null) {
             verificationExecutor.execute {
                 if (!isRunning || sessionSeq.get() != sessionId) return@execute
-                val accepted = try {
-                    verifier.evaluatePcm16(payload)
-                } catch (_: Throwable) {
-                    false
+                val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(payload)
+                val detailed = try {
+                    verifier.evaluateDetailed(floats)
+                } catch (t: Throwable) {
+                    Result.failure(t)
                 }
+                val accepted = detailed.getOrNull()?.second == true
+                val score = detailed.getOrNull()?.first
                 val flushBatch: List<ByteArray>? = synchronized(gateLock) {
                     if (!isRunning || sessionSeq.get() != sessionId) {
                         pendingTurnFrames.clear()
@@ -706,6 +736,16 @@ class LiveVoiceController(
                         quietChunkStreak = 0
                         pendingTurnFrames.clear()
                         null
+                    }
+                }
+                if (score != null) {
+                    postToMain {
+                        val note = if (accepted) {
+                            String.format(java.util.Locale.US, "Speaker matched (%.2f)", score)
+                        } else {
+                            String.format(java.util.Locale.US, "Voice ignored (%.2f)", score)
+                        }
+                        onDiagnosticEvent(note)
                     }
                 }
                 flushBatch?.forEach { frame -> sendAudioChunkToSocket(frame) }
@@ -1003,6 +1043,7 @@ class LiveVoiceController(
             pendingTurnFrames.clear()
             verifyPcmStream.reset()
             quietChunkStreak = 0
+            ambientNoiseRms = 0.004f
         }
 
         try {
@@ -1025,12 +1066,14 @@ class LiveVoiceController(
         const val OUTPUT_SAMPLE_RATE_HZ = 24000
         const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
-        private const val SPEECH_ONSET_RMS = 0.025f
-        private const val PRE_ROLL_CHUNKS = 15 // 300ms pre-roll before onset
-        private const val VERIFY_WINDOW_BYTES = 32_000 // ~1.0s (300ms pre-roll + ~700ms speech) @ 16kHz PCM16
-        private const val SILENCE_RESET_CHUNKS = 25 // 500ms
-        private const val SILENCE_END_TURN_CHUNKS = 35 // 700ms
-        private const val MAX_BUFFERED_CHUNKS = 120
+        private const val SPEECH_ONSET_RMS = 0.0085f
+        private const val SPEECH_CONTINUE_RMS = 0.0055f
+        private const val PRE_ROLL_CHUNKS = 12 // 240ms pre-roll before onset
+        private const val VERIFY_WINDOW_BYTES = 24_000 // ~0.75s (240ms pre-roll + ~510ms speech) @ 16kHz PCM16
+        private const val MIN_SHORT_VERIFY_BYTES = 9_600 // 0.30s minimum for short words
+        private const val SILENCE_RESET_CHUNKS = 35 // 700ms
+        private const val SILENCE_END_TURN_CHUNKS = 125 // 2.5s grace during mid-sentence pauses
+        private const val MAX_BUFFERED_CHUNKS = 160
         private val STOP_SENTINEL = ByteArray(0)
 
         fun shouldUseLiveVoice(

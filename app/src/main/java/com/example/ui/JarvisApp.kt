@@ -318,6 +318,10 @@ fun JarvisApp(
                                     navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
                                 },
                                 onDownloadSpeakerModel = viewModel::downloadSpeakerModel,
+                                onSyncResourceCatalog = viewModel::syncResourceCatalog,
+                                onDownloadResourcePack = viewModel::downloadResourcePack,
+                                onImportResourcePack = viewModel::importResourcePack,
+                                onDeleteResourcePack = viewModel::deleteResourcePack,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }
@@ -329,6 +333,7 @@ fun JarvisApp(
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
                                 onDownloadModel = viewModel::downloadSpeakerModel,
                                 onImportModel = viewModel::importSpeakerModel,
+                                onTestMyVoice = viewModel::testVoiceprintSample,
                                 onBack = { navController.popBackStack() }
                             )
                         }

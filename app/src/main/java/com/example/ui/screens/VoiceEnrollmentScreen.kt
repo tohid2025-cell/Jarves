@@ -111,6 +111,7 @@ fun VoiceEnrollmentScreen(
     onDeleteVoiceprint: () -> Unit,
     onDownloadModel: () -> Unit,
     onImportModel: (Uri) -> Unit,
+    onTestMyVoice: suspend (FloatArray) -> Result<Pair<Float, Boolean>>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -134,6 +135,9 @@ fun VoiceEnrollmentScreen(
     var currentPhraseIdx by remember { mutableIntStateOf(0) }
     var isRecording by remember { mutableStateOf(false) }
     var isProcessingPhrase by remember { mutableStateOf(false) }
+    var isTestingVoice by remember { mutableStateOf(false) }
+    var testResultText by remember { mutableStateOf<String?>(null) }
+    var testResultMatched by remember { mutableStateOf<Boolean?>(null) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var micAmplitude by remember { mutableFloatStateOf(0f) }
     var enrollmentError by remember { mutableStateOf<String?>(null) }
@@ -204,7 +208,7 @@ fun VoiceEnrollmentScreen(
     }
 
     fun startOrStopPhrase() {
-        if (isProcessingPhrase) return
+        if (isProcessingPhrase || isTestingVoice) return
         if (isRecording) {
             isRecording = false
             isProcessingPhrase = true
@@ -259,6 +263,66 @@ fun VoiceEnrollmentScreen(
             )
             if (started) {
                 isRecording = true
+            }
+        }
+    }
+
+    fun runQuickVoiceTest() {
+        if (isRecording || isProcessingPhrase || isTestingVoice) return
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        testResultText = null
+        testResultMatched = null
+        val started = recorder.startRecording(
+            onAmplitude = { amp -> micAmplitude = amp },
+            onError = { msg ->
+                isTestingVoice = false
+                testResultMatched = false
+                testResultText = msg
+            }
+        )
+        if (started) {
+            isTestingVoice = true
+            scope.launch {
+                delay(3200)
+                val samples = withContext(Dispatchers.IO) {
+                    recorder.stopAndExtractSamples()
+                }
+                micAmplitude = 0f
+                val res = withContext(Dispatchers.Default) {
+                    onTestMyVoice(samples)
+                }
+                isTestingVoice = false
+                res.fold(
+                    onSuccess = { (score, accepted) ->
+                        testResultMatched = accepted
+                        testResultText = if (accepted) {
+                            String.format(
+                                Locale.US,
+                                strings.testVoiceResultMatched,
+                                score,
+                                verification.threshold
+                            )
+                        } else {
+                            String.format(
+                                Locale.US,
+                                strings.testVoiceResultRejected,
+                                score,
+                                verification.threshold
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        testResultMatched = false
+                        testResultText = err.message ?: "Voice test failed."
+                    }
+                )
             }
         }
     }
@@ -575,8 +639,11 @@ fun VoiceEnrollmentScreen(
                                 onClick = {
                                     recorder.release()
                                     isRecording = false
+                                    isTestingVoice = false
                                     collectedEmbeddings.clear()
                                     currentPhraseIdx = 0
+                                    testResultText = null
+                                    testResultMatched = null
                                     onDeleteVoiceprint()
                                     showEnrollFlow = true
                                 },
@@ -595,6 +662,65 @@ fun VoiceEnrollmentScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(strings.enrollmentDeleteVoiceprint, color = RoseAlert)
+                            }
+                        }
+
+                        if (verification.isModelPresent) {
+                            OutlinedButton(
+                                onClick = { runQuickVoiceTest() },
+                                enabled = !isRecording && !isProcessingPhrase && !isTestingVoice,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isTestingVoice) CyanPulse else EmeraldOk.copy(alpha = 0.7f)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("test_my_voice_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTestingVoice) JarvisIcons.GraphicEq else JarvisIcons.Mic,
+                                    contentDescription = null,
+                                    tint = if (isTestingVoice) CyanPulse else EmeraldOk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isTestingVoice) strings.testingMyVoiceLabel else strings.testMyVoiceButton,
+                                    color = if (isTestingVoice) CyanPulse else EmeraldOk
+                                )
+                            }
+
+                            if (isTestingVoice) {
+                                LinearProgressIndicator(
+                                    color = CyanPulse,
+                                    trackColor = SurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                )
+                            }
+
+                            testResultText?.let { msg ->
+                                val matched = testResultMatched == true
+                                val accent = if (matched) EmeraldOk else RoseAlert
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("test_my_voice_result")
+                                ) {
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = accent,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                     }

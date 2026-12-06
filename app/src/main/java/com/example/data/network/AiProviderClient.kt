@@ -35,6 +35,8 @@ class AiProviderClient(context: Context? = null) {
         userMessage: String,
         imageBase64: String? = null,
         imageMimeType: String = "image/jpeg",
+        audioBase64: String? = null,
+        audioMimeType: String = "audio/wav",
         onPartialText: ((String) -> Unit)? = null,
         onSentenceReady: ((sentence: String, isFirstSentence: Boolean) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.IO) {
@@ -53,6 +55,8 @@ class AiProviderClient(context: Context? = null) {
                     userMessage = userMessage,
                     imageBase64 = imageBase64,
                     imageMimeType = imageMimeType,
+                    audioBase64 = audioBase64,
+                    audioMimeType = audioMimeType,
                     onPartialText = onPartialText,
                     onSentenceReady = onSentenceReady
                 )
@@ -105,10 +109,20 @@ class AiProviderClient(context: Context? = null) {
         userMessage: String,
         imageBase64: String?,
         imageMimeType: String,
+        audioBase64: String? = null,
+        audioMimeType: String = "audio/wav",
         onPartialText: ((String) -> Unit)?,
         onSentenceReady: ((String, Boolean) -> Unit)?
     ): Result<String> {
-        val cleanModel = model.removePrefix("models/")
+        val rawCleanModel = model.removePrefix("models/").trim()
+        // Live / native-audio preview IDs only work over Bidi WebSocket; coerce REST calls safely
+        val cleanModel = if (rawCleanModel.contains("native-audio", ignoreCase = true) ||
+            rawCleanModel.contains("live", ignoreCase = true)
+        ) {
+            "gemini-2.5-flash"
+        } else {
+            rawCleanModel
+        }
         val url =
             "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:streamGenerateContent?alt=sse"
 
@@ -118,15 +132,27 @@ class AiProviderClient(context: Context? = null) {
             val (role, text) = turn
             val geminiRole = if (role == "assistant") "model" else "user"
             val parts = JSONArray().put(JSONObject().put("text", text))
-            if (index == turns.lastIndex && role == "user" && !imageBase64.isNullOrBlank()) {
-                parts.put(
-                    JSONObject().put(
-                        "inlineData",
-                        JSONObject()
-                            .put("mimeType", imageMimeType)
-                            .put("data", imageBase64)
+            if (index == turns.lastIndex && role == "user") {
+                if (!imageBase64.isNullOrBlank()) {
+                    parts.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", imageMimeType)
+                                .put("data", imageBase64)
+                        )
                     )
-                )
+                }
+                if (!audioBase64.isNullOrBlank()) {
+                    parts.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", audioMimeType)
+                                .put("data", audioBase64)
+                        )
+                    )
+                }
             }
             contentsArray.put(
                 JSONObject()
@@ -136,9 +162,7 @@ class AiProviderClient(context: Context? = null) {
         }
 
         val genConfig = JSONObject().put("temperature", 0.7)
-        if (cleanModel.contains("2.5-flash", ignoreCase = true) &&
-            !cleanModel.contains("native-audio", ignoreCase = true)
-        ) {
+        if (cleanModel.contains("2.5-flash", ignoreCase = true)) {
             genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
         }
 

@@ -196,4 +196,53 @@ class ExampleUnitTest {
         val avg = SpeakerFeatureExtractor.averageEmbeddings(listOf(e1, e2))
         assertEquals(1.0f, SpeakerFeatureExtractor.cosineSimilarity(avg, e1), 1e-4f)
     }
+
+    @Test
+    fun kaldiScaleFbankRetainsVariationForQuietSpeech() {
+        val sampleCount = SpeakerFeatureExtractor.SAMPLE_RATE_HZ // 1 second
+        val quietSine = FloatArray(sampleCount) { i ->
+            (0.015 * kotlin.math.sin(2.0 * kotlin.math.PI * 260.0 * i / SpeakerFeatureExtractor.SAMPLE_RATE_HZ)).toFloat()
+        }
+        val trimmed = SpeakerFeatureExtractor.trimSilence(quietSine)
+        assertTrue(trimmed.size >= SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2)
+
+        val fbank = SpeakerFeatureExtractor.computeLogMelFbank80(trimmed)
+        assertTrue(fbank.isNotEmpty())
+        val firstFrame = fbank[fbank.size / 2]
+        val minVal = firstFrame.min()
+        val maxVal = firstFrame.max()
+        assertTrue("Expected dynamic range > 1.0, was $minVal..$maxVal", (maxVal - minVal) > 1.0f)
+    }
+
+    @Test
+    fun wavEncodingProducesValid44ByteHeader() {
+        val pcm = ByteArray(320) { (it % 127).toByte() }
+        val wav = com.example.voice.VoiceController.encodePcm16ToWav(pcm, 16000)
+        assertEquals(364, wav.size)
+        assertEquals('R'.code.toByte(), wav[0])
+        assertEquals('I'.code.toByte(), wav[1])
+        assertEquals('F'.code.toByte(), wav[2])
+        assertEquals('F'.code.toByte(), wav[3])
+        assertEquals('W'.code.toByte(), wav[8])
+        assertEquals('A'.code.toByte(), wav[9])
+        assertEquals('V'.code.toByte(), wav[10])
+        assertEquals('E'.code.toByte(), wav[11])
+    }
+
+    @Test
+    fun resourceManagerValidatesExtensionsAndSpeakerDefaults() {
+        assertTrue(com.example.data.resources.AppResourceManager.isSafeDataFileName("speaker_embedding.onnx"))
+        assertTrue(com.example.data.resources.AppResourceManager.isSafeDataFileName("bilingual_pack.json"))
+        assertTrue(com.example.data.resources.AppResourceManager.isSafeDataFileName("voice_model.tflite"))
+        assertTrue(!com.example.data.resources.AppResourceManager.isSafeDataFileName("dynamic.dex"))
+        assertTrue(!com.example.data.resources.AppResourceManager.isSafeDataFileName("payload.apk"))
+        assertTrue(!com.example.data.resources.AppResourceManager.isSafeDataFileName("native.so"))
+        assertTrue(!com.example.data.resources.AppResourceManager.isSafeDataFileName("code.jar"))
+        assertTrue(!com.example.data.resources.AppResourceManager.isSafeDataFileName("../escape.json"))
+        assertEquals(
+            0.54f,
+            com.example.voice.verification.SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD,
+            1e-4f
+        )
+    }
 }

@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +40,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -117,6 +120,10 @@ fun SettingsScreen(
     onUpdateSpeakerThreshold: (Float) -> Unit,
     onOpenEnrollment: () -> Unit,
     onDownloadSpeakerModel: () -> Unit,
+    onSyncResourceCatalog: () -> Unit,
+    onDownloadResourcePack: (String) -> Unit,
+    onImportResourcePack: (String, Uri) -> Unit,
+    onDeleteResourcePack: (String) -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -129,6 +136,17 @@ fun SettingsScreen(
     var keyDraft by rememberSaveable(activeProvider.id, activePlatform.platformSlotId) { mutableStateOf("") }
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
+    var pendingImportPackId by remember { mutableStateOf<String?>(null) }
+
+    val resourceFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val packId = pendingImportPackId
+        pendingImportPackId = null
+        if (uri != null && packId != null) {
+            onImportResourcePack(packId, uri)
+        }
+    }
 
     var modelDraft by remember(activeProvider, uiState.activeModel) {
         mutableStateOf(uiState.activeModel)
@@ -972,18 +990,28 @@ fun SettingsScreen(
                     border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = debugLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (verification.lastAccepted) {
-                            true -> EmeraldOk
-                            false -> RoseAlert
-                            null -> TextSecondary
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("speaker_debug_score_text")
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = debugLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (verification.lastAccepted) {
+                                true -> EmeraldOk
+                                false -> RoseAlert
+                                null -> TextSecondary
+                            },
+                            modifier = Modifier.testTag("speaker_debug_score_text")
+                        )
+                        verification.lastStatusNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1018,6 +1046,272 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(strings.clearCacheButton, color = RoseAlert)
+                }
+            }
+
+            // 5d. App Resources & Expansion Packs (Keeps APK < 25 MB for GitHub)
+            SettingsSectionCard(title = strings.resourcesSectionTitle) {
+                val resCenter = uiState.resourceCenter
+                Text(
+                    text = strings.resourcesSectionDesc,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldOk.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = String.format(
+                                java.util.Locale.US,
+                                strings.resourcesSummaryLabel,
+                                resCenter.installedCount,
+                                resCenter.totalInstalledMb
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldOk
+                        )
+                        Text(
+                            text = strings.resourceProtectedNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onSyncResourceCatalog,
+                    enabled = !resCenter.isSyncingCatalog,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("sync_resource_catalog_button")
+                ) {
+                    if (resCenter.isSyncingCatalog) {
+                        CircularProgressIndicator(
+                            color = CyanPulse,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.syncingCatalogLabel, color = CyanPulse)
+                    } else {
+                        Icon(
+                            imageVector = JarvisIcons.Sync,
+                            contentDescription = null,
+                            tint = CyanPulse,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.syncCatalogButton, color = CyanPulse)
+                    }
+                }
+
+                resCenter.lastSyncMessage?.let { syncMsg ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = syncMsg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldOk
+                    )
+                }
+                resCenter.lastSyncError?.let { syncErr ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = syncErr,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RoseAlert
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    resCenter.packs.forEach { pack ->
+                        val packTitle = if (uiState.language == AppLanguage.BENGALI) pack.titleBn else pack.titleEn
+                        val packDesc = if (uiState.language == AppLanguage.BENGALI) pack.descriptionBn else pack.descriptionEn
+                        val badgeColor = if (pack.isInstalled) EmeraldOk else SkyAccent
+                        val badgeText = if (pack.isInstalled) {
+                            String.format(
+                                java.util.Locale.US,
+                                strings.resourceInstalledBadge,
+                                pack.installedSizeMb.coerceAtLeast(0.01f)
+                            )
+                        } else {
+                            String.format(
+                                java.util.Locale.US,
+                                strings.resourceAvailableBadge,
+                                pack.approxSizeMb
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SurfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (pack.isInstalled) EmeraldOk.copy(alpha = 0.45f) else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("resource_pack_card_${pack.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = packTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = badgeColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = packDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+
+                                if (pack.isDownloading) {
+                                    val pct = pack.downloadProgress?.let { (it * 100f).toInt() }
+                                    if (pack.downloadProgress != null) {
+                                        LinearProgressIndicator(
+                                            progress = { pack.downloadProgress },
+                                            color = CyanPulse,
+                                            trackColor = SurfaceCard,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(50))
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            color = CyanPulse,
+                                            trackColor = SurfaceCard,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(50))
+                                        )
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            append(String.format(java.util.Locale.US, "%.1f / %.1f MB", pack.downloadedMb, pack.totalMb))
+                                            if (pct != null) append(" ($pct%)")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyanPulse
+                                    )
+                                }
+
+                                pack.error?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseAlert
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!pack.isInstalled) {
+                                        Button(
+                                            onClick = { onDownloadResourcePack(pack.id) },
+                                            enabled = !pack.isDownloading,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = CyanPulse,
+                                                contentColor = BgObsidian
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .testTag("download_pack_${pack.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = JarvisIcons.CloudDownload,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.downloadPackButton)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                pendingImportPackId = pack.id
+                                                resourceFilePickerLauncher.launch(arrayOf("*/*"))
+                                            },
+                                            enabled = !pack.isDownloading,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .testTag("import_pack_${pack.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = JarvisIcons.FolderOpen,
+                                                contentDescription = null,
+                                                tint = TextPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.importPackButton, color = TextPrimary)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { onDeleteResourcePack(pack.id) },
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert.copy(alpha = 0.7f)),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(42.dp)
+                                                .testTag("remove_pack_${pack.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = JarvisIcons.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = RoseAlert,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(strings.removePackButton, color = RoseAlert)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

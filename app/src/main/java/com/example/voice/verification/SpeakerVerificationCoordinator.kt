@@ -23,13 +23,14 @@ data class SpeakerVerificationSnapshot(
     val threshold: Float = DEFAULT_SIMILARITY_THRESHOLD,
     val lastSimilarityScore: Float? = null,
     val lastAccepted: Boolean? = null,
-    val lastCheckedAtMs: Long? = null
+    val lastCheckedAtMs: Long? = null,
+    val lastStatusNote: String? = null
 ) {
     val modelSizeMb: Float
         get() = modelSizeBytes.toFloat() / (1024f * 1024f)
 
     companion object {
-        const val DEFAULT_SIMILARITY_THRESHOLD = 0.62f
+        const val DEFAULT_SIMILARITY_THRESHOLD = 0.54f
     }
 }
 
@@ -229,6 +230,11 @@ class SpeakerVerificationCoordinator(context: Context) {
         return Result.success(saved)
     }
 
+    fun deleteModel() {
+        verifier.deleteLocalModels()
+        refreshModelAndVoiceprintState()
+    }
+
     fun deleteVoiceprint() {
         store.deleteVoiceprint()
         cachedRecord = null
@@ -241,7 +247,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                 enabled = false,
                 lastSimilarityScore = null,
                 lastAccepted = null,
-                lastCheckedAtMs = null
+                lastCheckedAtMs = null,
+                lastStatusNote = null
             )
         }
     }
@@ -256,20 +263,39 @@ class SpeakerVerificationCoordinator(context: Context) {
     }
 
     fun evaluateSamples(samples: FloatArray): Boolean {
-        val enrolled = cachedRecord ?: return false
-        val trimmed = SpeakerFeatureExtractor.trimSilence(samples)
-        val embResult = verifier.computeEmbedding(trimmed)
-        val embedding = embResult.getOrNull() ?: return false
+        val outcome = evaluateDetailed(samples)
+        return outcome.getOrNull()?.second == true
+    }
+
+    /**
+     * Computes (cosineSimilarity, isAccepted) and updates the Settings/Enrollment debug status.
+     */
+    fun evaluateDetailed(samples: FloatArray): Result<Pair<Float, Boolean>> {
+        val enrolled = cachedRecord ?: return Result.failure(IllegalStateException("No voiceprint enrolled."))
+        val trimmed = SpeakerFeatureExtractor.trimSilence(samples, 0.004f)
+        val candidate = if (trimmed.size >= SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2) trimmed else samples
+        val embResult = verifier.computeEmbedding(candidate)
+        val embedding = embResult.getOrElse { err ->
+            _state.update {
+                it.copy(
+                    lastAccepted = false,
+                    lastCheckedAtMs = System.currentTimeMillis(),
+                    lastStatusNote = err.message ?: "Speaker verification skipped"
+                )
+            }
+            return Result.failure(err)
+        }
         val score = SpeakerFeatureExtractor.cosineSimilarity(embedding, enrolled.embedding)
         val accepted = score >= thresholdValue
         _state.update {
             it.copy(
                 lastSimilarityScore = score,
                 lastAccepted = accepted,
-                lastCheckedAtMs = System.currentTimeMillis()
+                lastCheckedAtMs = System.currentTimeMillis(),
+                lastStatusNote = if (accepted) "Matched" else "Rejected (${String.format("%.2f", score)} < ${String.format("%.2f", thresholdValue)})"
             )
         }
-        return accepted
+        return Result.success(score to accepted)
     }
 
     fun release() {

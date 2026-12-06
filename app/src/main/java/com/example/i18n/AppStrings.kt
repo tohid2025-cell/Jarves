@@ -153,7 +153,22 @@ data class JarvisStrings(
     val downloadingModelLabel: String,
     val modelSavedInsideAppBadge: String,
     val modelSavedToast: String,
-    val modelPersistentDesc: String
+    val modelPersistentDesc: String,
+    val resourcesSectionTitle: String,
+    val resourcesSectionDesc: String,
+    val resourcesSummaryLabel: String,
+    val syncCatalogButton: String,
+    val syncingCatalogLabel: String,
+    val resourceInstalledBadge: String,
+    val resourceAvailableBadge: String,
+    val downloadPackButton: String,
+    val importPackButton: String,
+    val removePackButton: String,
+    val resourceProtectedNote: String,
+    val testMyVoiceButton: String,
+    val testingMyVoiceLabel: String,
+    val testVoiceResultMatched: String,
+    val testVoiceResultRejected: String
 )
 
 object AppStrings {
@@ -308,7 +323,22 @@ object AppStrings {
         downloadingModelLabel = "Downloading voice model...",
         modelSavedInsideAppBadge = "Saved in app (%s • %.1f MB) — never deleted by Clear Cache",
         modelSavedToast = "Voice model saved permanently inside app",
-        modelPersistentDesc = "Stored permanently inside Jarvis internal storage. Safe across Clear Cache and app updates."
+        modelPersistentDesc = "Stored permanently inside Jarvis internal storage. Safe across Clear Cache and app updates.",
+        resourcesSectionTitle = "App Resources & Expansion Packs",
+        resourcesSectionDesc = "Base APK stays light (<25 MB) for GitHub. Download extra AI models & feature packs inside Jarvis anytime.",
+        resourcesSummaryLabel = "Installed: %d packs (%.1f MB) • Protected from Clear Cache",
+        syncCatalogButton = "Sync Catalog from GitHub",
+        syncingCatalogLabel = "Syncing catalog...",
+        resourceInstalledBadge = "Installed (%.2f MB)",
+        resourceAvailableBadge = "Cloud Add-on (~%.1f MB)",
+        downloadPackButton = "Download",
+        importPackButton = "Import File",
+        removePackButton = "Remove",
+        resourceProtectedNote = "Saved in persistent app storage (filesDir). Never erased by Clear Cache and kept across updates.",
+        testMyVoiceButton = "Test My Voice Now (3s)",
+        testingMyVoiceLabel = "Listening (3s)...",
+        testVoiceResultMatched = "Matched! Score %.2f (threshold %.2f)",
+        testVoiceResultRejected = "Score %.2f — below threshold %.2f (try speaking louder or lower slider)"
     )
 
     private val bengali = JarvisStrings(
@@ -462,7 +492,22 @@ object AppStrings {
         downloadingModelLabel = "ভয়েস মডেল ডাউনলোড হচ্ছে...",
         modelSavedInsideAppBadge = "অ্যাপে স্থায়ীভাবে সেভ আছে (%s • %.1f MB) — ক্যাশ ক্লিনে মুছবে না",
         modelSavedToast = "ভয়েস মডেল অ্যাপের ভেতরে স্থায়ীভাবে সেভ হয়েছে",
-        modelPersistentDesc = "অ্যাপের ইন্টারনাল স্টোরেজে সুরক্ষিত। ক্যাশ ক্লিন বা আপডেট দিলেও এই ডাউনলোড করা মডেল মুছবে না।"
+        modelPersistentDesc = "অ্যাপের ইন্টারনাল স্টোরেজে সুরক্ষিত। ক্যাশ ক্লিন বা আপডেট দিলেও এই ডাউনলোড করা মডেল মুছবে না।",
+        resourcesSectionTitle = "অ্যাপ রিসোর্স ও এক্সপ্যানশন প্যাক",
+        resourcesSectionDesc = "GitHub-এর জন্য মূল APK ছোট (<২৫ MB) রাখা হয়েছে। ভবিষ্যতের সব নতুন মডেল ও রিসোর্স অ্যাপের ভেতর থেকে ডাউনলোড করুন।",
+        resourcesSummaryLabel = "ইনস্টল আছে: %d টি প্যাক (%.1f MB) • ক্যাশ ক্লিনে নিরাপদ",
+        syncCatalogButton = "GitHub থেকে রিসোর্স তালিকা আপডেট",
+        syncingCatalogLabel = "তালিকা দেখা হচ্ছে...",
+        resourceInstalledBadge = "ইনস্টলড (%.2f MB)",
+        resourceAvailableBadge = "অনলাইন রিসোর্স (~%.1f MB)",
+        downloadPackButton = "ডাউনলোড",
+        importPackButton = "ফাইল নিন",
+        removePackButton = "সরান",
+        resourceProtectedNote = "সব রিসোর্স অ্যাপের স্থায়ী স্টোরেজে (filesDir) থাকে — Clear Cache বা আপডেটে মুছবে না।",
+        testMyVoiceButton = "এখনই আমার ভয়েস টেস্ট করুন (৩ সেকেন্ড)",
+        testingMyVoiceLabel = "শুনছি (৩ সেকেন্ড)...",
+        testVoiceResultMatched = "মিলেছে! স্কোর %.2f (সীমা %.2f)",
+        testVoiceResultRejected = "স্কোর %.2f — সীমা %.2f এর নিচে (কাছে থেকে স্পষ্ট বলুন বা থ্রেশহোল্ড কমান)"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

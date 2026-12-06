@@ -1,0 +1,8 @@
+{
+  "pack_id": "bilingual_prompt_pack",
+  "version": "1.0",
+  "system_prompt_addon": "Support natural Bangladeshi Bengali and English code-switching smoothly. Give direct, voice-friendly answers without markdown symbols or asterisks.",
+  "hints": [
+    "Voice commands supported: 'Remember that...' / 'মনে রাখো...' to save memory notes, and 'Clear cache' / 'ক্যাশ ক্লিন করো' to wipe temporary chat history while keeping memories safe."
+  ]
+}

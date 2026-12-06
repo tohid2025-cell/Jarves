@@ -26,7 +26,9 @@ object SpeakerFeatureExtractor {
     private const val PRE_EMPHASIS = 0.97f
     private const val LOW_FREQ_HZ = 20.0
     private const val HIGH_FREQ_HZ = 7600.0
-    private const val MIN_LOG_ENERGY = 1e-6f
+    // Kaldi FLT_EPSILON (1.1920929e-7) with PCM16 [-32768, 32767] scale preserves high-frequency formants
+    private const val MIN_LOG_ENERGY = 1.1920929e-7f
+    private const val KALDI_PCM_SCALE = 32768f
 
     private val hammingWindow: FloatArray by lazy {
         FloatArray(FRAME_LENGTH_SAMPLES) { n ->
@@ -88,9 +90,10 @@ object SpeakerFeatureExtractor {
     }
 
     /**
-     * Trims leading and trailing low-energy frames while keeping 100ms padding on both sides.
+     * Trims leading and trailing low-energy frames while keeping 140ms padding on both sides.
+     * Lower threshold preserves quiet conversational consonants and short words.
      */
-    fun trimSilence(samples: FloatArray, energyThreshold: Float = 0.012f): FloatArray {
+    fun trimSilence(samples: FloatArray, energyThreshold: Float = 0.004f): FloatArray {
         if (samples.size <= FRAME_LENGTH_SAMPLES) return samples
         val step = FRAME_SHIFT_SAMPLES
         var firstActive = -1
@@ -110,14 +113,14 @@ object SpeakerFeatureExtractor {
             offset += step
         }
         if (firstActive == -1 || lastActive <= firstActive) return samples
-        val pad = SAMPLE_RATE_HZ / 10 // 100ms
+        val pad = (SAMPLE_RATE_HZ * 14) / 100 // 140ms
         val start = (firstActive - pad).coerceAtLeast(0)
         val end = (lastActive + pad).coerceAtMost(samples.size)
         return samples.copyOfRange(start, end)
     }
 
     /**
-     * Computes [numFrames, numMelBins] Log-Mel Filterbank features with per-utterance CMVN.
+     * Computes [numFrames, numMelBins] Kaldi-compatible Log-Mel Filterbank features with per-utterance CMVN.
      */
     fun computeLogMelFbank80(
         samples: FloatArray,
@@ -153,10 +156,16 @@ object SpeakerFeatureExtractor {
             real.fill(0f)
             imag.fill(0f)
 
-            // Pre-emphasis + Hamming window
-            var prev = if (start > 0) samples[start - 1] else samples[start]
+            // Match Kaldi's per-frame DC offset removal + [-32768, 32767] scale before pre-emphasis
+            var frameMean = 0f
             for (i in 0 until FRAME_LENGTH_SAMPLES) {
-                val cur = samples[start + i]
+                frameMean += samples[start + i] * KALDI_PCM_SCALE
+            }
+            frameMean /= FRAME_LENGTH_SAMPLES.toFloat()
+
+            var prev = ((if (start > 0) samples[start - 1] else samples[start]) * KALDI_PCM_SCALE) - frameMean
+            for (i in 0 until FRAME_LENGTH_SAMPLES) {
+                val cur = (samples[start + i] * KALDI_PCM_SCALE) - frameMean
                 val preEmph = cur - PRE_EMPHASIS * prev
                 prev = cur
                 real[i] = preEmph * hammingWindow[i]

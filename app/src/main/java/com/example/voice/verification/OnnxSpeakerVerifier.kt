@@ -129,9 +129,30 @@ class OnnxSpeakerVerifier(context: Context) {
         }
     }
 
+    fun deleteLocalModels(): Boolean {
+        resetSession()
+        val files = modelsDirectory().listFiles().orEmpty()
+        var deleted = false
+        for (f in files) {
+            if (f.isFile && f.delete()) {
+                deleted = true
+            }
+        }
+        return deleted
+    }
+
     fun computeEmbedding(samples: FloatArray): Result<FloatArray> {
-        if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) {
-            return Result.failure(IllegalArgumentException("Speech segment too short for speaker verification."))
+        val minRequired = SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 4 // 0.25s minimum
+        if (samples.size < minRequired) {
+            return Result.failure(IllegalArgumentException("Speech segment too short (${samples.size} samples)."))
+        }
+        val targetMinSamples = SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2 // 0.50s optimal window
+        val preparedSamples = if (samples.size < targetMinSamples) {
+            FloatArray(targetMinSamples).also { padded ->
+                System.arraycopy(samples, 0, padded, 0, samples.size)
+            }
+        } else {
+            samples
         }
         return try {
             val env = cachedEnvironment ?: OrtEnvironment.getEnvironment().also {
@@ -144,7 +165,7 @@ class OnnxSpeakerVerifier(context: Context) {
             val tensorInfo = inputEntry.value.info as? TensorInfo
             val shape = tensorInfo?.shape ?: longArrayOf(1L, -1L, 80L)
 
-            val inputTensor = buildInputTensor(env, samples, shape)
+            val inputTensor = buildInputTensor(env, preparedSamples, shape)
             try {
                 session.run(mapOf(inputName to inputTensor)).use { outputs ->
                     val outputValue = outputs[0]?.value
