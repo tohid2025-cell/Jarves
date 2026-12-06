@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -109,6 +112,7 @@ fun SettingsScreen(
     onUpdateModel: (AiProvider, String) -> Unit,
     onUpdateCustomBaseUrl: (String) -> Unit,
     onToggleGeminiLive: (Boolean) -> Unit,
+    onToggleWakeWord: (enabled: Boolean, hasPermission: Boolean, requestPermission: () -> Unit) -> Unit,
     onToggleAutoSpeak: (Boolean) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
     onPreviewVoice: () -> Unit,
@@ -145,6 +149,14 @@ fun SettingsScreen(
         pendingImportPackId = null
         if (uri != null && packId != null) {
             onImportResourcePack(packId, uri)
+        }
+    }
+
+    val wakeMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleWakeWord(true, true) {}
         }
     }
 
@@ -713,6 +725,46 @@ fun SettingsScreen(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("toggle_gemini_live")
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = strings.wakeWordLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = strings.wakeWordDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = uiState.wakeWordEnabled,
+                        onCheckedChange = { enabled ->
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            onToggleWakeWord(enabled, granted) {
+                                wakeMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BgObsidian,
+                            checkedTrackColor = EmeraldOk
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("toggle_wake_word")
                     )
                 }
 

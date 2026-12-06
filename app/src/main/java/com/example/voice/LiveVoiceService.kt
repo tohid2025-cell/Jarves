@@ -28,6 +28,9 @@ object LiveVoiceServiceBus {
     private val _isLiveSessionActive = MutableStateFlow(false)
     val isLiveSessionActive: StateFlow<Boolean> = _isLiveSessionActive.asStateFlow()
 
+    private val _isWakeWordStandby = MutableStateFlow(false)
+    val isWakeWordStandby: StateFlow<Boolean> = _isWakeWordStandby.asStateFlow()
+
     @Volatile
     var onStopLiveRequested: (() -> Unit)? = null
 
@@ -50,6 +53,7 @@ object LiveVoiceServiceBus {
         val intent = Intent(context, LiveVoiceService::class.java).apply {
             action = LiveVoiceService.ACTION_START
             putExtra(LiveVoiceService.EXTRA_LIVE_ACTIVE, _isLiveSessionActive.value)
+            putExtra(LiveVoiceService.EXTRA_WAKE_STANDBY, _isWakeWordStandby.value)
         }
         try {
             ContextCompat.startForegroundService(context, intent)
@@ -59,16 +63,32 @@ object LiveVoiceServiceBus {
 
     fun updateLiveState(context: Context, isLiveActive: Boolean) {
         _isLiveSessionActive.value = isLiveActive
+        pushNotificationState(context)
+    }
+
+    fun updateWakeStandby(context: Context, isStandby: Boolean) {
+        _isWakeWordStandby.value = isStandby
+        if (isStandby && !_isServiceRunning.value) {
+            startIfPermitted(context)
+        } else {
+            pushNotificationState(context)
+        }
+    }
+
+    private fun pushNotificationState(context: Context) {
         if (!hasMicrophonePermission(context)) return
+        val isLive = _isLiveSessionActive.value
+        val isWake = _isWakeWordStandby.value
         val runningService = activeService
         if (runningService != null) {
-            runningService.refreshNotification(isLiveActive)
+            runningService.refreshNotification(isLive, isWake)
             return
         }
-        if (!_isServiceRunning.value && !isLiveActive) return
+        if (!_isServiceRunning.value && !isLive && !isWake) return
         val intent = Intent(context, LiveVoiceService::class.java).apply {
             action = LiveVoiceService.ACTION_UPDATE_STATE
-            putExtra(LiveVoiceService.EXTRA_LIVE_ACTIVE, isLiveActive)
+            putExtra(LiveVoiceService.EXTRA_LIVE_ACTIVE, isLive)
+            putExtra(LiveVoiceService.EXTRA_WAKE_STANDBY, isWake)
         }
         try {
             ContextCompat.startForegroundService(context, intent)
@@ -78,6 +98,7 @@ object LiveVoiceServiceBus {
 
     fun stop(context: Context) {
         _isLiveSessionActive.value = false
+        _isWakeWordStandby.value = false
         val runningService = activeService
         if (runningService != null) {
             runningService.stopFromBus()
@@ -124,9 +145,13 @@ class LiveVoiceService : Service() {
                     EXTRA_LIVE_ACTIVE,
                     LiveVoiceServiceBus.isLiveSessionActive.value
                 ) ?: LiveVoiceServiceBus.isLiveSessionActive.value
+                val isWakeStandby = intent?.getBooleanExtra(
+                    EXTRA_WAKE_STANDBY,
+                    LiveVoiceServiceBus.isWakeWordStandby.value
+                ) ?: LiveVoiceServiceBus.isWakeWordStandby.value
 
                 ensureNotificationChannel()
-                val notification = buildOngoingNotification(isLiveActive)
+                val notification = buildOngoingNotification(isLiveActive, isWakeStandby)
                 val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 } else {
@@ -144,11 +169,11 @@ class LiveVoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    internal fun refreshNotification(isLiveActive: Boolean) {
+    internal fun refreshNotification(isLiveActive: Boolean, isWakeStandby: Boolean = false) {
         try {
             ensureNotificationChannel()
             val nm = getSystemService(NotificationManager::class.java) ?: return
-            nm.notify(NOTIFICATION_ID, buildOngoingNotification(isLiveActive))
+            nm.notify(NOTIFICATION_ID, buildOngoingNotification(isLiveActive, isWakeStandby))
         } catch (_: Exception) {
         }
     }
@@ -159,7 +184,9 @@ class LiveVoiceService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (!LiveVoiceServiceBus.isLiveSessionActive.value) {
+        if (!LiveVoiceServiceBus.isLiveSessionActive.value &&
+            !LiveVoiceServiceBus.isWakeWordStandby.value
+        ) {
             stopForegroundAndSelf()
         }
     }
@@ -199,7 +226,10 @@ class LiveVoiceService : Service() {
         }
     }
 
-    private fun buildOngoingNotification(isLiveActive: Boolean): Notification {
+    private fun buildOngoingNotification(
+        isLiveActive: Boolean,
+        isWakeStandby: Boolean = false
+    ): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -214,10 +244,10 @@ class LiveVoiceService : Service() {
             Intent(this, LiveVoiceService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val contentText = if (isLiveActive) {
-            getString(R.string.live_voice_notification_active)
-        } else {
-            getString(R.string.live_voice_notification_ready)
+        val contentText = when {
+            isLiveActive -> getString(R.string.live_voice_notification_active)
+            isWakeStandby -> getString(R.string.live_voice_notification_wake)
+            else -> getString(R.string.live_voice_notification_ready)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -242,6 +272,7 @@ class LiveVoiceService : Service() {
         const val ACTION_UPDATE_STATE = "com.example.voice.ACTION_UPDATE_LIVE_VOICE_SERVICE"
         const val ACTION_STOP = "com.example.voice.ACTION_STOP_LIVE_VOICE_SERVICE"
         const val EXTRA_LIVE_ACTIVE = "extra_live_active"
+        const val EXTRA_WAKE_STANDBY = "extra_wake_standby"
         private const val CHANNEL_ID = "jarvis_live_voice_mic"
         private const val NOTIFICATION_ID = 4103
     }

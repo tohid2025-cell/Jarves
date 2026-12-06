@@ -711,6 +711,11 @@ class LiveVoiceController(
 
         val payload = bytesToVerify
         if (payload != null) {
+            postToMain {
+                if (isRunning && sessionSeq.get() == sessionId) {
+                    onDiagnosticEvent("Checking voiceprint...")
+                }
+            }
             verificationExecutor.execute {
                 if (!isRunning || sessionSeq.get() != sessionId) return@execute
                 val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(payload)
@@ -721,6 +726,7 @@ class LiveVoiceController(
                 }
                 val accepted = detailed.getOrNull()?.second == true
                 val score = detailed.getOrNull()?.first
+                val errNote = detailed.exceptionOrNull()?.message
                 val flushBatch: List<ByteArray>? = synchronized(gateLock) {
                     if (!isRunning || sessionSeq.get() != sessionId) {
                         pendingTurnFrames.clear()
@@ -738,15 +744,18 @@ class LiveVoiceController(
                         null
                     }
                 }
-                if (score != null) {
-                    postToMain {
-                        val note = if (accepted) {
+                postToMain {
+                    val note = when {
+                        score != null && accepted ->
                             String.format(java.util.Locale.US, "Speaker matched (%.2f)", score)
-                        } else {
+                        score != null ->
                             String.format(java.util.Locale.US, "Voice ignored (%.2f)", score)
-                        }
-                        onDiagnosticEvent(note)
+                        !errNote.isNullOrBlank() ->
+                            "Voice check error: $errNote"
+                        else ->
+                            "Voice check rejected"
                     }
+                    onDiagnosticEvent(note)
                 }
                 flushBatch?.forEach { frame -> sendAudioChunkToSocket(frame) }
             }

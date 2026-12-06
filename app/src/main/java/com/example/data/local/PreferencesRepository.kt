@@ -29,7 +29,8 @@ data class JarvisPreferencesSnapshot(
     val selectedVoice: JarvisVoice = JarvisVoice.PUCK,
     val githubRepo: String = DEFAULT_GITHUB_REPO,
     val speakerVerificationEnabled: Boolean = false,
-    val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD
+    val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD,
+    val wakeWordEnabled: Boolean = false
 ) {
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
@@ -48,6 +49,7 @@ class PreferencesRepository(private val context: Context) {
     private val githubRepoKey = stringPreferencesKey("github_repo")
     private val speakerVerificationEnabledKey = booleanPreferencesKey("speaker_verification_enabled")
     private val speakerSimilarityThresholdKey = floatPreferencesKey("speaker_similarity_threshold")
+    private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -71,7 +73,8 @@ class PreferencesRepository(private val context: Context) {
                 speakerVerificationEnabled = prefs[speakerVerificationEnabledKey] ?: false,
                 speakerSimilarityThreshold = (prefs[speakerSimilarityThresholdKey]
                     ?: SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD)
-                    .coerceIn(0.30f, 0.90f)
+                    .coerceIn(0.30f, 0.90f),
+                wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false
             )
         }
 
@@ -121,5 +124,9 @@ class PreferencesRepository(private val context: Context) {
         context.jarvisPrefsDataStore.edit {
             it[speakerSimilarityThresholdKey] = threshold.coerceIn(0.30f, 0.90f)
         }
+    }
+
+    suspend fun setWakeWordEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[wakeWordEnabledKey] = enabled }
     }
 }

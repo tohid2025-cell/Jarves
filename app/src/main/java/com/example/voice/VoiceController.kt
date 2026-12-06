@@ -40,7 +40,8 @@ class VoiceController(
     private val onVerificationRejected: () -> Unit = {},
     private val onRmsChanged: (Float) -> Unit,
     private val onRecognitionError: (String) -> Unit,
-    private val onSpeakingStateChanged: (Boolean) -> Unit
+    private val onSpeakingStateChanged: (Boolean) -> Unit,
+    private val onStatusEvent: (String) -> Unit = {}
 ) {
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -128,11 +129,15 @@ class VoiceController(
                 } else {
                     ttsReady = false
                     pendingSpeakQueue.clear()
-                    postMain { onSpeakingStateChanged(false) }
+                    postMain {
+                        onStatusEvent("Device TTS unavailable (code $status)")
+                        onSpeakingStateChanged(false)
+                    }
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             ttsReady = false
+            postMain { onStatusEvent("TTS init failed: ${e.message ?: "error"}") }
         }
     }
 
@@ -257,6 +262,8 @@ class VoiceController(
             return
         }
 
+        postMain { onStatusEvent("Listening (voiceprint lock ON)...") }
+
         verifiedRecordThread = thread(start = true, name = "VerifiedTurnMic") {
             val buf = ByteArray(640) // 20ms @ 16kHz PCM16 mono
             val preRoll = ArrayDeque<ByteArray>()
@@ -305,6 +312,11 @@ class VoiceController(
                         if (rms >= onsetThresh) {
                             speechStarted = true
                             quietChunksAfterSpeech = 0
+                            postMain {
+                                if (captureSeq.get() == seq) {
+                                    onStatusEvent("Speech heard — capturing audio...")
+                                }
+                            }
                             for (pre in preRoll) {
                                 capturedSpeech.write(pre)
                             }
@@ -354,8 +366,10 @@ class VoiceController(
             if (!speechStarted || pcmBytes.size < 8_000) { // < 0.25s audio
                 postMain {
                     if (forceFinishVerified.get()) {
+                        onStatusEvent("Stopped before voice check")
                         onVerificationRejected()
                     } else {
+                        onStatusEvent("No speech detected (too quiet/short)")
                         onRecognitionError("No speech detected. Tap mic and speak clearly.")
                     }
                 }
@@ -365,17 +379,24 @@ class VoiceController(
             // Evaluate on-device before any audio leaves phone
             val activeVerifier = speakerVerifier
             if (activeVerifier != null && activeVerifier.shouldGateSpeech()) {
+                postMain { onStatusEvent("Checking voiceprint...") }
                 verifyExecutor.execute {
                     if (captureSeq.get() != seq) return@execute
                     val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcmBytes)
-                    val accepted = try {
-                        activeVerifier.evaluateDetailed(floats).getOrNull()?.second == true
-                    } catch (_: Throwable) {
-                        false
+                    val detailed = try {
+                        activeVerifier.evaluateDetailed(floats)
+                    } catch (t: Throwable) {
+                        Result.failure(t)
                     }
+                    val accepted = detailed.getOrNull()?.second == true
+                    val score = detailed.getOrNull()?.first
+                    val errMsg = detailed.exceptionOrNull()?.message
                     postMain {
                         if (captureSeq.get() != seq) return@postMain
                         if (accepted) {
+                            if (score != null) {
+                                onStatusEvent(String.format(Locale.US, "Speaker matched (%.2f)", score))
+                            }
                             val wavBytes = encodePcm16ToWav(pcmBytes, sampleRate)
                             if (onVerifiedAudioCaptured != null) {
                                 onVerifiedAudioCaptured.invoke(wavBytes, pcmBytes)
@@ -383,6 +404,12 @@ class VoiceController(
                                 transcribeVerifiedPcm(pcmBytes, language)
                             }
                         } else {
+                            val rejectNote = when {
+                                score != null -> String.format(Locale.US, "Voice ignored (%.2f)", score)
+                                !errMsg.isNullOrBlank() -> "Voice check failed: $errMsg"
+                                else -> "Voice not recognized"
+                            }
+                            onStatusEvent(rejectNote)
                             onVerificationRejected()
                         }
                     }
@@ -624,7 +651,10 @@ class VoiceController(
         }
         if (result == TextToSpeech.ERROR) {
             cancelTtsWatchdog()
-            postMain { onSpeakingStateChanged(false) }
+            postMain {
+                onStatusEvent("Device TTS speak failed — check Android Speech output")
+                onSpeakingStateChanged(false)
+            }
         } else {
             postMain { scheduleTtsWatchdog() }
         }

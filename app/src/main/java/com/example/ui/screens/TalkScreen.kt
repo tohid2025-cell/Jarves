@@ -138,6 +138,7 @@ fun TalkScreen(
     onSaveApiKeyForSlot: (String, String) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
     onToggleLiveVoice: (Boolean) -> Unit,
+    onToggleWakeWord: (enabled: Boolean, hasPermission: Boolean, requestPermission: () -> Unit) -> Unit,
     onToggleCamera: (Boolean) -> Unit,
     onFlipCamera: () -> Unit,
     onCameraPermissionDenied: () -> Unit,
@@ -575,6 +576,83 @@ fun TalkScreen(
                         )
                     }
                 }
+
+                // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.12f) else SurfaceCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            uiState.isWakeWordStandby -> EmeraldOk
+                                            uiState.wakeWordEnabled -> CyanPulse
+                                            else -> TextMuted
+                                        }
+                                    )
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.wakeWordLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (uiState.isWakeWordStandby) {
+                                    Text(
+                                        text = strings.wakeStandbyBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldOk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Switch(
+                            checked = uiState.wakeWordEnabled,
+                            onCheckedChange = { enabled ->
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                onToggleWakeWord(enabled, granted) {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = BgObsidian,
+                                checkedTrackColor = EmeraldOk
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("talk_wake_word_switch")
+                        )
+                    }
+                }
             }
 
             // Status / Error Banner
@@ -907,7 +985,7 @@ fun TalkScreen(
                 }
             }
 
-            // Hidden-chat centered Private Voice Stage (no conversation transcript rendered on screen)
+            // Hidden-chat Private Voice Stage + Live Voice Recognition Monitor (never displays conversation chat)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -917,8 +995,9 @@ fun TalkScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    verticalArrangement = Arrangement.Center,
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
@@ -930,13 +1009,13 @@ fun TalkScreen(
                             .testTag("hidden_chat_stage_card")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(CyanPulse.copy(alpha = 0.14f)),
                                 contentAlignment = Alignment.Center
@@ -945,32 +1024,175 @@ fun TalkScreen(
                                     imageVector = Icons.Filled.Lock,
                                     contentDescription = strings.hiddenChatStageTitle,
                                     tint = CyanPulse,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = strings.hiddenChatStageTitle,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = strings.hiddenChatStageSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
                             }
                         }
                     }
 
+                    // Live Voice Recognition & Pipeline Status Card (so user sees why Jarvis matched/rejected audio)
+                    val sv = uiState.speakerVerification
+                    val scoreVal = sv.lastSimilarityScore
+                    val verdictColor = when {
+                        !sv.enabled -> SkyAccent
+                        !sv.isModelPresent -> RoseAlert
+                        sv.lastAccepted == true && scoreVal != null -> EmeraldOk
+                        sv.lastAccepted == false && scoreVal != null -> RoseAlert
+                        else -> CyanPulse
+                    }
+                    val verdictText = when {
+                        !sv.enabled -> strings.recognitionGateOffLabel
+                        !sv.isModelPresent -> strings.recognitionModelMissingLabel
+                        sv.lastAccepted == true && scoreVal != null ->
+                            String.format(java.util.Locale.US, strings.recognitionMatchedLabel, scoreVal, sv.threshold)
+                        sv.lastAccepted == false && scoreVal != null ->
+                            String.format(java.util.Locale.US, strings.recognitionRejectedLabel, scoreVal, sv.threshold)
+                        else ->
+                            String.format(java.util.Locale.US, strings.recognitionWaitingLabel, sv.threshold)
+                    }
+                    val eventText = uiState.lastRecognitionEvent.ifBlank { uiState.liveStatusDetail }
+                    val eventColor = when {
+                        eventText.contains("error", ignoreCase = true) ||
+                            eventText.contains("ignored", ignoreCase = true) ||
+                            eventText.contains("rejected", ignoreCase = true) ||
+                            eventText.contains("fail", ignoreCase = true) ||
+                            eventText.contains("unavailable", ignoreCase = true) -> RoseAlert
+                        eventText.contains("matched", ignoreCase = true) ||
+                            eventText.contains("ready", ignoreCase = true) ||
+                            eventText.contains("Wake word", ignoreCase = true) -> EmeraldOk
+                        else -> TextSecondary
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceCard.copy(alpha = 0.94f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.2.dp,
+                            verdictColor.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("voice_recognition_monitor_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = strings.recognitionStatusTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = verdictColor.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = uiState.voiceState.name.replace('_', ' '),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = verdictColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            // Speaker Verification Match/Reject Banner
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = verdictColor.copy(alpha = 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    verdictColor.copy(alpha = 0.40f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(verdictColor)
+                                    )
+                                    Text(
+                                        text = verdictText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = verdictColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("talk_speaker_verdict_text")
+                                    )
+                                }
+                            }
+
+                            // Live Mic Signal Meter
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = strings.recognitionSignalLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(SurfaceElevated)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(uiState.audioAmplitude.coerceIn(0.03f, 1f))
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (uiState.audioAmplitude > 0.08f) EmeraldOk else CyanPulse.copy(alpha = 0.45f)
+                                            )
+                                    )
+                                }
+                            }
+
+                            if (eventText.isNotBlank()) {
+                                Text(
+                                    text = eventText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = eventColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("talk_recognition_event_text")
+                                )
+                            }
+                        }
+                    }
+
                     if (uiState.voiceState == VoiceSessionState.IDLE && !isImeVisible) {
-                        Spacer(Modifier.height(14.dp))
                         Text(
                             text = strings.starterTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = TextSecondary
                         )
-                        Spacer(Modifier.height(10.dp))
                         listOf(
                             strings.starterPrompt1,
                             strings.starterPrompt2,
@@ -989,14 +1211,13 @@ fun TalkScreen(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
                                     .testTag("starter_prompt_$idx")
                             ) {
                                 Text(
                                     text = "“$prompt”",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                 )
                             }
                         }
@@ -1005,13 +1226,15 @@ fun TalkScreen(
             }
 
             // Active state indicator (no conversation transcript shown)
-            val statusLabel = when (uiState.voiceState) {
-                VoiceSessionState.IDLE -> strings.tapToSpeak
-                VoiceSessionState.LISTENING -> strings.tapToStop
-                VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
-                VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
-                VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
-                VoiceSessionState.SPEAKING -> strings.speaking
+            val statusLabel = when {
+                uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby ->
+                    strings.wakeStandbyStatus
+                uiState.voiceState == VoiceSessionState.IDLE -> strings.tapToSpeak
+                uiState.voiceState == VoiceSessionState.LISTENING -> strings.tapToStop
+                uiState.voiceState == VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
+                uiState.voiceState == VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
+                uiState.voiceState == VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
+                else -> strings.speaking
             }
 
             Column(
@@ -1023,7 +1246,11 @@ fun TalkScreen(
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (uiState.voiceState == VoiceSessionState.IDLE) TextSecondary else CyanPulse,
+                    color = when {
+                        uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk
+                        uiState.voiceState == VoiceSessionState.IDLE -> TextSecondary
+                        else -> CyanPulse
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -34,11 +34,14 @@ import com.example.vision.ScreenFrameBus
 import com.example.voice.LiveVoiceController
 import com.example.voice.LiveVoiceServiceBus
 import com.example.voice.VoiceController
+import com.example.voice.WakePhraseMatcher
+import com.example.voice.WakeWordController
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -86,7 +89,11 @@ data class JarvisUiState(
     val isScreenSharing: Boolean = false,
     val toastMessage: String? = null,
     val speakerVerification: SpeakerVerificationSnapshot = SpeakerVerificationSnapshot(),
-    val resourceCenter: ResourceCenterSnapshot = ResourceCenterSnapshot()
+    val resourceCenter: ResourceCenterSnapshot = ResourceCenterSnapshot(),
+    val wakeWordEnabled: Boolean = false,
+    val isWakeWordStandby: Boolean = false,
+    val isHandsFreeSession: Boolean = false,
+    val lastRecognitionEvent: String = ""
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -148,8 +155,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isOnline: Boolean = false,
         val isCameraLiveActive: Boolean = false,
         val useFrontCamera: Boolean = false,
-        val toastMessage: String? = null
+        val toastMessage: String? = null,
+        val isWakeWordStandby: Boolean = false,
+        val isHandsFreeSession: Boolean = false,
+        val lastRecognitionEvent: String = ""
     )
+
+    private var pendingEnableWakeWordAfterPermission = false
+    private var resumeWakeAfterGoodbye = false
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
 
@@ -207,7 +220,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             isScreenSharing = screenSharing,
             toastMessage = runtime.toastMessage,
             speakerVerification = verification,
-            resourceCenter = resources
+            resourceCenter = resources,
+            wakeWordEnabled = prefs.wakeWordEnabled,
+            isWakeWordStandby = runtime.isWakeWordStandby,
+            isHandsFreeSession = runtime.isHandsFreeSession,
+            lastRecognitionEvent = runtime.lastRecognitionEvent
         )
     }.stateIn(
         scope = viewModelScope,
@@ -225,13 +242,85 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
     )
 
+    private val wakeWordController: WakeWordController by lazy {
+        WakeWordController(
+            context = application,
+            speakerVerifier = speakerVerifier,
+            onWakeDetected = { phrase ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    handleWakePhraseTriggered(phrase)
+                }
+            },
+            onStatusUpdate = { status ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update {
+                        it.copy(lastRecognitionEvent = status, liveStatusDetail = status)
+                    }
+                }
+            },
+            onAmplitudeChanged = { amp ->
+                runtimeState.update { state ->
+                    if (state.isWakeWordStandby && state.voiceState == VoiceSessionState.IDLE) {
+                        state.copy(audioAmplitude = amp)
+                    } else {
+                        state
+                    }
+                }
+            },
+            onSpeechHeard = { note ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic(note)
+                    runtimeState.update { it.copy(lastRecognitionEvent = note) }
+                }
+            },
+            onError = { err ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic("Wake error: $err")
+                    runtimeState.update {
+                        it.copy(
+                            isWakeWordStandby = false,
+                            errorMessage = err,
+                            lastRecognitionEvent = err
+                        )
+                    }
+                }
+            }
+        )
+    }
+
     init {
         ScreenFrameBus.onFrameCaptured = { bytes ->
             liveVoiceController.sendImageFrame(bytes)
         }
         LiveVoiceServiceBus.onStopLiveRequested = {
             viewModelScope.launch(Dispatchers.Main) {
+                prefsRepo.setWakeWordEnabled(false)
+                wakeWordController.stopStandbyAndWait()
                 liveVoiceController.stopSession(notifyEnded = true)
+                runtimeState.update {
+                    it.copy(isWakeWordStandby = false, isHandsFreeSession = false)
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefsRepo.preferencesFlow.collect { prefs ->
+                if (prefs.wakeWordEnabled) {
+                    val runtime = runtimeState.value
+                    if (LiveVoiceServiceBus.hasMicrophonePermission(getApplication()) &&
+                        runtime.voiceState == VoiceSessionState.IDLE &&
+                        !runtime.isHandsFreeSession &&
+                        !resumeWakeAfterGoodbye &&
+                        !wakeWordController.isRunning()
+                    ) {
+                        startWakeWordStandbyIfAllowed(prefs.language)
+                    }
+                } else if (wakeWordController.isRunning() || runtimeState.value.isWakeWordStandby) {
+                    wakeWordController.stopStandbyAndWait()
+                    LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+                    runtimeState.update {
+                        it.copy(isWakeWordStandby = false, isHandsFreeSession = false)
+                    }
+                }
             }
         }
         registerNetworkMonitor()
@@ -282,6 +371,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             state.copy(
                 diagnosticLogs = updated,
                 liveStatusDetail = message,
+                lastRecognitionEvent = message,
                 isOnline = EthernetAwareHttpFactory.isInternetAvailable(app),
                 networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app)
             )
@@ -294,11 +384,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             speakerVerifier = speakerVerifier,
             onPartialResult = { partial ->
                 viewModelScope.launch(Dispatchers.Main) {
-                    runtimeState.update { it.copy(partialTranscript = partial) }
+                    if (WakePhraseMatcher.isSleepPhrase(partial)) {
+                        handleSleepPhraseTriggered(speakGoodbye = true)
+                    } else {
+                        runtimeState.update { it.copy(partialTranscript = partial) }
+                    }
                 }
             },
             onFinalResult = { transcript ->
                 viewModelScope.launch(Dispatchers.Main) {
+                    if (WakePhraseMatcher.isSleepPhrase(transcript)) {
+                        handleSleepPhraseTriggered(speakGoodbye = true)
+                        return@launch
+                    }
                     runtimeState.update {
                         it.copy(
                             partialTranscript = "",
@@ -317,48 +415,92 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onVerificationRejected = {
                 viewModelScope.launch(Dispatchers.Main) {
                     val lastScore = speakerVerifier.state.value.lastSimilarityScore
-                    if (lastScore != null) {
-                        appendDiagnostic(String.format(Locale.US, "Voice ignored (%.2f)", lastScore))
+                    val note = if (lastScore != null) {
+                        String.format(Locale.US, "Voice ignored (%.2f)", lastScore)
+                    } else {
+                        "Voice ignored (not recognized)"
                     }
+                    appendDiagnostic(note)
+                    val shouldResumeStandby = uiState.value.wakeWordEnabled
                     runtimeState.update {
                         it.copy(
                             partialTranscript = "",
                             audioAmplitude = 0f,
-                            voiceState = VoiceSessionState.IDLE
+                            voiceState = VoiceSessionState.IDLE,
+                            isHandsFreeSession = false,
+                            lastRecognitionEvent = note
                         )
+                    }
+                    if (shouldResumeStandby) {
+                        delay(350)
+                        startWakeWordStandbyIfAllowed()
                     }
                 }
             },
             onRmsChanged = { amp ->
-            viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update { it.copy(audioAmplitude = amp) }
-            }
-        },
-        onRecognitionError = { message ->
-            viewModelScope.launch(Dispatchers.Main) {
-                appendDiagnostic("Speech error: $message")
-                runtimeState.update {
-                    it.copy(
-                        voiceState = VoiceSessionState.IDLE,
-                        partialTranscript = "",
-                        audioAmplitude = 0f,
-                        errorMessage = message
-                    )
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update { it.copy(audioAmplitude = amp) }
                 }
-            }
-        },
-        onSpeakingStateChanged = { speaking ->
-            viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update { state ->
-                    val nextVoiceState = when {
-                        speaking -> VoiceSessionState.SPEAKING
-                        state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
-                        else -> state.voiceState
+            },
+            onRecognitionError = { message ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic("Speech error: $message")
+                    val wasHandsFree = runtimeState.value.isHandsFreeSession
+                    runtimeState.update {
+                        it.copy(
+                            voiceState = VoiceSessionState.IDLE,
+                            partialTranscript = "",
+                            audioAmplitude = 0f,
+                            isHandsFreeSession = false,
+                            errorMessage = if (wasHandsFree) null else message
+                        )
                     }
-                    state.copy(voiceState = nextVoiceState)
+                    if (uiState.value.wakeWordEnabled) {
+                        delay(450)
+                        startWakeWordStandbyIfAllowed()
+                    }
+                }
+            },
+            onSpeakingStateChanged = { speaking ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update { state ->
+                        val nextVoiceState = when {
+                            speaking -> VoiceSessionState.SPEAKING
+                            state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
+                            else -> state.voiceState
+                        }
+                        state.copy(voiceState = nextVoiceState)
+                    }
+                    if (!speaking && resumeWakeAfterGoodbye) {
+                        resumeWakeAfterGoodbye = false
+                        delay(300)
+                        startWakeWordStandbyIfAllowed()
+                    } else if (!speaking &&
+                        runtimeState.value.isHandsFreeSession &&
+                        runtimeState.value.voiceState == VoiceSessionState.IDLE
+                    ) {
+                        // Continue hands-free conversation turn-by-turn until "Bye Jarvis"
+                        delay(320)
+                        if (runtimeState.value.isHandsFreeSession &&
+                            runtimeState.value.voiceState == VoiceSessionState.IDLE
+                        ) {
+                            startVoiceCapture()
+                        }
+                    } else if (!speaking &&
+                        uiState.value.wakeWordEnabled &&
+                        runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                        !runtimeState.value.isHandsFreeSession
+                    ) {
+                        delay(250)
+                        startWakeWordStandbyIfAllowed()
+                    }
+                }
+            },
+            onStatusEvent = { status ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic(status)
                 }
             }
-        }
         )
     }
 
@@ -367,10 +509,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speakerVerifier = speakerVerifier,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
+                LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
+                        isWakeWordStandby = false,
                         partialTranscript = "",
                         statusBanner = AppStrings.forLanguage(uiState.value.language).liveSessionActive,
                         errorMessage = null
@@ -380,13 +524,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onUserTranscriptPartial = { partial ->
             viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update { it.copy(partialTranscript = partial) }
+                if (WakePhraseMatcher.isSleepPhrase(partial)) {
+                    handleSleepPhraseTriggered(speakGoodbye = true)
+                } else {
+                    runtimeState.update { it.copy(partialTranscript = partial) }
+                }
             }
         },
         onUserTranscript = { transcript ->
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
                 runtimeState.update { it.copy(partialTranscript = "") }
+                if (WakePhraseMatcher.isSleepPhrase(transcript)) {
+                    handleSleepPhraseTriggered(speakGoodbye = true)
+                    return@launch
+                }
                 if (ChatCacheCommands.isClearCacheCommand(transcript)) {
                     clearChatCache(speakConfirmation = true, fromLiveVoice = true)
                     return@launch
@@ -410,13 +562,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onAssistantTurnComplete = { reply ->
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
-                repository.addMessage(
-                    role = "assistant",
-                    content = reply,
-                    providerId = AiProvider.GEMINI.id,
-                    modelName = state.activeModel,
-                    languageCode = state.language.code
-                )
+                val hasByeTag = reply.contains("[BYE_JARVIS]", ignoreCase = true)
+                val cleanReply = reply.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                if (cleanReply.isNotEmpty()) {
+                    repository.addMessage(
+                        role = "assistant",
+                        content = cleanReply,
+                        providerId = AiProvider.GEMINI.id,
+                        modelName = state.activeModel,
+                        languageCode = state.language.code
+                    )
+                }
+                if (hasByeTag) {
+                    delay(1200L)
+                    handleSleepPhraseTriggered(speakGoodbye = false)
+                }
             }
         },
         onAmplitudeChanged = { amp ->
@@ -431,8 +591,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         voiceState = VoiceSessionState.IDLE,
                         partialTranscript = "",
                         audioAmplitude = 0f,
-                        isCameraLiveActive = false
+                        isCameraLiveActive = false,
+                        isHandsFreeSession = false
                     )
+                }
+                if (uiState.value.wakeWordEnabled && !resumeWakeAfterGoodbye) {
+                    delay(350)
+                    startWakeWordStandbyIfAllowed()
                 }
             }
         },
@@ -496,6 +661,129 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setWakeWordEnabled(
+        enabled: Boolean,
+        hasAudioPermission: Boolean,
+        onRequestPermission: () -> Unit
+    ) {
+        if (enabled && !hasAudioPermission) {
+            pendingEnableWakeWordAfterPermission = true
+            onRequestPermission()
+            return
+        }
+        pendingEnableWakeWordAfterPermission = false
+        viewModelScope.launch {
+            prefsRepo.setWakeWordEnabled(enabled)
+        }
+        val lang = uiState.value.language
+        if (enabled) {
+            if (uiState.value.voiceState == VoiceSessionState.IDLE) {
+                startWakeWordStandbyIfAllowed(lang)
+            }
+        } else {
+            resumeWakeAfterGoodbye = false
+            wakeWordController.stopStandbyAndWait()
+            LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+            runtimeState.update {
+                it.copy(
+                    isWakeWordStandby = false,
+                    isHandsFreeSession = false,
+                    audioAmplitude = 0f
+                )
+            }
+        }
+    }
+
+    private fun startWakeWordStandbyIfAllowed(language: AppLanguage = uiState.value.language) {
+        if (!uiState.value.wakeWordEnabled && !pendingEnableWakeWordAfterPermission) return
+        if (!LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) return
+        if (runtimeState.value.voiceState != VoiceSessionState.IDLE) return
+
+        val strings = AppStrings.forLanguage(language)
+        LiveVoiceServiceBus.startIfPermitted(getApplication())
+        LiveVoiceServiceBus.updateWakeStandby(getApplication(), true)
+        runtimeState.update {
+            it.copy(
+                isWakeWordStandby = true,
+                liveStatusDetail = strings.wakeStandbyStatus
+            )
+        }
+        wakeWordController.startStandby(language)
+    }
+
+    private fun handleWakePhraseTriggered(phrase: String) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+        runtimeState.update {
+            it.copy(
+                isWakeWordStandby = false,
+                statusBanner = "${strings.wakeTriggeredBanner} (\"$phrase\")",
+                lastRecognitionEvent = "Wake word: \"$phrase\""
+            )
+        }
+        if (online && !state.hasActiveKey) {
+            runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+            voiceController.speak(strings.noKeySubtitle, state.language, state.selectedVoice)
+            return
+        }
+        runtimeState.update { it.copy(isHandsFreeSession = true) }
+        startVoiceCapture()
+    }
+
+    private fun handleSleepPhraseTriggered(speakGoodbye: Boolean) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        resumeWakeAfterGoodbye = state.wakeWordEnabled && speakGoodbye
+
+        activeSendJob?.cancel()
+        activeSendJob = null
+        liveVoiceController.stopSession(notifyEnded = false)
+        voiceController.stopListening()
+        LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
+        ScreenFrameBus.stopSharing(getApplication())
+        appendDiagnostic("Bye Jarvis -> conversation ended")
+
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.IDLE,
+                partialTranscript = "",
+                audioAmplitude = 0f,
+                streamingReply = "",
+                isCameraLiveActive = false,
+                isHandsFreeSession = false,
+                statusBanner = strings.byeTriggeredBanner,
+                lastRecognitionEvent = strings.byeTriggeredBanner
+            )
+        }
+
+        if (speakGoodbye) {
+            voiceController.speak(
+                text = strings.byeGoodbyeVoice,
+                language = state.language,
+                voice = state.selectedVoice,
+                flushExisting = true
+            )
+            // Fallback timer in case TTS on this device finishes silently or is unavailable
+            viewModelScope.launch {
+                delay(2400L)
+                if (resumeWakeAfterGoodbye &&
+                    runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                    uiState.value.wakeWordEnabled
+                ) {
+                    resumeWakeAfterGoodbye = false
+                    startWakeWordStandbyIfAllowed()
+                }
+            }
+        } else if (state.wakeWordEnabled) {
+            viewModelScope.launch {
+                delay(350L)
+                startWakeWordStandbyIfAllowed()
+            }
+        }
+    }
+
     fun onMicTapped(hasAudioPermission: Boolean, onRequestPermission: () -> Unit) {
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
@@ -503,18 +791,39 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         when (state.voiceState) {
             VoiceSessionState.LISTENING -> {
                 voiceController.stopListening()
-                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        audioAmplitude = 0f,
+                        isHandsFreeSession = false
+                    )
+                }
+                if (state.wakeWordEnabled) {
+                    viewModelScope.launch {
+                        delay(300)
+                        startWakeWordStandbyIfAllowed()
+                    }
+                }
                 return
             }
             VoiceSessionState.LIVE_CONNECTING,
             VoiceSessionState.LIVE_ACTIVE -> {
+                runtimeState.update { it.copy(isHandsFreeSession = false) }
                 liveVoiceController.stopSession(notifyEnded = true)
                 runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
                 return
             }
             VoiceSessionState.SPEAKING -> {
                 voiceController.stopSpeaking()
-                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
+                runtimeState.update {
+                    it.copy(voiceState = VoiceSessionState.IDLE, isHandsFreeSession = false)
+                }
+                if (state.wakeWordEnabled) {
+                    viewModelScope.launch {
+                        delay(300)
+                        startWakeWordStandbyIfAllowed()
+                    }
+                }
                 return
             }
             VoiceSessionState.THINKING -> {
@@ -525,8 +834,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         voiceState = VoiceSessionState.IDLE,
                         streamingReply = "",
-                        audioAmplitude = 0f
+                        audioAmplitude = 0f,
+                        isHandsFreeSession = false
                     )
+                }
+                if (state.wakeWordEnabled) {
+                    viewModelScope.launch {
+                        delay(300)
+                        startWakeWordStandbyIfAllowed()
+                    }
                 }
                 return
             }
@@ -547,10 +863,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        startVoiceCapture()
+        if (wakeWordController.isRunning() || state.isWakeWordStandby) {
+            LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+            runtimeState.update { it.copy(isWakeWordStandby = false, audioAmplitude = 0f) }
+            wakeWordController.stopStandbyAndWait {
+                startVoiceCapture()
+            }
+        } else {
+            startVoiceCapture()
+        }
     }
 
     fun onPermissionGrantedStartVoice() {
+        if (pendingEnableWakeWordAfterPermission) {
+            pendingEnableWakeWordAfterPermission = false
+            viewModelScope.launch {
+                prefsRepo.setWakeWordEnabled(true)
+                startWakeWordStandbyIfAllowed()
+            }
+            return
+        }
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
         if (!online || uiState.value.hasActiveKey) {
             startVoiceCapture()
@@ -558,6 +890,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onPermissionDenied() {
+        pendingEnableWakeWordAfterPermission = false
         val strings = AppStrings.forLanguage(uiState.value.language)
         runtimeState.update { it.copy(errorMessage = strings.micPermissionNeeded) }
     }
@@ -574,6 +907,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             hasGeminiKey = geminiKey.isNotBlank()
         ) && state.activeProvider == AiProvider.GEMINI
 
+        wakeWordController.stopStandbyAndWait()
+        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
         voiceController.stopSpeaking()
 
         if (useLiveVoice) {
@@ -582,6 +917,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LIVE_CONNECTING,
+                    isWakeWordStandby = false,
                     errorMessage = null,
                     statusBanner = strings.connectingLive
                 )
@@ -591,7 +927,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 notes = state.memoryNotes,
                 recentCrossProviderContext = state.chatMessages.takeLast(12)
             )
-            val sysPrompt = appendInstalledResourceContext(baseSysPrompt)
+            val wakeHint = if (state.wakeWordEnabled) {
+                "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
+            } else {
+                ""
+            }
+            val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint
             liveVoiceController.startSession(
                 apiKey = geminiKey,
                 preferredModel = state.activeModel,
@@ -608,6 +949,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LISTENING,
+                    isWakeWordStandby = false,
                     partialTranscript = "",
                     statusBanner = offlineBanner ?: it.statusBanner,
                     errorMessage = null
@@ -748,7 +1090,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     notes = allNotes
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt) +
-                    "\nIf the spoken audio asks to clear/clean cache (e.g. 'clear cache' or 'ক্যাশ ক্লিন করো'), respond starting with [CLEAR_CACHE]. " +
+                    "\nIf the spoken audio asks to end/stop the conversation (e.g. 'Bye Jarvis' or 'বাই জারভিস'), respond starting with [BYE_JARVIS]. " +
+                    "If the spoken audio asks to clear/clean cache (e.g. 'clear cache' or 'ক্যাশ ক্লিন করো'), respond starting with [CLEAR_CACHE]. " +
                     "If it asks to remember something (e.g. 'remember that' or 'মনে রাখো'), start with [REMEMBER: <fact>]."
 
                 val audioB64 = withContext(Dispatchers.Default) {
@@ -773,6 +1116,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         onSentenceReady = { sentence, isFirst ->
                             if (state.autoSpeakReplies &&
                                 !sentence.startsWith("[CLEAR_CACHE]") &&
+                                !sentence.startsWith("[BYE_JARVIS]") &&
                                 !sentence.startsWith("[REMEMBER:")
                             ) {
                                 spokeStreamingSentence.set(true)
@@ -792,6 +1136,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 result.fold(
                     onSuccess = { rawReply ->
                         var cleanReply = rawReply.trim()
+                        if (cleanReply.startsWith("[BYE_JARVIS]", ignoreCase = true) ||
+                            cleanReply.endsWith("[BYE_JARVIS]", ignoreCase = true)
+                        ) {
+                            handleSleepPhraseTriggered(speakGoodbye = true)
+                            return@fold
+                        }
                         if (cleanReply.startsWith("[CLEAR_CACHE]", ignoreCase = true)) {
                             clearChatCache(speakConfirmation = true, fromLiveVoice = false)
                             runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
@@ -1315,6 +1665,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pauseVoiceForEnrollment() {
         try {
+            wakeWordController.stopStandbyAndWait()
+            LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+        } catch (_: Exception) {
+        }
+        try {
             liveVoiceController.stopSession(notifyEnded = false)
         } catch (_: Exception) {
         }
@@ -1329,6 +1684,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         runtimeState.update {
             it.copy(
                 voiceState = VoiceSessionState.IDLE,
+                isWakeWordStandby = false,
+                isHandsFreeSession = false,
                 audioAmplitude = 0f,
                 partialTranscript = ""
             )
@@ -1503,6 +1860,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         LiveVoiceServiceBus.onStopLiveRequested = null
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
+        wakeWordController.release()
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()

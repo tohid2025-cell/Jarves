@@ -5,5 +5,6 @@
     <string name="live_voice_notification_title">Jarvis Live Voice</string>
     <string name="live_voice_notification_ready">Microphone ready for background Gemini Live</string>
     <string name="live_voice_notification_active">Gemini Live session active in background</string>
+    <string name="live_voice_notification_wake">Always-on mic: say "Hey Jarvis" to start, "Bye Jarvis" to stop</string>
     <string name="live_voice_notification_stop">Stop</string>
 </resources>

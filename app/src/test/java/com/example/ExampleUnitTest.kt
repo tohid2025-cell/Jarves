@@ -245,4 +245,20 @@ class ExampleUnitTest {
             1e-4f
         )
     }
+
+    @Test
+    fun wakeAndSleepPhraseMatcherSupportsEnglishAndBengali() {
+        assertTrue(com.example.voice.WakePhraseMatcher.isWakePhrase("Hey Jarvis"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isWakePhrase("হেই জারভিস"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isWakePhrase("হাই জারভেস"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isWakePhrase("Jarvis"))
+        assertTrue(!com.example.voice.WakePhraseMatcher.isWakePhrase("বাই জারভিস"))
+        assertTrue(!com.example.voice.WakePhraseMatcher.isWakePhrase("What is the weather?"))
+
+        assertTrue(com.example.voice.WakePhraseMatcher.isSleepPhrase("Bye Jarvis"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isSleepPhrase("goodbye jarvis!"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isSleepPhrase("বাই জারভিস"))
+        assertTrue(com.example.voice.WakePhraseMatcher.isSleepPhrase("বিদায় জারভেস।"))
+        assertTrue(!com.example.voice.WakePhraseMatcher.isSleepPhrase("hello how are you"))
+    }
 }

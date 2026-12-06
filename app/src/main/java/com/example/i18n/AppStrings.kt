@@ -171,7 +171,21 @@ data class JarvisStrings(
     val testVoiceResultRejected: String,
     val enrollmentTimeoutError: String,
     val enrollmentModelErrorPrefix: String,
-    val enrollmentMicErrorPrefix: String
+    val enrollmentMicErrorPrefix: String,
+    val wakeWordLabel: String,
+    val wakeWordDesc: String,
+    val wakeStandbyBadge: String,
+    val wakeStandbyStatus: String,
+    val wakeTriggeredBanner: String,
+    val byeTriggeredBanner: String,
+    val byeGoodbyeVoice: String,
+    val recognitionStatusTitle: String,
+    val recognitionMatchedLabel: String,
+    val recognitionRejectedLabel: String,
+    val recognitionWaitingLabel: String,
+    val recognitionGateOffLabel: String,
+    val recognitionModelMissingLabel: String,
+    val recognitionSignalLabel: String
 )
 
 object AppStrings {
@@ -344,7 +358,21 @@ object AppStrings {
         testVoiceResultRejected = "Score %.2f — below threshold %.2f (try speaking louder or lower slider)",
         enrollmentTimeoutError = "Timed out after 10 seconds while recording or loading the voice model. Please check the model and try again.",
         enrollmentModelErrorPrefix = "Model load/inference error: %s",
-        enrollmentMicErrorPrefix = "Recording error: %s"
+        enrollmentMicErrorPrefix = "Recording error: %s",
+        wakeWordLabel = "Hands-Free Wake (\"Hey Jarvis\")",
+        wakeWordDesc = "Always keeps mic listening softly: say \"Hey Jarvis\" to start talking, and \"Bye Jarvis\" to end.",
+        wakeStandbyBadge = "Standby • Say \"Hey Jarvis\"",
+        wakeStandbyStatus = "Standby active — say \"Hey Jarvis\" to start",
+        wakeTriggeredBanner = "Heard \"Hey Jarvis\" — starting conversation",
+        byeTriggeredBanner = "Heard \"Bye Jarvis\" — conversation ended",
+        byeGoodbyeVoice = "Goodbye! Say Hey Jarvis whenever you need me.",
+        recognitionStatusTitle = "Voice Recognition Monitor",
+        recognitionMatchedLabel = "Recognized your voice (%.2f ≥ %.2f)",
+        recognitionRejectedLabel = "Not recognized (%.2f < %.2f)",
+        recognitionWaitingLabel = "Waiting for voice check (threshold %.2f)",
+        recognitionGateOffLabel = "Voice Gate OFF — accepting all voices",
+        recognitionModelMissingLabel = "Only My Voice ON — voice model missing",
+        recognitionSignalLabel = "Mic Signal"
     )
 
     private val bengali = JarvisStrings(
@@ -516,7 +544,21 @@ object AppStrings {
         testVoiceResultRejected = "স্কোর %.2f — সীমা %.2f এর নিচে (কাছে থেকে স্পষ্ট বলুন বা থ্রেশহোল্ড কমান)",
         enrollmentTimeoutError = "১০ সেকেন্ডের মধ্যে রেকর্ডিং বা ভয়েস মডেল লোড শেষ হয়নি (টাইমআউট)। অনুগ্রহ করে মডেল যাচাই করে আবার চেষ্টা করুন।",
         enrollmentModelErrorPrefix = "মডেল লোড এরর: %s",
-        enrollmentMicErrorPrefix = "রেকর্ডিং এরর: %s"
+        enrollmentMicErrorPrefix = "রেকর্ডিং এরর: %s",
+        wakeWordLabel = "হ্যান্ডস-ফ্রি মোড (\"হেই জারভিস\" / \"বাই জারভিস\")",
+        wakeWordDesc = "মাইক্রোফোন সবসময় চালু রাখবে: \"Hey Jarvis\" / \"হেই জারভিস\" বললে কথা শুরু হবে এবং \"Bye Jarvis\" / \"বাই জারভিস\" বললে কথা শেষ হবে।",
+        wakeStandbyBadge = "স্ট্যান্ডবাই • বলুন \"Hey Jarvis\"",
+        wakeStandbyStatus = "স্ট্যান্ডবাই চালু — শুরু করতে বলুন \"Hey Jarvis\" বা \"হেই জারভিস\"",
+        wakeTriggeredBanner = "\"Hey Jarvis\" শোনা গেছে — কথা শুরু হচ্ছে",
+        byeTriggeredBanner = "\"Bye Jarvis\" শোনা গেছে — কথা শেষ হয়েছে",
+        byeGoodbyeVoice = "ঠিক আছে, বিদায়! আবার দরকার হলে হেই জারভিস বলুন।",
+        recognitionStatusTitle = "ভয়েস রেকগনিশন স্ট্যাটাস",
+        recognitionMatchedLabel = "আপনার ভয়েস চিনতে পেরেছে (স্কোর %.2f ≥ %.2f)",
+        recognitionRejectedLabel = "ভয়েস চিনতে পারেনি (স্কোর %.2f < %.2f)",
+        recognitionWaitingLabel = "ভয়েস যাচাইয়ের অপেক্ষায় (সীমা %.2f)",
+        recognitionGateOffLabel = "ভয়েস লক বন্ধ — সব ভয়েস গ্রহণ করছে",
+        recognitionModelMissingLabel = "ভয়েস লক চালু কিন্তু মডেল ডাউনলোড নেই",
+        recognitionSignalLabel = "মাইক সিগন্যাল"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {
