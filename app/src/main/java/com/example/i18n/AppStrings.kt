@@ -168,7 +168,10 @@ data class JarvisStrings(
     val testMyVoiceButton: String,
     val testingMyVoiceLabel: String,
     val testVoiceResultMatched: String,
-    val testVoiceResultRejected: String
+    val testVoiceResultRejected: String,
+    val enrollmentTimeoutError: String,
+    val enrollmentModelErrorPrefix: String,
+    val enrollmentMicErrorPrefix: String
 )
 
 object AppStrings {
@@ -338,7 +341,10 @@ object AppStrings {
         testMyVoiceButton = "Test My Voice Now (3s)",
         testingMyVoiceLabel = "Listening (3s)...",
         testVoiceResultMatched = "Matched! Score %.2f (threshold %.2f)",
-        testVoiceResultRejected = "Score %.2f — below threshold %.2f (try speaking louder or lower slider)"
+        testVoiceResultRejected = "Score %.2f — below threshold %.2f (try speaking louder or lower slider)",
+        enrollmentTimeoutError = "Timed out after 10 seconds while recording or loading the voice model. Please check the model and try again.",
+        enrollmentModelErrorPrefix = "Model load/inference error: %s",
+        enrollmentMicErrorPrefix = "Recording error: %s"
     )
 
     private val bengali = JarvisStrings(
@@ -507,7 +513,10 @@ object AppStrings {
         testMyVoiceButton = "এখনই আমার ভয়েস টেস্ট করুন (৩ সেকেন্ড)",
         testingMyVoiceLabel = "শুনছি (৩ সেকেন্ড)...",
         testVoiceResultMatched = "মিলেছে! স্কোর %.2f (সীমা %.2f)",
-        testVoiceResultRejected = "স্কোর %.2f — সীমা %.2f এর নিচে (কাছে থেকে স্পষ্ট বলুন বা থ্রেশহোল্ড কমান)"
+        testVoiceResultRejected = "স্কোর %.2f — সীমা %.2f এর নিচে (কাছে থেকে স্পষ্ট বলুন বা থ্রেশহোল্ড কমান)",
+        enrollmentTimeoutError = "১০ সেকেন্ডের মধ্যে রেকর্ডিং বা ভয়েস মডেল লোড শেষ হয়নি (টাইমআউট)। অনুগ্রহ করে মডেল যাচাই করে আবার চেষ্টা করুন।",
+        enrollmentModelErrorPrefix = "মডেল লোড এরর: %s",
+        enrollmentMicErrorPrefix = "রেকর্ডিং এরর: %s"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

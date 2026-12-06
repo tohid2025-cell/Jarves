@@ -1303,7 +1303,48 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun computeEnrollmentEmbedding(samples: FloatArray): Result<FloatArray> {
         return withContext(Dispatchers.Default) {
-            speakerVerifier.computePhraseEmbedding(samples)
+            try {
+                withTimeout(10_000L) {
+                    speakerVerifier.computePhraseEmbedding(samples)
+                }
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+    }
+
+    fun pauseVoiceForEnrollment() {
+        try {
+            liveVoiceController.stopSession(notifyEnded = false)
+        } catch (_: Exception) {
+        }
+        try {
+            voiceController.stopListening()
+        } catch (_: Exception) {
+        }
+        try {
+            voiceController.stopSpeaking()
+        } catch (_: Exception) {
+        }
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.IDLE,
+                audioAmplitude = 0f,
+                partialTranscript = ""
+            )
+        }
+    }
+
+    suspend fun preloadSpeakerModel(): Result<Unit> {
+        pauseVoiceForEnrollment()
+        return withContext(Dispatchers.Default) {
+            try {
+                withTimeout(10_000L) {
+                    speakerVerifier.preloadModel()
+                }
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
         }
     }
 
@@ -1347,7 +1388,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun testVoiceprintSample(samples: FloatArray): Result<Pair<Float, Boolean>> {
         return withContext(Dispatchers.Default) {
-            speakerVerifier.evaluateDetailed(samples)
+            try {
+                withTimeout(10_000L) {
+                    speakerVerifier.evaluateDetailed(samples)
+                }
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
         }
     }
 

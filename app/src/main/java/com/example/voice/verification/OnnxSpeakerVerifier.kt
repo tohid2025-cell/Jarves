@@ -112,6 +112,7 @@ class OnnxSpeakerVerifier(context: Context) {
             }
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(1)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             }
             env.createSession(file.absolutePath, options).use { session ->
                 if (session.inputInfo.isEmpty() || session.outputInfo.isEmpty()) {
@@ -122,7 +123,24 @@ class OnnxSpeakerVerifier(context: Context) {
         } catch (t: Throwable) {
             Result.failure(
                 IllegalStateException(
-                    t.message ?: "Unsupported or corrupted ONNX speaker model.",
+                    "ONNX validation failed: ${t.message ?: t.javaClass.simpleName}",
+                    t
+                )
+            )
+        }
+    }
+
+    fun warmupModel(): Result<Unit> {
+        return try {
+            val env = cachedEnvironment ?: OrtEnvironment.getEnvironment().also {
+                cachedEnvironment = it
+            }
+            getOrCreateSession(env)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(
+                IllegalStateException(
+                    t.message ?: "Failed to load speaker ONNX model (${t.javaClass.simpleName}).",
                     t
                 )
             )
@@ -215,9 +233,16 @@ class OnnxSpeakerVerifier(context: Context) {
 
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(2)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             }
-            val created = env.createSession(targetFile.absolutePath, options)
+            val created = try {
+                env.createSession(targetFile.absolutePath, options)
+            } catch (t: Throwable) {
+                throw IllegalStateException(
+                    "Model load failed (${targetFile.name}, ${targetFile.length() / 1024} KB): ${t.message ?: t.javaClass.simpleName}",
+                    t
+                )
+            }
             cachedModelPath = targetFile.absolutePath
             cachedSession = created
             return created

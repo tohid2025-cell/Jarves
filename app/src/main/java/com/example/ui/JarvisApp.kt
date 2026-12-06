@@ -308,12 +308,14 @@ fun JarvisApp(
                                 onClearChatCache = { viewModel.clearChatCache(speakConfirmation = true) },
                                 onToggleOnlyMyVoice = { enabled ->
                                     viewModel.setOnlyMyVoiceEnabled(enabled) {
+                                        viewModel.pauseVoiceForEnrollment()
                                         viewModel.refreshVoiceprintStatus()
                                         navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
                                     }
                                 },
                                 onUpdateSpeakerThreshold = viewModel::setSpeakerSimilarityThreshold,
                                 onOpenEnrollment = {
+                                    viewModel.pauseVoiceForEnrollment()
                                     viewModel.refreshVoiceprintStatus()
                                     navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
                                 },
@@ -328,6 +330,7 @@ fun JarvisApp(
                         composable(JarvisRoutes.VOICE_ENROLLMENT) {
                             VoiceEnrollmentScreen(
                                 uiState = uiState,
+                                onPrepareEnrollment = viewModel::preloadSpeakerModel,
                                 onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,

@@ -81,10 +81,15 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.voice.verification.EnrollmentRecorder
 import com.example.voice.verification.SpeakerFeatureExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,6 +111,7 @@ private val ENROLLMENT_PHRASES_BN = listOf(
 @Composable
 fun VoiceEnrollmentScreen(
     uiState: JarvisUiState,
+    onPrepareEnrollment: suspend () -> Result<Unit> = { Result.success(Unit) },
     onComputePhraseEmbedding: suspend (FloatArray) -> Result<FloatArray>,
     onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
     onDeleteVoiceprint: () -> Unit,
@@ -128,8 +134,12 @@ fun VoiceEnrollmentScreen(
     }
 
     val recorder = remember { EnrollmentRecorder() }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) {
-        onDispose { recorder.release() }
+        onDispose {
+            activeJob?.cancel()
+            recorder.release()
+        }
     }
 
     var currentPhraseIdx by remember { mutableIntStateOf(0) }
@@ -162,88 +172,129 @@ fun VoiceEnrollmentScreen(
         }
     }
 
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            elapsedSeconds = 0
-            while (isRecording) {
-                delay(1000)
-                elapsedSeconds += 1
-                if (elapsedSeconds >= 6) {
-                    // Auto-stop at 6s per phrase (~16-20s total across 4 phrases)
-                    isRecording = false
-                    isProcessingPhrase = true
+    // Preload speaker model & pause any active mic capture immediately on entry
+    LaunchedEffect(verification.isModelPresent) {
+        if (verification.isModelPresent) {
+            val prepResult = try {
+                withTimeout(10_000L) {
+                    onPrepareEnrollment()
+                }
+            } catch (_: TimeoutCancellationException) {
+                Result.failure(IllegalStateException(strings.enrollmentTimeoutError))
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            prepResult.onFailure { err ->
+                enrollmentError = String.format(
+                    strings.enrollmentModelErrorPrefix,
+                    err.message ?: err.javaClass.simpleName
+                )
+            }
+        }
+    }
+
+    fun finishPhraseCapture() {
+        if (isProcessingPhrase) return
+        isRecording = false
+        isProcessingPhrase = true
+        enrollmentError = null
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                withTimeout(10_000L) {
                     val samples = withContext(Dispatchers.IO) {
                         recorder.stopAndExtractSamples()
                     }
                     micAmplitude = 0f
-                    if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2) {
-                        isProcessingPhrase = false
-                        enrollmentError = "Too quiet — please speak for 4–5 seconds clearly."
-                    } else {
-                        val embResult = withContext(Dispatchers.Default) {
-                            onComputePhraseEmbedding(samples)
-                        }
-                        isProcessingPhrase = false
-                        embResult.fold(
-                            onSuccess = { emb ->
-                                collectedEmbeddings.add(emb)
-                                enrollmentError = null
-                                if (currentPhraseIdx + 1 >= phrases.size) {
-                                    onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
-                                    collectedEmbeddings.clear()
-                                    currentPhraseIdx = 0
-                                    showEnrollFlow = false
-                                } else {
-                                    currentPhraseIdx += 1
-                                }
-                            },
-                            onFailure = { err ->
-                                enrollmentError = err.message ?: "Failed to extract voice embedding."
-                            }
+                    val recorderErr = recorder.getLastError()
+                    if (samples.isEmpty()) {
+                        enrollmentError = String.format(
+                            strings.enrollmentMicErrorPrefix,
+                            recorderErr ?: "No audio captured (check mic or speak closer)."
                         )
+                        return@withTimeout
                     }
+                    if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) {
+                        enrollmentError = String.format(
+                            strings.enrollmentMicErrorPrefix,
+                            recorderErr ?: "Too short (${samples.size * 1000 / SpeakerFeatureExtractor.SAMPLE_RATE_HZ} ms) — speak clearly for 3–5 seconds."
+                        )
+                        return@withTimeout
+                    }
+                    val embResult = withContext(Dispatchers.Default) {
+                        onComputePhraseEmbedding(samples)
+                    }
+                    embResult.fold(
+                        onSuccess = { emb ->
+                            collectedEmbeddings.add(emb)
+                            enrollmentError = null
+                            if (currentPhraseIdx + 1 >= phrases.size) {
+                                onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                                collectedEmbeddings.clear()
+                                currentPhraseIdx = 0
+                                showEnrollFlow = false
+                            } else {
+                                currentPhraseIdx += 1
+                            }
+                        },
+                        onFailure = { err ->
+                            enrollmentError = String.format(
+                                strings.enrollmentModelErrorPrefix,
+                                err.message ?: err.javaClass.simpleName
+                            )
+                        }
+                    )
                 }
+            } catch (_: TimeoutCancellationException) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                enrollmentError = strings.enrollmentTimeoutError
+            } catch (ce: CancellationException) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                throw ce
+            } catch (t: Throwable) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                enrollmentError = String.format(
+                    strings.enrollmentMicErrorPrefix,
+                    t.message ?: t.javaClass.simpleName
+                )
+            } finally {
+                isRecording = false
+                isProcessingPhrase = false
+                micAmplitude = 0f
             }
+        }
+    }
+
+    // Timer-only LaunchedEffect: delegates stop+embedding to finishPhraseCapture() on scope.launch
+    // so changing isRecording=false NEVER cancels the in-flight stop/ONNX coroutine!
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            elapsedSeconds = 0
+            while (elapsedSeconds < 5) {
+                delay(1000)
+                elapsedSeconds += 1
+            }
+            finishPhraseCapture()
         }
     }
 
     fun startOrStopPhrase() {
         if (isProcessingPhrase || isTestingVoice) return
+        if (!verification.isModelPresent) {
+            enrollmentError = String.format(
+                strings.enrollmentModelErrorPrefix,
+                strings.enrollmentMissingModelTitle
+            )
+            return
+        }
         if (isRecording) {
-            isRecording = false
-            isProcessingPhrase = true
-            scope.launch {
-                val samples = withContext(Dispatchers.IO) {
-                    recorder.stopAndExtractSamples()
-                }
-                micAmplitude = 0f
-                if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 2) {
-                    isProcessingPhrase = false
-                    enrollmentError = "Please speak for at least 3–5 seconds per phrase."
-                    return@launch
-                }
-                val embResult = withContext(Dispatchers.Default) {
-                    onComputePhraseEmbedding(samples)
-                }
-                isProcessingPhrase = false
-                embResult.fold(
-                    onSuccess = { emb ->
-                        collectedEmbeddings.add(emb)
-                        enrollmentError = null
-                        if (currentPhraseIdx + 1 >= phrases.size) {
-                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
-                            collectedEmbeddings.clear()
-                            currentPhraseIdx = 0
-                            showEnrollFlow = false
-                        } else {
-                            currentPhraseIdx += 1
-                        }
-                    },
-                    onFailure = { err ->
-                        enrollmentError = err.message ?: "Failed to extract voice embedding."
-                    }
-                )
-            }
+            finishPhraseCapture()
         } else {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -254,15 +305,48 @@ fun VoiceEnrollmentScreen(
                 return
             }
             enrollmentError = null
-            val started = recorder.startRecording(
-                onAmplitude = { amp -> micAmplitude = amp },
-                onError = { msg ->
+            activeJob?.cancel()
+            activeJob = scope.launch {
+                try {
+                    val started = withTimeout(10_000L) {
+                        withContext(Dispatchers.IO) {
+                            recorder.startRecording(
+                                onAmplitude = { amp -> micAmplitude = amp },
+                                onError = { msg ->
+                                    isRecording = false
+                                    isProcessingPhrase = false
+                                    enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
+                                }
+                            )
+                        }
+                    }
+                    if (started) {
+                        isRecording = true
+                    } else {
+                        isRecording = false
+                        isProcessingPhrase = false
+                        if (enrollmentError == null) {
+                            enrollmentError = String.format(
+                                strings.enrollmentMicErrorPrefix,
+                                recorder.getLastError() ?: "Could not start microphone recording."
+                            )
+                        }
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        recorder.release()
+                    }
                     isRecording = false
-                    enrollmentError = msg
+                    isProcessingPhrase = false
+                    enrollmentError = strings.enrollmentTimeoutError
+                } catch (t: Throwable) {
+                    isRecording = false
+                    isProcessingPhrase = false
+                    enrollmentError = String.format(
+                        strings.enrollmentMicErrorPrefix,
+                        t.message ?: t.javaClass.simpleName
+                    )
                 }
-            )
-            if (started) {
-                isRecording = true
             }
         }
     }
@@ -279,50 +363,97 @@ fun VoiceEnrollmentScreen(
         }
         testResultText = null
         testResultMatched = null
-        val started = recorder.startRecording(
-            onAmplitude = { amp -> micAmplitude = amp },
-            onError = { msg ->
-                isTestingVoice = false
+        enrollmentError = null
+        isTestingVoice = true
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                val started = withContext(Dispatchers.IO) {
+                    recorder.startRecording(
+                        onAmplitude = { amp -> micAmplitude = amp },
+                        onError = { msg ->
+                            testResultMatched = false
+                            testResultText = msg
+                            enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
+                        }
+                    )
+                }
+                if (!started) {
+                    val errMsg = recorder.getLastError() ?: "Could not start microphone."
+                    testResultMatched = false
+                    testResultText = errMsg
+                    enrollmentError = String.format(strings.enrollmentMicErrorPrefix, errMsg)
+                    return@launch
+                }
+                delay(3200)
+                withTimeout(10_000L) {
+                    val samples = withContext(Dispatchers.IO) {
+                        recorder.stopAndExtractSamples()
+                    }
+                    micAmplitude = 0f
+                    if (samples.isEmpty()) {
+                        val errMsg = recorder.getLastError() ?: "No audio captured."
+                        testResultMatched = false
+                        testResultText = errMsg
+                        enrollmentError = String.format(strings.enrollmentMicErrorPrefix, errMsg)
+                        return@withTimeout
+                    }
+                    val res = withContext(Dispatchers.Default) {
+                        onTestMyVoice(samples)
+                    }
+                    res.fold(
+                        onSuccess = { (score, accepted) ->
+                            testResultMatched = accepted
+                            testResultText = if (accepted) {
+                                String.format(
+                                    Locale.US,
+                                    strings.testVoiceResultMatched,
+                                    score,
+                                    verification.threshold
+                                )
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    strings.testVoiceResultRejected,
+                                    score,
+                                    verification.threshold
+                                )
+                            }
+                        },
+                        onFailure = { err ->
+                            val msg = String.format(
+                                strings.enrollmentModelErrorPrefix,
+                                err.message ?: err.javaClass.simpleName
+                            )
+                            testResultMatched = false
+                            testResultText = msg
+                            enrollmentError = msg
+                        }
+                    )
+                }
+            } catch (_: TimeoutCancellationException) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                testResultMatched = false
+                testResultText = strings.enrollmentTimeoutError
+                enrollmentError = strings.enrollmentTimeoutError
+            } catch (ce: CancellationException) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                throw ce
+            } catch (t: Throwable) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    recorder.release()
+                }
+                val msg = t.message ?: t.javaClass.simpleName
                 testResultMatched = false
                 testResultText = msg
-            }
-        )
-        if (started) {
-            isTestingVoice = true
-            scope.launch {
-                delay(3200)
-                val samples = withContext(Dispatchers.IO) {
-                    recorder.stopAndExtractSamples()
-                }
-                micAmplitude = 0f
-                val res = withContext(Dispatchers.Default) {
-                    onTestMyVoice(samples)
-                }
+                enrollmentError = msg
+            } finally {
                 isTestingVoice = false
-                res.fold(
-                    onSuccess = { (score, accepted) ->
-                        testResultMatched = accepted
-                        testResultText = if (accepted) {
-                            String.format(
-                                Locale.US,
-                                strings.testVoiceResultMatched,
-                                score,
-                                verification.threshold
-                            )
-                        } else {
-                            String.format(
-                                Locale.US,
-                                strings.testVoiceResultRejected,
-                                score,
-                                verification.threshold
-                            )
-                        }
-                    },
-                    onFailure = { err ->
-                        testResultMatched = false
-                        testResultText = err.message ?: "Voice test failed."
-                    }
-                )
+                micAmplitude = 0f
             }
         }
     }
@@ -568,6 +699,40 @@ fun VoiceEnrollmentScreen(
                 }
             }
 
+            // Visible top red error banner for ANY recording, ONNX model load, or timeout failure
+            val visibleTopError = enrollmentError
+                ?: verification.modelActionError
+                ?: uiState.errorMessage
+            if (!visibleTopError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = RoseAlert.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.2.dp, RoseAlert),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("enrollment_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = JarvisIcons.WarningAmber,
+                            contentDescription = null,
+                            tint = RoseAlert,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = visibleTopError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = RoseAlert
+                        )
+                    }
+                }
+            }
+
             // Voiceprint status + Re-enroll / Delete controls
             if (verification.hasVoiceprint) {
                 val enrolledDate = verification.enrolledAtMs?.let { ts ->
@@ -637,13 +802,16 @@ fun VoiceEnrollmentScreen(
                             }
                             OutlinedButton(
                                 onClick = {
+                                    activeJob?.cancel()
                                     recorder.release()
                                     isRecording = false
+                                    isProcessingPhrase = false
                                     isTestingVoice = false
                                     collectedEmbeddings.clear()
                                     currentPhraseIdx = 0
                                     testResultText = null
                                     testResultMatched = null
+                                    enrollmentError = null
                                     onDeleteVoiceprint()
                                     showEnrollFlow = true
                                 },
@@ -881,11 +1049,15 @@ fun VoiceEnrollmentScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = RoseAlert.copy(alpha = 0.16f),
-                                modifier = Modifier.fillMaxWidth()
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("enrollment_inline_error_text")
                             ) {
                                 Text(
                                     text = err,
                                     style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
                                     color = RoseAlert,
                                     modifier = Modifier.padding(12.dp)
                                 )

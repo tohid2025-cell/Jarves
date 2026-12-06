@@ -204,6 +204,21 @@ class SpeakerVerificationCoordinator(context: Context) {
         return verifier.computeEmbedding(samples)
     }
 
+    fun preloadModel(): Result<Unit> {
+        val res = verifier.warmupModel()
+        res.fold(
+            onSuccess = {
+                _state.update { it.copy(modelActionError = null) }
+            },
+            onFailure = { err ->
+                _state.update {
+                    it.copy(modelActionError = err.message ?: "Failed to load speaker ONNX model.")
+                }
+            }
+        )
+        return res
+    }
+
     fun saveEnrolledEmbeddings(embeddings: List<FloatArray>): Result<VoiceprintRecord> {
         val avg = SpeakerFeatureExtractor.averageEmbeddings(embeddings)
         if (avg.isEmpty()) {
