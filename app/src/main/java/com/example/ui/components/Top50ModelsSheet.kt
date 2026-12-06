@@ -22,13 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -317,7 +314,7 @@ fun Top50ModelsDialog(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Public,
+                                            imageVector = JarvisIcons.Public,
                                             contentDescription = null,
                                             tint = SkyAccent,
                                             modifier = Modifier.size(12.dp)
@@ -367,7 +364,7 @@ fun Top50ModelsDialog(
                                         .testTag("catalog_get_key_${item.rank}")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        imageVector = JarvisIcons.OpenInNew,
                                         contentDescription = strings.openKeyPageShort,
                                         tint = CyanPulse,
                                         modifier = Modifier.size(14.dp)
@@ -406,7 +403,7 @@ fun Top50ModelsDialog(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Key,
+                                    imageVector = JarvisIcons.Key,
                                     contentDescription = null,
                                     tint = CyanPulse,
                                     modifier = Modifier.size(16.dp)
@@ -453,7 +450,7 @@ fun Top50ModelsDialog(
                                         }
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.ContentPaste,
+                                            imageVector = JarvisIcons.ContentPaste,
                                             contentDescription = strings.pasteKey,
                                             tint = SkyAccent,
                                             modifier = Modifier.size(18.dp)

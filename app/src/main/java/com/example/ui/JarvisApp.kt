@@ -13,14 +13,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.MicNone
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -111,22 +106,22 @@ fun JarvisApp(
         NavDestinationItem(
             route = JarvisRoutes.TALK,
             label = strings.navTalk,
-            selectedIcon = Icons.Filled.Mic,
-            unselectedIcon = Icons.Outlined.MicNone,
+            selectedIcon = JarvisIcons.Mic,
+            unselectedIcon = JarvisIcons.MicNone,
             testTag = "nav_talk"
         ),
         NavDestinationItem(
             route = JarvisRoutes.MEMORY,
             label = strings.navMemory,
-            selectedIcon = Icons.Filled.Psychology,
-            unselectedIcon = Icons.Outlined.Psychology,
+            selectedIcon = JarvisIcons.Psychology,
+            unselectedIcon = JarvisIcons.Psychology,
             testTag = "nav_memory"
         ),
         NavDestinationItem(
             route = JarvisRoutes.GUIDE,
             label = strings.navGuide,
-            selectedIcon = Icons.Filled.HelpOutline,
-            unselectedIcon = Icons.Outlined.HelpOutline,
+            selectedIcon = JarvisIcons.HelpOutline,
+            unselectedIcon = JarvisIcons.HelpOutline,
             testTag = "nav_guide"
         ),
         NavDestinationItem(

@@ -23,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Settings
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -265,7 +265,7 @@ fun GuideScreen(
                         .testTag("guide_start_talking_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Mic,
+                        imageVector = JarvisIcons.Mic,
                         contentDescription = null,
                         tint = CyanPulse,
                         modifier = Modifier.size(18.dp)

@@ -26,20 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -349,7 +338,7 @@ fun SettingsScreen(
                         .testTag("open_official_key_page_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        imageVector = JarvisIcons.OpenInNew,
                         contentDescription = null,
                         tint = CyanPulse,
                         modifier = Modifier.size(18.dp)
@@ -394,7 +383,7 @@ fun SettingsScreen(
                                     .testTag("remove_key_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
+                                    imageVector = JarvisIcons.DeleteOutline,
                                     contentDescription = strings.clearKey,
                                     tint = RoseAlert
                                 )
@@ -421,7 +410,7 @@ fun SettingsScreen(
                             }
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                imageVector = JarvisIcons.OpenInNew,
                                 contentDescription = String.format(
                                     strings.getOfficialApiKey,
                                     activePlatform.websiteName
@@ -434,9 +423,9 @@ fun SettingsScreen(
                         IconButton(onClick = { showKeyPlaintext = !showKeyPlaintext }) {
                             Icon(
                                 imageVector = if (showKeyPlaintext) {
-                                    Icons.Filled.VisibilityOff
+                                    JarvisIcons.VisibilityOff
                                 } else {
-                                    Icons.Filled.Visibility
+                                    JarvisIcons.Visibility
                                 },
                                 contentDescription = "Toggle key visibility",
                                 tint = TextSecondary
@@ -479,7 +468,7 @@ fun SettingsScreen(
                             .testTag("paste_key_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.ContentPaste,
+                            imageVector = JarvisIcons.ContentPaste,
                             contentDescription = null,
                             tint = SkyAccent,
                             modifier = Modifier.size(18.dp)
@@ -863,7 +852,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Shield,
+                                imageVector = JarvisIcons.Shield,
                                 contentDescription = null,
                                 tint = EmeraldOk,
                                 modifier = Modifier.size(16.dp)
@@ -892,7 +881,7 @@ fun SettingsScreen(
                             .testTag("settings_download_onnx_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CloudDownload,
+                            imageVector = JarvisIcons.CloudDownload,
                             contentDescription = null,
                             tint = AmberWarn,
                             modifier = Modifier.size(18.dp)
@@ -925,7 +914,7 @@ fun SettingsScreen(
                         .testTag("open_voice_enrollment_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.RecordVoiceOver,
+                        imageVector = JarvisIcons.RecordVoiceOver,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1022,7 +1011,7 @@ fun SettingsScreen(
                         .testTag("settings_clear_cache_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteSweep,
+                        imageVector = JarvisIcons.DeleteSweep,
                         contentDescription = null,
                         tint = RoseAlert,
                         modifier = Modifier.size(18.dp)
@@ -1075,7 +1064,7 @@ fun SettingsScreen(
                         Text(strings.checkingUpdates)
                     } else {
                         Icon(
-                            imageVector = Icons.Filled.SystemUpdate,
+                            imageVector = JarvisIcons.SystemUpdate,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1121,7 +1110,7 @@ fun SettingsScreen(
                                         .testTag("download_update_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Download,
+                                        imageVector = JarvisIcons.Download,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1256,7 +1245,7 @@ fun SettingsScreen(
                     .testTag("settings_view_guide_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.HelpOutline,
+                    imageVector = JarvisIcons.HelpOutline,
                     contentDescription = null,
                     tint = CyanPulse
                 )

@@ -20,12 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sync
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -131,7 +128,7 @@ fun MemoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Sync,
+                        imageVector = JarvisIcons.Sync,
                         contentDescription = null,
                         tint = VioletAccent,
                         modifier = Modifier.size(20.dp)
@@ -258,7 +255,7 @@ fun MemoryScreen(
 
                 if (filteredNotes.isEmpty()) {
                     EmptyPlaceholderCard(
-                        icon = Icons.Filled.Psychology,
+                        icon = JarvisIcons.Psychology,
                         title = strings.emptyNotesTitle,
                         subtitle = strings.emptyNotesSubtitle,
                         modifier = Modifier.weight(1f)
@@ -295,7 +292,7 @@ fun MemoryScreen(
                             modifier = Modifier.testTag("clear_history_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.DeleteSweep,
+                                imageVector = JarvisIcons.DeleteSweep,
                                 contentDescription = null,
                                 tint = RoseAlert
                             )
@@ -307,7 +304,7 @@ fun MemoryScreen(
 
                 if (uiState.chatMessages.isEmpty()) {
                     EmptyPlaceholderCard(
-                        icon = Icons.Filled.Forum,
+                        icon = JarvisIcons.Forum,
                         title = strings.emptyHistoryTitle,
                         subtitle = strings.emptyHistorySubtitle,
                         modifier = Modifier.weight(1f)

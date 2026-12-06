@@ -29,16 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.WarningAmber
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -352,7 +345,7 @@ fun VoiceEnrollmentScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.WarningAmber,
+                                imageVector = JarvisIcons.WarningAmber,
                                 contentDescription = null,
                                 tint = AmberWarn
                             )
@@ -425,7 +418,7 @@ fun VoiceEnrollmentScreen(
                                 .testTag("download_onnx_model_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.CloudDownload,
+                                imageVector = JarvisIcons.CloudDownload,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -450,7 +443,7 @@ fun VoiceEnrollmentScreen(
                                 .testTag("import_onnx_model_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FolderOpen,
+                                imageVector = JarvisIcons.FolderOpen,
                                 contentDescription = null,
                                 tint = TextPrimary,
                                 modifier = Modifier.size(18.dp)
@@ -486,7 +479,7 @@ fun VoiceEnrollmentScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Shield,
+                                imageVector = JarvisIcons.Shield,
                                 contentDescription = null,
                                 tint = EmeraldOk,
                                 modifier = Modifier.size(18.dp)
@@ -595,7 +588,7 @@ fun VoiceEnrollmentScreen(
                                     .testTag("delete_voiceprint_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
+                                    imageVector = JarvisIcons.DeleteOutline,
                                     contentDescription = null,
                                     tint = RoseAlert,
                                     modifier = Modifier.size(18.dp)
@@ -714,13 +707,13 @@ fun VoiceEnrollmentScreen(
                                             modifier = Modifier.size(28.dp)
                                         )
                                         isRecording -> Icon(
-                                            imageVector = Icons.Filled.Stop,
+                                            imageVector = JarvisIcons.Stop,
                                             contentDescription = strings.enrollmentStopPhrase,
                                             tint = BgObsidian,
                                             modifier = Modifier.size(34.dp)
                                         )
                                         else -> Icon(
-                                            imageVector = Icons.Filled.Mic,
+                                            imageVector = JarvisIcons.Mic,
                                             contentDescription = strings.enrollmentRecordPhrase,
                                             tint = BgObsidian,
                                             modifier = Modifier.size(34.dp)
@@ -744,7 +737,7 @@ fun VoiceEnrollmentScreen(
                                 .testTag("enroll_action_button")
                         ) {
                             Icon(
-                                imageVector = if (isRecording) Icons.Filled.GraphicEq else Icons.Filled.Mic,
+                                imageVector = if (isRecording) JarvisIcons.GraphicEq else JarvisIcons.Mic,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )

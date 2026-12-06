@@ -46,29 +46,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.HelpOutline
-import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.StopScreenShare
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.filled.VolumeOff
+import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -293,7 +275,7 @@ fun TalkScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
+                            imageVector = JarvisIcons.AutoAwesome,
                             contentDescription = "Jarvis logo",
                             tint = BgObsidian,
                             modifier = Modifier.size(20.dp)
@@ -359,7 +341,7 @@ fun TalkScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
+                                imageVector = JarvisIcons.BookmarkAdd,
                                 contentDescription = strings.quickBookmarkTitle,
                                 tint = CyanPulse,
                                 modifier = Modifier.size(18.dp)
@@ -382,7 +364,7 @@ fun TalkScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Psychology,
+                                imageVector = JarvisIcons.Psychology,
                                 contentDescription = strings.navMemory,
                                 tint = VioletAccent,
                                 modifier = Modifier.size(16.dp)
@@ -436,7 +418,7 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
+                            imageVector = JarvisIcons.AutoAwesome,
                             contentDescription = strings.top50SectionTitle,
                             tint = CyanPulse,
                             modifier = Modifier.size(15.dp)
@@ -464,7 +446,7 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.RecordVoiceOver,
+                            imageVector = JarvisIcons.RecordVoiceOver,
                             contentDescription = strings.voiceStyleLabel,
                             tint = CyanPulse,
                             modifier = Modifier.size(15.dp)
@@ -683,7 +665,7 @@ fun TalkScreen(
                                 modifier = Modifier.testTag("home_update_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Download,
+                                    imageVector = JarvisIcons.Download,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -718,7 +700,7 @@ fun TalkScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.ScreenShare,
+                                imageVector = JarvisIcons.ScreenShare,
                                 contentDescription = null,
                                 tint = CyanPulse,
                                 modifier = Modifier.size(18.dp)
@@ -798,7 +780,7 @@ fun TalkScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Filled.Cameraswitch,
+                                        imageVector = JarvisIcons.Cameraswitch,
                                         contentDescription = "Switch camera",
                                         tint = TextPrimary,
                                         modifier = Modifier.size(20.dp)
@@ -846,7 +828,7 @@ fun TalkScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Key,
+                                imageVector = JarvisIcons.Key,
                                 contentDescription = null,
                                 tint = CyanPulse
                             )
@@ -904,7 +886,7 @@ fun TalkScreen(
                                     .testTag("talk_get_api_key_cta")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    imageVector = JarvisIcons.OpenInNew,
                                     contentDescription = null,
                                     tint = CyanPulse,
                                     modifier = Modifier.size(18.dp)
@@ -1102,9 +1084,9 @@ fun TalkScreen(
                             ) {
                                 Icon(
                                     imageVector = if (uiState.isCameraLiveActive) {
-                                        Icons.Filled.VideocamOff
+                                        JarvisIcons.VideocamOff
                                     } else {
-                                        Icons.Filled.Videocam
+                                        JarvisIcons.Videocam
                                     },
                                     contentDescription = strings.liveCameraLabel,
                                     tint = if (uiState.isCameraLiveActive) CyanPulse else TextSecondary,
@@ -1156,9 +1138,9 @@ fun TalkScreen(
                             ) {
                                 Icon(
                                     imageVector = if (uiState.isScreenSharing) {
-                                        Icons.Filled.StopScreenShare
+                                        JarvisIcons.StopScreenShare
                                     } else {
-                                        Icons.Filled.ScreenShare
+                                        JarvisIcons.ScreenShare
                                     },
                                     contentDescription = strings.liveScreenLabel,
                                     tint = if (uiState.isScreenSharing) CyanPulse else TextSecondary,
@@ -1192,7 +1174,7 @@ fun TalkScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    imageVector = JarvisIcons.AddPhotoAlternate,
                                     contentDescription = strings.attachPhotoDesc,
                                     tint = if (attachedImageBase64 != null) CyanPulse else TextSecondary,
                                     modifier = Modifier.size(18.dp)
@@ -1323,7 +1305,7 @@ fun TalkScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.Keyboard,
+                                    imageVector = JarvisIcons.Keyboard,
                                     contentDescription = strings.typeMessageHint,
                                     tint = if (showTextInput) CyanPulse else TextSecondary
                                 )
@@ -1359,7 +1341,7 @@ fun TalkScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Filled.VolumeOff,
+                                        imageVector = JarvisIcons.VolumeOff,
                                         contentDescription = strings.stopSpeaking,
                                         tint = RoseAlert
                                     )
@@ -1605,7 +1587,7 @@ private fun BigVoiceMicOrb(
                     VoiceSessionState.LISTENING,
                     VoiceSessionState.LIVE_ACTIVE -> {
                         Icon(
-                            imageVector = Icons.Filled.Stop,
+                            imageVector = JarvisIcons.Stop,
                             contentDescription = contentDescription,
                             tint = BgObsidian,
                             modifier = Modifier.size(40.dp)
@@ -1613,7 +1595,7 @@ private fun BigVoiceMicOrb(
                     }
                     VoiceSessionState.SPEAKING -> {
                         Icon(
-                            imageVector = Icons.Filled.GraphicEq,
+                            imageVector = JarvisIcons.GraphicEq,
                             contentDescription = contentDescription,
                             tint = BgObsidian,
                             modifier = Modifier.size(40.dp)
@@ -1621,7 +1603,7 @@ private fun BigVoiceMicOrb(
                     }
                     VoiceSessionState.IDLE -> {
                         Icon(
-                            imageVector = Icons.Filled.Mic,
+                            imageVector = JarvisIcons.Mic,
                             contentDescription = contentDescription,
                             tint = BgObsidian,
                             modifier = Modifier.size(42.dp)
