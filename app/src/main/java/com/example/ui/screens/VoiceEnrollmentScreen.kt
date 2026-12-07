@@ -137,6 +137,7 @@ fun VoiceEnrollmentScreen(
     onComputePhraseEmbedding: suspend (FloatArray) -> Result<FloatArray>,
     onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
     onDeleteVoiceprint: () -> Unit,
+    onResetLearnedVoiceprint: () -> Unit = {},
     onDownloadModel: () -> Unit,
     onImportModel: (Uri) -> Unit,
     onOpenResourceManager: () -> Unit = {},
@@ -924,6 +925,30 @@ fun VoiceEnrollmentScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary
                             )
+                        }
+                        Text(
+                            text = String.format(strings.adaptationCountLabel, verification.adaptationCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SkyAccent,
+                            modifier = Modifier.testTag("enrollment_adaptation_count_text")
+                        )
+                        if (verification.isDriftLocked) {
+                            Text(
+                                text = strings.driftLockedWarning,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberWarn
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onResetLearnedVoiceprint,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .testTag("enrollment_reset_learned_voiceprint_button")
+                        ) {
+                            Text(strings.resetLearnedVoiceprintButton, color = AmberWarn)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

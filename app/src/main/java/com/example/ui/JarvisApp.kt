@@ -50,6 +50,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.i18n.AppStrings
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.MemoryScreen
+import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.ResourceManagerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
@@ -68,6 +69,7 @@ object JarvisRoutes {
     const val SETTINGS = "settings"
     const val VOICE_ENROLLMENT = "voice_enrollment"
     const val RESOURCE_MANAGER = "resource_manager"
+    const val PHONE_CONTROL = "phone_control"
 }
 
 private data class NavDestinationItem(
@@ -279,6 +281,7 @@ fun JarvisApp(
                                 onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
+                                onResumeEnsureWakeWord = viewModel::ensureWakeWordOnLaunchIfPermitted,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -339,6 +342,11 @@ fun JarvisApp(
                                 onDeleteResourcePack = viewModel::deleteResourcePack,
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
+                                onOpenPhoneControl = {
+                                    viewModel.refreshAccessibilityLockStatus()
+                                    navController.navigate(JarvisRoutes.PHONE_CONTROL)
+                                },
+                                onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )
@@ -352,6 +360,7 @@ fun JarvisApp(
                                 onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
+                                onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
                                 onDownloadModel = viewModel::downloadSpeakerModel,
                                 onImportModel = viewModel::importSpeakerModel,
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
@@ -368,6 +377,21 @@ fun JarvisApp(
                                 onPauseDownload = viewModel::pauseResourceDownload,
                                 onImportPack = viewModel::importResourcePack,
                                 onDeletePack = viewModel::deleteResourcePack,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(JarvisRoutes.PHONE_CONTROL) {
+                            PhoneControlScreen(
+                                uiState = uiState,
+                                onToggleCalls = viewModel::setPhoneCallsEnabled,
+                                onToggleContacts = viewModel::setPhoneContactsEnabled,
+                                onToggleAlarms = viewModel::setPhoneAlarmsEnabled,
+                                onToggleCalendar = viewModel::setPhoneCalendarEnabled,
+                                onToggleNavigation = viewModel::setPhoneNavigationEnabled,
+                                onToggleLockScreen = viewModel::setPhoneLockEnabled,
+                                onToggleOpenApps = viewModel::setPhoneOpenAppsEnabled,
+                                onRefreshAccessibilityStatus = viewModel::refreshAccessibilityLockStatus,
+                                onOpenAccessibilitySettings = viewModel::openAccessibilityLockSettings,
                                 onBack = { navController.popBackStack() }
                             )
                         }

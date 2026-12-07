@@ -15,6 +15,7 @@ import com.example.data.local.JarvisDatabase
 import com.example.data.local.JarvisPreferencesSnapshot
 import com.example.data.local.JarvisRepository
 import com.example.data.local.MemoryNoteEntity
+import com.example.data.local.PhoneControlPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
@@ -33,6 +34,12 @@ import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
+import com.example.phone.ContactEntry
+import com.example.phone.JarvisLockAccessibilityService
+import com.example.phone.PhoneAction
+import com.example.phone.PhoneActionExecutor
+import com.example.phone.PhoneActionOutcome
+import com.example.phone.PhoneCommandParser
 import com.example.vision.ScreenFrameBus
 import com.example.voice.BengaliCommandDictionary
 import com.example.voice.LiveVoiceController
@@ -41,6 +48,7 @@ import com.example.voice.MicOwnershipManager
 import com.example.voice.VoiceController
 import com.example.voice.WakePhraseMatcher
 import com.example.voice.WakeWordController
+import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.CancellationException
@@ -107,7 +115,10 @@ data class JarvisUiState(
     val lastHeardMatched: Boolean? = null,
     val isStrangerRejected: Boolean = false,
     val strangerRejectedSeq: Int = 0,
-    val isLiveSpeaking: Boolean = false
+    val isLiveSpeaking: Boolean = false,
+    val phoneControl: PhoneControlPreferences = PhoneControlPreferences(),
+    val isAccessibilityLockEnabled: Boolean = false,
+    val pendingDisambiguationContacts: List<ContactEntry> = emptyList()
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -145,6 +156,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val updateChecker = AppUpdateChecker(application)
     private val speakerVerifier = SpeakerVerificationCoordinator(application)
     private val resourceManager = AppResourceManager(application, speakerVerifier)
+    private val phoneActionExecutor = PhoneActionExecutor(application)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeSendJob: Job? = null
     private var voiceStartupWatchdogJob: Job? = null
@@ -154,6 +166,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     @Volatile
     private var micSignalObservedInTurn: Boolean = false
+
+    @Volatile
+    private var latestPrefsSnapshot: JarvisPreferencesSnapshot = JarvisPreferencesSnapshot()
+
+    @Volatile
+    private var lastWakeCapturedSamples: FloatArray? = null
 
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
@@ -185,7 +203,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isStrangerRejected: Boolean = false,
         val strangerRejectedSeq: Int = 0,
         val isLiveSpeaking: Boolean = false,
-        val missingResourcePrompt: ResourcePackUiItem? = null
+        val missingResourcePrompt: ResourcePackUiItem? = null,
+        val isAccessibilityLockEnabled: Boolean = false,
+        val pendingDisambiguationContacts: List<ContactEntry> = emptyList()
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -257,7 +277,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             lastHeardMatched = runtime.lastHeardMatched,
             isStrangerRejected = runtime.isStrangerRejected,
             strangerRejectedSeq = runtime.strangerRejectedSeq,
-            isLiveSpeaking = runtime.isLiveSpeaking
+            isLiveSpeaking = runtime.isLiveSpeaking,
+            phoneControl = prefs.phoneControl,
+            isAccessibilityLockEnabled = runtime.isAccessibilityLockEnabled,
+            pendingDisambiguationContacts = runtime.pendingDisambiguationContacts
         )
     }.stateIn(
         scope = viewModelScope,
@@ -279,6 +302,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         WakeWordController(
             context = application,
             speakerVerifier = speakerVerifier,
+            isAssistantSpeakingProvider = {
+                voiceController.isSpeaking() || runtimeState.value.isLiveSpeaking
+            },
             onWakeDetected = { phrase ->
                 viewModelScope.launch(Dispatchers.Main) {
                     handleWakePhraseTriggered(phrase)
@@ -305,9 +331,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     appendDiagnostic(note)
                 }
             },
-            onHeardTranscript = { transcript, verifiedAccepted, _ ->
+            onHeardTranscript = { transcript, verifiedAccepted, score, capturedSamples ->
+                lastWakeCapturedSamples = capturedSamples
                 viewModelScope.launch(Dispatchers.Main) {
                     recordHeardPhrase(transcript, verifiedAccepted)
+                    if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
+                        PhoneCommandParser.parse(transcript) != null
+                    ) {
+                        if (BengaliCommandDictionary.classifyCommand(transcript) !=
+                            BengaliCommandDictionary.CommandKind.WAKE_HEY_JARVIS
+                        ) {
+                            tryExecuteVerifiedPhoneCommand(
+                                transcript = transcript,
+                                audioSamples = capturedSamples,
+                                alreadyVerifiedScore = score,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = false
+                            )
+                        }
+                    }
                 }
             },
             onStrangerRejected = { score, threshold ->
@@ -357,6 +399,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         ScreenFrameBus.onFrameCaptured = { bytes ->
             liveVoiceController.sendImageFrame(bytes)
         }
+        // Preload speaker ONNX model early in background so first verification is instantaneous
+        viewModelScope.launch(Dispatchers.Default) {
+            if (speakerVerifier.state.value.isModelPresent) {
+                speakerVerifier.preloadModel()
+            }
+        }
+        refreshAccessibilityLockStatus()
         LiveVoiceServiceBus.onStopLiveRequested = {
             viewModelScope.launch(Dispatchers.Main) {
                 prefsRepo.setWakeWordEnabled(false)
@@ -369,6 +418,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             prefsRepo.preferencesFlow.collect { prefs ->
+                latestPrefsSnapshot = prefs
                 if (prefs.wakeWordEnabled) {
                     val runtime = runtimeState.value
                     if (!isEnrollmentActive &&
@@ -378,7 +428,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         !resumeWakeAfterGoodbye &&
                         !wakeWordController.isRunning()
                     ) {
-                        startWakeWordStandbyIfAllowed(prefs.language)
+                        startWakeWordStandbyIfAllowed(
+                            language = prefs.language,
+                            wakeEnabledOverride = true
+                        )
                     }
                 } else if (wakeWordController.isRunning() || runtimeState.value.isWakeWordStandby) {
                     wakeWordController.stopStandbyAndWait()
@@ -471,6 +524,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     micSignalObservedInTurn = true
                     voiceStartupWatchdogJob?.cancel()
                     val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(transcript)
+                    val capturedSamples = voiceController.getLastCapturedSamples()
                     val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                     recordHeardPhrase(normalized, verifiedInTurn)
 
@@ -512,6 +566,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             return@launch
                         }
                         else -> Unit
+                    }
+
+                    if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
+                        PhoneCommandParser.parse(normalized) != null
+                    ) {
+                        runtimeState.update {
+                            it.copy(
+                                partialTranscript = "",
+                                audioAmplitude = 0f,
+                                voiceState = VoiceSessionState.IDLE
+                            )
+                        }
+                        tryExecuteVerifiedPhoneCommand(
+                            transcript = normalized,
+                            audioSamples = capturedSamples,
+                            alreadyVerifiedScore = if (verifiedInTurn == true) {
+                                speakerVerifier.state.value.lastSimilarityScore
+                            } else {
+                                null
+                            },
+                            fromLiveVoice = false,
+                            fromTapSpeechRecognizer = verifiedInTurn != true
+                        )
+                        return@launch
                     }
 
                     runtimeState.update {
@@ -633,7 +711,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private val liveVoiceController = LiveVoiceController(
+    private val liveVoiceController: LiveVoiceController = LiveVoiceController(
         context = application,
         speakerVerifier = speakerVerifier,
         onSetupReady = {
@@ -697,6 +775,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         return@launch
                     }
                     else -> Unit
+                }
+
+                if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
+                    PhoneCommandParser.parse(transcript) != null
+                ) {
+                    val liveSamples = liveVoiceController.consumeRecentAudioSamplesSnapshot()
+                    val verifiedScore = if (verifiedInTurn == true) {
+                        liveVoiceController.lastVerifiedScore()
+                    } else {
+                        null
+                    }
+                    tryExecuteVerifiedPhoneCommand(
+                        transcript = transcript,
+                        audioSamples = liveSamples,
+                        alreadyVerifiedScore = verifiedScore,
+                        fromLiveVoice = true,
+                        fromTapSpeechRecognizer = false
+                    )
+                    return@launch
                 }
 
                 val extracted = repository.extractMemoryNoteIfPresent(transcript)
@@ -882,19 +979,52 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun startWakeWordStandbyIfAllowed(language: AppLanguage = uiState.value.language) {
+    fun ensureWakeWordOnLaunchIfPermitted() {
+        refreshAccessibilityLockStatus()
         if (isEnrollmentActive) return
-        if (!uiState.value.wakeWordEnabled && !pendingEnableWakeWordAfterPermission) return
-        if (!LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) return
+        val prefs = latestPrefsSnapshot
+        val wakeEnabled = prefs.wakeWordEnabled || uiState.value.wakeWordEnabled
+        if (!wakeEnabled) return
+        val strings = AppStrings.forLanguage(prefs.language)
+        if (!LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) {
+            runtimeState.update {
+                it.copy(errorMessage = strings.micPermissionNeeded)
+            }
+            return
+        }
+        if (runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+            !runtimeState.value.isHandsFreeSession &&
+            !wakeWordController.isRunning()
+        ) {
+            startWakeWordStandbyIfAllowed(
+                language = prefs.language,
+                wakeEnabledOverride = true
+            )
+        }
+    }
+
+    private fun startWakeWordStandbyIfAllowed(
+        language: AppLanguage = uiState.value.language,
+        wakeEnabledOverride: Boolean? = null
+    ) {
+        if (isEnrollmentActive) return
+        val wakeEnabled = wakeEnabledOverride ?: (latestPrefsSnapshot.wakeWordEnabled || uiState.value.wakeWordEnabled)
+        if (!wakeEnabled && !pendingEnableWakeWordAfterPermission) return
+        val strings = AppStrings.forLanguage(language)
+        if (!LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) {
+            runtimeState.update { it.copy(errorMessage = strings.micPermissionNeeded) }
+            return
+        }
         if (runtimeState.value.voiceState != VoiceSessionState.IDLE) return
 
-        val strings = AppStrings.forLanguage(language)
         LiveVoiceServiceBus.startIfPermitted(getApplication())
         LiveVoiceServiceBus.updateWakeStandby(getApplication(), true)
         runtimeState.update {
             it.copy(
                 isWakeWordStandby = true,
-                liveStatusDetail = strings.wakeStandbyStatus
+                isStrangerRejected = false,
+                liveStatusDetail = strings.wakeStandbyStatus,
+                lastRecognitionEvent = strings.wakeStandbyStatus
             )
         }
         wakeWordController.startStandby(language)
@@ -904,13 +1034,32 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (isEnrollmentActive) return
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
+
+        // If user said "হেই জারভিস <ফোন কমান্ড>" directly, execute that phone action immediately
+        val remainder = stripWakeHeader(phrase)
+        if (remainder.isNotEmpty() &&
+            (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
+                PhoneCommandParser.parse(remainder) != null)
+        ) {
+            tryExecuteVerifiedPhoneCommand(
+                transcript = remainder,
+                audioSamples = lastWakeCapturedSamples,
+                alreadyVerifiedScore = speakerVerifier.state.value.lastSimilarityScore,
+                fromLiveVoice = false,
+                fromTapSpeechRecognizer = false
+            )
+            return
+        }
+
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        LiveVoiceServiceBus.bringAppToFrontOnWake(getApplication())
         LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
         runtimeState.update {
             it.copy(
                 isWakeWordStandby = false,
+                isStrangerRejected = false,
                 statusBanner = "${strings.wakeTriggeredBanner} (\"$phrase\")",
-                lastRecognitionEvent = "Wake word: \"$phrase\"",
+                lastRecognitionEvent = "${strings.wakeTriggeredBanner} (\"$phrase\")",
                 errorMessage = null
             )
         }
@@ -921,6 +1070,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         runtimeState.update { it.copy(isHandsFreeSession = true) }
         startVoiceCapture()
+    }
+
+    private fun stripWakeHeader(phrase: String): String {
+        var cleaned = phrase.trim()
+        val prefixes = listOf(
+            "হেই জারভিস", "হে জারভিস", "হ্যালো জারভিস", "হাই জারভিস",
+            "হেই সার্ভিস", "হে সার্ভিস", "হ্যালো সার্ভিস",
+            "হেই জারভিজ", "হেই যারভিস", "হেই জার্ভিজ", "হেই চারভিস", "হেই জারবিস", "হেই জার্বিস",
+            "জারভিস", "hey jarvis", "hi jarvis", "hello jarvis", "hey service", "jarvis"
+        )
+        for (p in prefixes) {
+            if (cleaned.startsWith(p, ignoreCase = true)) {
+                cleaned = cleaned.substring(p.length).trim(' ', ',', '।', ':', '-')
+                break
+            }
+        }
+        return cleaned
     }
 
     private fun handleSleepPhraseTriggered(speakGoodbye: Boolean) {
@@ -1342,6 +1508,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     "If the spoken audio asks to clear/clean cache (e.g. 'clear cache' or 'ক্যাশ ক্লিন করো'), respond starting with [CLEAR_CACHE]. " +
                     "If the spoken audio asks to enable Only My Voice (e.g. 'শুধু আমার কথায় উত্তর দাও' or 'only respond to my voice'), respond ONLY with [ENABLE_ONLY_MY_VOICE]. " +
                     "If the spoken audio asks to allow all voices (e.g. 'সবার কথায় উত্তর দাও' or 'respond to everyone'), respond ONLY with [DISABLE_ONLY_MY_VOICE]. " +
+                    "If the user asks a phone control action, respond ONLY with one exact tag: [PHONE_CMD: CALL|<name_or_number>], [PHONE_CMD: ANSWER_CALL], [PHONE_CMD: END_CALL], [PHONE_CMD: SPEAKER|ON], [PHONE_CMD: SPEAKER|OFF], [PHONE_CMD: TIMER|<seconds>], [PHONE_CMD: ALARM|<HH:MM>], [PHONE_CMD: DISMISS_ALARM], [PHONE_CMD: EVENTS_TODAY], [PHONE_CMD: NAV|<destination>], [PHONE_CMD: LOCK_SCREEN], or [PHONE_CMD: OPEN|<app_name>]. " +
                     "If it asks to remember something (e.g. 'remember that' or 'মনে রাখো'), start with [REMEMBER: <fact>]."
 
                 val audioB64 = withContext(Dispatchers.Default) {
@@ -1369,6 +1536,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                 !sentence.startsWith("[BYE_JARVIS]") &&
                                 !sentence.startsWith("[ENABLE_ONLY_MY_VOICE]") &&
                                 !sentence.startsWith("[DISABLE_ONLY_MY_VOICE]") &&
+                                !sentence.startsWith("[PHONE_CMD:") &&
                                 !sentence.startsWith("[REMEMBER:")
                             ) {
                                 spokeStreamingSentence.set(true)
@@ -1412,6 +1580,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             handleVoiceLockCommand(
                                 enable = false,
                                 alreadyVerified = true,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = false
+                            )
+                            return@fold
+                        }
+                        parsePhoneCmdTag(cleanReply)?.let { taggedAction ->
+                            runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                            tryExecuteVerifiedPhoneActionDirectly(
+                                action = taggedAction,
+                                audioSamples = voiceController.getLastCapturedSamples(),
+                                alreadyVerifiedScore = speakerVerifier.state.value.lastSimilarityScore,
                                 fromLiveVoice = false,
                                 fromTapSpeechRecognizer = false
                             )
@@ -1512,6 +1691,22 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     return
                 }
                 else -> Unit
+            }
+            if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
+                PhoneCommandParser.parse(text) != null
+            ) {
+                tryExecuteVerifiedPhoneCommand(
+                    transcript = text,
+                    audioSamples = if (fromVoice) voiceController.getLastCapturedSamples() else null,
+                    alreadyVerifiedScore = if (voiceVerifiedInTurn) {
+                        speakerVerifier.state.value.lastSimilarityScore
+                    } else {
+                        null
+                    },
+                    fromLiveVoice = false,
+                    fromTapSpeechRecognizer = true
+                )
+                return
             }
         }
         val promptText = text.ifEmpty { "Read any text in this image and explain what is shown." }
@@ -1943,20 +2138,317 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun markStrangerRejected(score: Float?, threshold: Float?) {
         val strings = AppStrings.forLanguage(uiState.value.language)
-        val diag = if (score != null) {
-            String.format(Locale.US, "Voice ignored (%.2f < %.2f)", score, threshold ?: 0.54f)
-        } else {
-            "Voice rejected (unrecognized speaker)"
-        }
-        appendDiagnostic(diag)
         runtimeState.update {
             it.copy(
                 isStrangerRejected = true,
                 strangerRejectedSeq = it.strangerRejectedSeq + 1,
                 lastHeardPhrase = "",
                 lastHeardMatched = null,
+                liveStatusDetail = "",
                 lastRecognitionEvent = strings.strangerRejectedWarning
             )
+        }
+    }
+
+    /**
+     * Strict Voiceprint Gate for ALL Phone Control commands (always required even if "Only My Voice" toggle is OFF).
+     * Calls and Screen Lock enforce a higher similarity threshold (`speakerVerifier.sensitiveThreshold()`).
+     */
+    private fun tryExecuteVerifiedPhoneCommand(
+        transcript: String,
+        audioSamples: FloatArray?,
+        alreadyVerifiedScore: Float?,
+        fromLiveVoice: Boolean,
+        fromTapSpeechRecognizer: Boolean
+    ) {
+        val pendingCandidates = runtimeState.value.pendingDisambiguationContacts
+        if (pendingCandidates.isNotEmpty()) {
+            val picked = PhoneCommandParser.parseDisambiguationChoice(transcript, pendingCandidates)
+            if (picked != null) {
+                tryExecuteVerifiedPhoneActionDirectly(
+                    action = PhoneAction.CallContact(picked.phoneNumber),
+                    audioSamples = audioSamples,
+                    alreadyVerifiedScore = alreadyVerifiedScore,
+                    fromLiveVoice = fromLiveVoice,
+                    fromTapSpeechRecognizer = fromTapSpeechRecognizer,
+                    resolvedContactOverride = picked
+                )
+                return
+            } else {
+                runtimeState.update { it.copy(pendingDisambiguationContacts = emptyList()) }
+            }
+        }
+        val parsed = PhoneCommandParser.parse(transcript) ?: return
+        tryExecuteVerifiedPhoneActionDirectly(
+            action = parsed,
+            audioSamples = audioSamples,
+            alreadyVerifiedScore = alreadyVerifiedScore,
+            fromLiveVoice = fromLiveVoice,
+            fromTapSpeechRecognizer = fromTapSpeechRecognizer
+        )
+    }
+
+    private fun tryExecuteVerifiedPhoneActionDirectly(
+        action: PhoneAction,
+        audioSamples: FloatArray?,
+        alreadyVerifiedScore: Float?,
+        fromLiveVoice: Boolean,
+        fromTapSpeechRecognizer: Boolean,
+        resolvedContactOverride: ContactEntry? = null
+    ) {
+        speakerVerifier.refreshModelAndVoiceprintState()
+        resourceManager.refreshState(uiState.value.githubRepo)
+        val snap = speakerVerifier.state.value
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+
+        if (!snap.isModelPresent) {
+            val missingPack = resourceManager.findPackById(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+            if (fromLiveVoice) liveVoiceController.interruptCurrentPlayback()
+            runtimeState.update {
+                it.copy(
+                    missingResourcePrompt = missingPack,
+                    errorMessage = strings.phoneVoiceprintRequiredWarning
+                )
+            }
+            voiceController.speak(strings.phoneVoiceprintRequiredWarning, state.language, state.selectedVoice, flushExisting = true)
+            return
+        }
+
+        if (!snap.hasVoiceprint) {
+            if (fromLiveVoice) liveVoiceController.interruptCurrentPlayback()
+            runtimeState.update {
+                it.copy(
+                    errorMessage = strings.phoneVoiceprintRequiredWarning,
+                    statusBanner = strings.phoneVoiceprintRequiredWarning
+                )
+            }
+            voiceController.speak(strings.phoneVoiceprintRequiredWarning, state.language, state.selectedVoice, flushExisting = true)
+            return
+        }
+
+        val requiredThreshold = if (action.isHighSecurity) {
+            speakerVerifier.sensitiveThreshold()
+        } else {
+            snap.threshold
+        }
+
+        // Fast path: if we already captured verified audio in this turn, re-check against required threshold
+        if (alreadyVerifiedScore != null && alreadyVerifiedScore >= requiredThreshold) {
+            executeResolvedPhoneAction(action, resolvedContactOverride, fromLiveVoice)
+            return
+        }
+
+        // Evaluate available captured samples off the main thread
+        if (audioSamples != null && audioSamples.isNotEmpty()) {
+            viewModelScope.launch {
+                val eval = withContext(Dispatchers.Default) {
+                    speakerVerifier.evaluateWithOutcome(
+                        samples = audioSamples,
+                        thresholdOverride = requiredThreshold,
+                        allowAdaptiveLearning = !action.isHighSecurity,
+                        isAssistantSpeaking = voiceController.isSpeaking() || runtimeState.value.isLiveSpeaking
+                    )
+                }
+                when (eval.status) {
+                    SpeakerEvalStatus.MATCHED -> {
+                        executeResolvedPhoneAction(action, resolvedContactOverride, fromLiveVoice)
+                    }
+                    SpeakerEvalStatus.REJECTED_STRANGER -> {
+                        if (fromLiveVoice) liveVoiceController.interruptCurrentPlayback()
+                        runtimeState.update { it.copy(errorMessage = strings.phoneStrangerBlockedWarning) }
+                        markStrangerRejected(eval.score, eval.threshold)
+                        voiceController.speak(strings.phoneStrangerBlockedWarning, state.language, state.selectedVoice, flushExisting = true)
+                    }
+                    SpeakerEvalStatus.SILENCE_NO_SPEECH,
+                    SpeakerEvalStatus.ERROR -> {
+                        if (!fromTapSpeechRecognizer) {
+                            requestInteractivePhoneVoiceVerification(action, requiredThreshold, resolvedContactOverride, fromLiveVoice)
+                        } else {
+                            requestInteractivePhoneVoiceVerification(action, requiredThreshold, resolvedContactOverride, fromLiveVoice)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        // Fallback: ask owner for a 2.5s spoken confirmation when invoked without audio samples (e.g. typed text)
+        requestInteractivePhoneVoiceVerification(action, requiredThreshold, resolvedContactOverride, fromLiveVoice)
+    }
+
+    private fun requestInteractivePhoneVoiceVerification(
+        action: PhoneAction,
+        requiredThreshold: Float,
+        resolvedContactOverride: ContactEntry?,
+        fromLiveVoice: Boolean
+    ) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        if (fromLiveVoice) {
+            viewModelScope.launch {
+                val eval = withContext(Dispatchers.Default) {
+                    liveVoiceController.evaluateRecentSpeakerSync(thresholdOverride = requiredThreshold)
+                }
+                if (eval != null && eval.accepted) {
+                    executeResolvedPhoneAction(action, resolvedContactOverride, fromLiveVoice = true)
+                } else {
+                    liveVoiceController.interruptCurrentPlayback()
+                    runtimeState.update { it.copy(errorMessage = strings.phoneStrangerBlockedWarning) }
+                    if (eval?.status == SpeakerEvalStatus.REJECTED_STRANGER) {
+                        markStrangerRejected(eval.score, requiredThreshold)
+                    }
+                    voiceController.speak(strings.phoneStrangerBlockedWarning, state.language, state.selectedVoice, flushExisting = true)
+                }
+            }
+            return
+        }
+
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.LISTENING,
+                statusBanner = strings.voiceLockVerifyingPrompt
+            )
+        }
+        voiceController.speak(
+            text = strings.voiceLockVerifyingPrompt,
+            language = state.language,
+            voice = state.selectedVoice,
+            flushExisting = true
+        )
+        viewModelScope.launch {
+            delay(2000L)
+            voiceController.captureSampleAndVerifySpeaker(
+                thresholdOverride = requiredThreshold,
+                onVerifiedResult = { accepted, score, threshold ->
+                    if (accepted) {
+                        executeResolvedPhoneAction(action, resolvedContactOverride, fromLiveVoice = false)
+                    } else {
+                        runtimeState.update {
+                            it.copy(
+                                voiceState = VoiceSessionState.IDLE,
+                                errorMessage = strings.phoneStrangerBlockedWarning
+                            )
+                        }
+                        markStrangerRejected(score, threshold)
+                        voiceController.speak(strings.phoneStrangerBlockedWarning, state.language, state.selectedVoice, flushExisting = true)
+                    }
+                },
+                onVerifyError = { err ->
+                    runtimeState.update {
+                        it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = err)
+                    }
+                }
+            )
+        }
+    }
+
+    private fun executeResolvedPhoneAction(
+        action: PhoneAction,
+        resolvedContactOverride: ContactEntry?,
+        fromLiveVoice: Boolean
+    ) {
+        val state = uiState.value
+        val isBn = state.language == AppLanguage.BENGALI
+        val outcome = if (resolvedContactOverride != null) {
+            phoneActionExecutor.placeDirectCall(resolvedContactOverride, isBn)
+        } else {
+            phoneActionExecutor.execute(
+                action = action,
+                prefs = state.phoneControl,
+                language = state.language
+            )
+        }
+        if (fromLiveVoice) {
+            liveVoiceController.interruptCurrentPlayback()
+        }
+        when (outcome) {
+            is PhoneActionOutcome.Executed -> {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = if (fromLiveVoice) it.voiceState else VoiceSessionState.IDLE,
+                        pendingDisambiguationContacts = emptyList(),
+                        isStrangerRejected = false,
+                        errorMessage = null,
+                        statusBanner = outcome.spokenReply,
+                        toastMessage = outcome.spokenReply
+                    )
+                }
+                if (state.autoSpeakReplies && outcome.spokenReply.isNotBlank()) {
+                    voiceController.speak(outcome.spokenReply, state.language, state.selectedVoice, flushExisting = true)
+                }
+                if (state.wakeWordEnabled &&
+                    !isEnrollmentActive &&
+                    (action is PhoneAction.OpenApp || action is PhoneAction.NavigateTo)
+                ) {
+                    viewModelScope.launch {
+                        delay(700L)
+                        startWakeWordStandbyIfAllowed(state.language, wakeEnabledOverride = true)
+                    }
+                }
+            }
+            is PhoneActionOutcome.DisambiguationNeeded -> {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        pendingDisambiguationContacts = outcome.candidates,
+                        statusBanner = outcome.spokenPrompt
+                    )
+                }
+                voiceController.speak(outcome.spokenPrompt, state.language, state.selectedVoice, flushExisting = true)
+                viewModelScope.launch {
+                    delay(2600L)
+                    if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() &&
+                        runtimeState.value.voiceState == VoiceSessionState.IDLE
+                    ) {
+                        startVoiceCapture()
+                    }
+                }
+            }
+            is PhoneActionOutcome.FeatureDisabledOrPermissionMissing -> {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        pendingDisambiguationContacts = emptyList(),
+                        errorMessage = outcome.spokenPrompt
+                    )
+                }
+                voiceController.speak(outcome.spokenPrompt, state.language, state.selectedVoice, flushExisting = true)
+            }
+            is PhoneActionOutcome.Failed -> {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        pendingDisambiguationContacts = emptyList(),
+                        errorMessage = outcome.spokenReason
+                    )
+                }
+                voiceController.speak(outcome.spokenReason, state.language, state.selectedVoice, flushExisting = true)
+            }
+        }
+    }
+
+    private fun parsePhoneCmdTag(reply: String): PhoneAction? {
+        val m = Regex("\\[PHONE_CMD:\\s*([^\\]]+)\\]", RegexOption.IGNORE_CASE).find(reply) ?: return null
+        val payload = m.groupValues[1].trim()
+        val parts = payload.split("|").map { it.trim() }
+        val cmd = parts.firstOrNull()?.uppercase(Locale.US) ?: return null
+        val arg = parts.getOrNull(1).orEmpty()
+        return when (cmd) {
+            "CALL" -> if (arg.isNotEmpty()) PhoneAction.CallContact(arg) else null
+            "ANSWER_CALL" -> PhoneAction.AnswerIncomingCall
+            "END_CALL" -> PhoneAction.EndIncomingCall
+            "SPEAKER" -> PhoneAction.ToggleSpeakerCall(enable = arg.equals("ON", ignoreCase = true))
+            "TIMER" -> arg.toIntOrNull()?.takeIf { it > 0 }?.let { PhoneAction.SetTimer(it, "Jarvis Timer") }
+            "ALARM" -> PhoneCommandParser.parseTimeFromText(arg)?.let {
+                PhoneAction.SetAlarm(it.first, it.second, "Jarvis Alarm")
+            }
+            "DISMISS_ALARM" -> PhoneAction.DismissAlarm
+            "EVENTS_TODAY" -> PhoneAction.ReadTodayEvents
+            "NAV" -> if (arg.isNotEmpty()) PhoneAction.NavigateTo(arg) else null
+            "LOCK_SCREEN" -> PhoneAction.LockPhoneScreen
+            "OPEN" -> if (arg.isNotEmpty()) PhoneAction.OpenApp(arg) else null
+            else -> null
         }
     }
 
@@ -2013,10 +2505,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     val eval = withContext(Dispatchers.Default) {
                         liveVoiceController.evaluateRecentSpeakerSync()
                     }
-                    val pair = eval?.getOrNull()
-                    if (pair == null || !pair.second) {
+                    if (eval == null || !eval.accepted) {
                         liveVoiceController.interruptCurrentPlayback()
-                        markStrangerRejected(pair?.first, snap.threshold)
+                        if (eval?.status == SpeakerEvalStatus.REJECTED_STRANGER) {
+                            markStrangerRejected(eval.score, snap.threshold)
+                        }
                     } else {
                         applyVoiceLockToggleConfirmed(enable, fromLiveVoice = true)
                     }
@@ -2370,6 +2863,64 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         runtimeState.update {
             it.copy(toastMessage = "Resource removed from device storage")
         }
+    }
+
+    fun setPhoneCallsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneCallsEnabled(enabled) }
+    }
+
+    fun setPhoneContactsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneContactsEnabled(enabled) }
+    }
+
+    fun setPhoneAlarmsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneAlarmsEnabled(enabled) }
+    }
+
+    fun setPhoneCalendarEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneCalendarEnabled(enabled) }
+    }
+
+    fun setPhoneNavigationEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneNavigationEnabled(enabled) }
+    }
+
+    fun setPhoneLockEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneLockEnabled(enabled) }
+        refreshAccessibilityLockStatus()
+    }
+
+    fun setPhoneOpenAppsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPhoneOpenAppsEnabled(enabled) }
+    }
+
+    fun refreshAccessibilityLockStatus() {
+        val enabled = JarvisLockAccessibilityService.isEnabled(getApplication())
+        runtimeState.update { it.copy(isAccessibilityLockEnabled = enabled) }
+    }
+
+    fun openAccessibilityLockSettings() {
+        JarvisLockAccessibilityService.openAccessibilitySettings(getApplication())
+    }
+
+    fun resetLearnedVoiceprint() {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        speakerVerifier.resetLearnedVoiceprint().fold(
+            onSuccess = {
+                runtimeState.update {
+                    it.copy(
+                        statusBanner = strings.resetLearnedVoiceprintToast,
+                        toastMessage = strings.resetLearnedVoiceprintToast,
+                        errorMessage = null
+                    )
+                }
+            },
+            onFailure = { err ->
+                runtimeState.update {
+                    it.copy(errorMessage = err.message ?: "Failed to reset learned voiceprint.")
+                }
+            }
+        )
     }
 
     fun consumeToast() {

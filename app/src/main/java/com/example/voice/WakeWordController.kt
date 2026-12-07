@@ -17,6 +17,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.example.model.AppLanguage
+import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import java.io.ByteArrayOutputStream
@@ -55,11 +56,12 @@ object WakePhraseMatcher {
 class WakeWordController(
     private val context: Context,
     private val speakerVerifier: SpeakerVerificationCoordinator? = null,
+    private val isAssistantSpeakingProvider: () -> Boolean = { false },
     private val onWakeDetected: (heardPhrase: String) -> Unit,
     private val onStatusUpdate: (String) -> Unit = {},
     private val onAmplitudeChanged: (Float) -> Unit = {},
     private val onSpeechHeard: (String) -> Unit = {},
-    private val onHeardTranscript: ((transcript: String, verifiedAccepted: Boolean?, score: Float?) -> Unit)? = null,
+    private val onHeardTranscript: ((transcript: String, verifiedAccepted: Boolean?, score: Float?, capturedSamples: FloatArray?) -> Unit)? = null,
     private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
     private val onVoiceLockCommandDetected: ((
         kind: BengaliCommandDictionary.CommandKind,
@@ -243,7 +245,12 @@ class WakeWordController(
         }
 
         postMain {
-            onStatusUpdate("Listening for \"Hey Jarvis\"...")
+            val waitingMsg = if (activeLanguage == AppLanguage.BENGALI) {
+                "হেই জারভিসের জন্য অপেক্ষা করছি"
+            } else {
+                "Waiting for \"Hey Jarvis\"..."
+            }
+            onStatusUpdate(waitingMsg)
         }
 
         vadThread = thread(start = true, name = "WakeWordVadThread") {
@@ -351,48 +358,65 @@ class WakeWordController(
                             quietChunks = 0
                             phraseStream.reset()
 
-                            // 1. Check on-device voiceprint FIRST on the SAME AudioRecord capture
+                            // 1. Check on-device voiceprint FIRST on the SAME AudioRecord capture (with VAD silence gate)
                             val verifier = speakerVerifier
                             val svState = verifier?.state?.value
                             var standbyVerifiedAccepted: Boolean? = null
                             var standbyScore: Float? = null
+                            val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(capturedPcm)
                             if (svState != null && svState.enabled && !svState.isModelPresent) {
                                 postMain {
-                                    onError("Only My Voice is ON but the voice model is missing.")
+                                    val msg = if (activeLanguage == AppLanguage.BENGALI) {
+                                        "ভয়েস লক চালু কিন্তু মডেল ডাউনলোড করা নেই।"
+                                    } else {
+                                        "Only My Voice is ON but the voice model is missing."
+                                    }
+                                    onError(msg)
                                 }
                                 isStandbyActive.set(false)
                                 break
                             }
                             if (verifier?.shouldGateSpeech() == true && capturedPcm.size >= MIN_PHRASE_BYTES) {
-                                val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(capturedPcm)
                                 val eval = try {
-                                    verifier.evaluateDetailed(floats)
+                                    verifier.evaluateWithOutcome(
+                                        samples = floats,
+                                        allowAdaptiveLearning = true,
+                                        isAssistantSpeaking = isAssistantSpeakingProvider()
+                                    )
                                 } catch (t: Throwable) {
-                                    Result.failure(t)
+                                    com.example.voice.verification.SpeakerEvalResult(
+                                        status = SpeakerEvalStatus.ERROR,
+                                        errorMessage = t.message
+                                    )
                                 }
-                                if (eval.isFailure) {
-                                    val errNote = eval.exceptionOrNull()?.message ?: "Voice check error"
-                                    postMain { onError("Voiceprint check error: $errNote") }
-                                    continue
-                                }
-                                val (score, accepted) = eval.getOrThrow()
-                                if (!accepted) {
-                                    val thresh = svState?.threshold ?: 0.54f
-                                    postMain {
-                                        onStrangerRejected?.invoke(score, thresh)
-                                        onSpeechHeard(
-                                            String.format(
-                                                Locale.US,
-                                                "Standby ignored other voice (%.2f < %.2f)",
-                                                score,
-                                                thresh
-                                            )
-                                        )
+                                when (eval.status) {
+                                    SpeakerEvalStatus.SILENCE_NO_SPEECH -> {
+                                        // Ambient noise / silence only — never score or warn as stranger
+                                        continue
                                     }
+                                    SpeakerEvalStatus.ERROR -> {
+                                        val errNote = eval.errorMessage ?: "Voice check error"
+                                        postMain { onError(errNote) }
+                                        continue
+                                    }
+                                    SpeakerEvalStatus.REJECTED_STRANGER -> {
+                                        val score = eval.score ?: 0f
+                                        val thresh = eval.threshold
+                                        postMain {
+                                            onStrangerRejected?.invoke(score, thresh)
+                                        }
+                                        continue
+                                    }
+                                    SpeakerEvalStatus.MATCHED -> {
+                                        standbyVerifiedAccepted = true
+                                        standbyScore = eval.score
+                                    }
+                                }
+                            } else {
+                                // Even when gate is OFF, ignore empty ambient noise before wasting ASR
+                                if (!SpeakerFeatureExtractor.analyzeVoiceActivity(floats).hasClearSpeech) {
                                     continue
                                 }
-                                standbyVerifiedAccepted = true
-                                standbyScore = score
                             }
 
                             // 2. Transcribe that SAME capturedPcm cleanly without dual mic open
@@ -422,35 +446,27 @@ class WakeWordController(
                                 if (cmdKind == BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE ||
                                     cmdKind == BengaliCommandDictionary.CommandKind.DISABLE_ONLY_MY_VOICE
                                 ) {
-                                    // Verify speaker voiceprint on this exact captured PCM even if Only My Voice was OFF
                                     if (standbyVerifiedAccepted == null &&
                                         verifier != null &&
                                         svState != null &&
                                         svState.isModelPresent &&
                                         svState.hasVoiceprint
                                     ) {
-                                        val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(capturedPcm)
                                         val eval = try {
-                                            verifier.evaluateDetailed(floats)
-                                        } catch (t: Throwable) {
-                                            Result.failure(t)
+                                            verifier.evaluateWithOutcome(
+                                                samples = floats,
+                                                allowAdaptiveLearning = true,
+                                                isAssistantSpeaking = isAssistantSpeakingProvider()
+                                            )
+                                        } catch (_: Throwable) {
+                                            null
                                         }
-                                        val pair = eval.getOrNull()
-                                        if (pair != null) {
-                                            standbyScore = pair.first
-                                            standbyVerifiedAccepted = pair.second
-                                            if (!pair.second) {
-                                                val thresh = svState.threshold
+                                        if (eval != null && eval.status != SpeakerEvalStatus.SILENCE_NO_SPEECH) {
+                                            standbyScore = eval.score
+                                            standbyVerifiedAccepted = eval.accepted
+                                            if (!eval.accepted) {
                                                 postMain {
-                                                    onStrangerRejected?.invoke(pair.first, thresh)
-                                                    onSpeechHeard(
-                                                        String.format(
-                                                            Locale.US,
-                                                            "Lock command rejected other voice (%.2f < %.2f)",
-                                                            pair.first,
-                                                            thresh
-                                                        )
-                                                    )
+                                                    onStrangerRejected?.invoke(eval.score ?: 0f, eval.threshold)
                                                 }
                                                 continue
                                             }
@@ -469,7 +485,7 @@ class WakeWordController(
                                     val finalScore = standbyScore
                                     postMain {
                                         onAmplitudeChanged(0f)
-                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore, floats)
                                         onVoiceLockCommandDetected?.invoke(cmdKind, fixed, finalAccepted, finalScore)
                                     }
                                     return@thread
@@ -487,7 +503,7 @@ class WakeWordController(
                                     val finalScore = standbyScore
                                     postMain {
                                         onAmplitudeChanged(0f)
-                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore, floats)
                                         onSpeechHeard("Wake word: \"$fixed\"")
                                         onWakeDetected(fixed)
                                     }
@@ -496,7 +512,7 @@ class WakeWordController(
                                     val finalAccepted = standbyVerifiedAccepted
                                     val finalScore = standbyScore
                                     postMain {
-                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore, floats)
                                         onSpeechHeard("Heard: \"$fixed\"")
                                     }
                                 }

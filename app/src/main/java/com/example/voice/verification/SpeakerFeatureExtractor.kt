@@ -244,6 +244,84 @@ object SpeakerFeatureExtractor {
         return l2Normalize(sum)
     }
 
+    data class SpeechActivityAnalysis(
+        val hasClearSpeech: Boolean,
+        val activeFrameCount: Int,
+        val totalFrameCount: Int,
+        val activeDurationMs: Long,
+        val peakRms: Float,
+        val meanActiveRms: Float
+    )
+
+    /**
+     * Pure-Kotlin Voice Activity Detection (VAD) gate.
+     * Prevents silence, fan hum, and mic startup clicks from ever reaching ONNX scoring
+     * and triggering false stranger rejections.
+     */
+    fun analyzeVoiceActivity(
+        samples: FloatArray,
+        frameRmsThreshold: Float = 0.0115f,
+        minActiveMs: Long = 300L,
+        minPeakRms: Float = 0.017f
+    ): SpeechActivityAnalysis {
+        val frameSize = SAMPLE_RATE_HZ / 50 // 320 samples = 20ms
+        if (samples.size < frameSize) {
+            return SpeechActivityAnalysis(false, 0, 0, 0L, 0f, 0f)
+        }
+        var totalFrames = 0
+        var activeFrames = 0
+        var peakRms = 0f
+        var activeRmsSum = 0.0
+        var offset = 0
+        while (offset + frameSize <= samples.size) {
+            var sumSq = 0.0
+            for (k in offset until offset + frameSize) {
+                val s = samples[k].toDouble()
+                sumSq += s * s
+            }
+            val rms = sqrt(sumSq / frameSize).toFloat()
+            if (rms > peakRms) peakRms = rms
+            if (rms >= frameRmsThreshold) {
+                activeFrames++
+                activeRmsSum += rms
+            }
+            totalFrames++
+            offset += frameSize
+        }
+        val activeDurationMs = activeFrames * 20L
+        val meanActiveRms = if (activeFrames > 0) (activeRmsSum / activeFrames).toFloat() else 0f
+        val hasClearSpeech = activeDurationMs >= minActiveMs &&
+            peakRms >= minPeakRms &&
+            meanActiveRms >= frameRmsThreshold
+        return SpeechActivityAnalysis(
+            hasClearSpeech = hasClearSpeech,
+            activeFrameCount = activeFrames,
+            totalFrameCount = totalFrames,
+            activeDurationMs = activeDurationMs,
+            peakRms = peakRms,
+            meanActiveRms = meanActiveRms
+        )
+    }
+
+    /**
+     * Exponential moving average blend of [current] and [sample], followed by L2 normalization.
+     * Used for conservative online adaptive voiceprint learning.
+     */
+    fun blendL2Normalized(
+        current: FloatArray,
+        sample: FloatArray,
+        alpha: Float
+    ): FloatArray {
+        if (current.isEmpty() || current.size != sample.size) return current.copyOf()
+        val a = alpha.coerceIn(0f, 1f)
+        val normCurrent = l2Normalize(current)
+        val normSample = l2Normalize(sample)
+        val blended = FloatArray(current.size) { i ->
+            (1f - a) * normCurrent[i] + a * normSample[i]
+        }
+        return l2Normalize(blended)
+    }
+
     fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
         if (a.isEmpty() || a.size != b.size) return 0f
         var dot = 0.0

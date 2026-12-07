@@ -96,6 +96,18 @@ object LiveVoiceServiceBus {
         }
     }
 
+    fun bringAppToFrontOnWake(context: Context) {
+        try {
+            val intent = Intent(context.applicationContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            }
+            context.applicationContext.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     fun stop(context: Context) {
         _isLiveSessionActive.value = false
         _isWakeWordStandby.value = false

@@ -7,17 +7,30 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.example.voice.verification.SpeakerVerificationSnapshot
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
 import com.example.model.JarvisVoice
+import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.jarvisPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "jarvis_settings"
 )
+
+data class PhoneControlPreferences(
+    val callsEnabled: Boolean = false,
+    val contactsEnabled: Boolean = false,
+    val alarmsEnabled: Boolean = false,
+    val calendarEnabled: Boolean = false,
+    val navigationEnabled: Boolean = false,
+    val lockScreenEnabled: Boolean = false,
+    val openAppsEnabled: Boolean = false
+) {
+    fun anyEnabled(): Boolean = callsEnabled || contactsEnabled || alarmsEnabled ||
+        calendarEnabled || navigationEnabled || lockScreenEnabled || openAppsEnabled
+}
 
 data class JarvisPreferencesSnapshot(
     val activeProvider: AiProvider = AiProvider.GEMINI,
@@ -30,7 +43,8 @@ data class JarvisPreferencesSnapshot(
     val githubRepo: String = DEFAULT_GITHUB_REPO,
     val speakerVerificationEnabled: Boolean = false,
     val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD,
-    val wakeWordEnabled: Boolean = false
+    val wakeWordEnabled: Boolean = false,
+    val phoneControl: PhoneControlPreferences = PhoneControlPreferences()
 ) {
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
@@ -50,6 +64,14 @@ class PreferencesRepository(private val context: Context) {
     private val speakerVerificationEnabledKey = booleanPreferencesKey("speaker_verification_enabled")
     private val speakerSimilarityThresholdKey = floatPreferencesKey("speaker_similarity_threshold")
     private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
+
+    private val phoneCallsKey = booleanPreferencesKey("phone_ctrl_calls")
+    private val phoneContactsKey = booleanPreferencesKey("phone_ctrl_contacts")
+    private val phoneAlarmsKey = booleanPreferencesKey("phone_ctrl_alarms")
+    private val phoneCalendarKey = booleanPreferencesKey("phone_ctrl_calendar")
+    private val phoneNavigationKey = booleanPreferencesKey("phone_ctrl_navigation")
+    private val phoneLockKey = booleanPreferencesKey("phone_ctrl_lock")
+    private val phoneOpenAppsKey = booleanPreferencesKey("phone_ctrl_open_apps")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -74,7 +96,16 @@ class PreferencesRepository(private val context: Context) {
                 speakerSimilarityThreshold = (prefs[speakerSimilarityThresholdKey]
                     ?: SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD)
                     .coerceIn(0.30f, 0.90f),
-                wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false
+                wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false,
+                phoneControl = PhoneControlPreferences(
+                    callsEnabled = prefs[phoneCallsKey] ?: false,
+                    contactsEnabled = prefs[phoneContactsKey] ?: false,
+                    alarmsEnabled = prefs[phoneAlarmsKey] ?: false,
+                    calendarEnabled = prefs[phoneCalendarKey] ?: false,
+                    navigationEnabled = prefs[phoneNavigationKey] ?: false,
+                    lockScreenEnabled = prefs[phoneLockKey] ?: false,
+                    openAppsEnabled = prefs[phoneOpenAppsKey] ?: false
+                )
             )
         }
 
@@ -128,5 +159,33 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[wakeWordEnabledKey] = enabled }
+    }
+
+    suspend fun setPhoneCallsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneCallsKey] = enabled }
+    }
+
+    suspend fun setPhoneContactsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneContactsKey] = enabled }
+    }
+
+    suspend fun setPhoneAlarmsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneAlarmsKey] = enabled }
+    }
+
+    suspend fun setPhoneCalendarEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneCalendarKey] = enabled }
+    }
+
+    suspend fun setPhoneNavigationEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneNavigationKey] = enabled }
+    }
+
+    suspend fun setPhoneLockEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneLockKey] = enabled }
+    }
+
+    suspend fun setPhoneOpenAppsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[phoneOpenAppsKey] = enabled }
     }
 }

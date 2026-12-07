@@ -418,5 +418,208 @@ class ExampleUnitTest {
         assertTrue(dict.isEnableOnlyMyVoiceCommand("শুধু আমার কথায় উত্তর দাও"))
         assertTrue(dict.isDisableOnlyMyVoiceCommand("সবার কথায় উত্তর দাও"))
     }
+
+    @Test
+    fun vadRejectsSilenceAndLowNoiseButAcceptsClearSpeech() {
+        val silent = FloatArray(SpeakerFeatureExtractor.SAMPLE_RATE_HZ) { 0f }
+        val silenceVad = SpeakerFeatureExtractor.analyzeVoiceActivity(silent)
+        assertTrue(!silenceVad.hasClearSpeech)
+        assertEquals(0L, silenceVad.activeDurationMs)
+
+        val lowAmbientHum = FloatArray(SpeakerFeatureExtractor.SAMPLE_RATE_HZ) { i ->
+            (0.004 * kotlin.math.sin(2.0 * kotlin.math.PI * 100.0 * i / SpeakerFeatureExtractor.SAMPLE_RATE_HZ)).toFloat()
+        }
+        val humVad = SpeakerFeatureExtractor.analyzeVoiceActivity(lowAmbientHum)
+        assertTrue(!humVad.hasClearSpeech)
+
+        val clearSpeech = FloatArray((SpeakerFeatureExtractor.SAMPLE_RATE_HZ * 0.6).toInt()) { i ->
+            (0.18 * kotlin.math.sin(2.0 * kotlin.math.PI * 240.0 * i / SpeakerFeatureExtractor.SAMPLE_RATE_HZ)).toFloat()
+        }
+        val speechVad = SpeakerFeatureExtractor.analyzeVoiceActivity(clearSpeech)
+        assertTrue(speechVad.hasClearSpeech)
+        assertTrue(speechVad.activeDurationMs >= 350L)
+    }
+
+    @Test
+    fun adaptiveVoiceprintEngineGuardsBlendAndLocksDrift() {
+        val original = SpeakerFeatureExtractor.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f))
+        val slightShift = SpeakerFeatureExtractor.l2Normalize(floatArrayOf(0.95f, 0.31f, 0f, 0f))
+
+        // 1. Blocked while assistant is speaking
+        val duringTts = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = original,
+            sampleEmbedding = slightShift,
+            scoreAgainstLearned = 0.88f,
+            currentAdaptationCount = 0,
+            alreadyDriftLocked = false,
+            activeSpeechMs = 1500L,
+            isAssistantSpeaking = true,
+            isSingleCleanVoice = true
+        )
+        assertTrue(duringTts is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Skipped)
+
+        // 2. Blocked when overlapping / unclean speech or too short (< 1000ms) or below 0.65
+        val tooShort = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = original,
+            sampleEmbedding = slightShift,
+            scoreAgainstLearned = 0.85f,
+            currentAdaptationCount = 0,
+            alreadyDriftLocked = false,
+            activeSpeechMs = 800L,
+            isAssistantSpeaking = false,
+            isSingleCleanVoice = true
+        )
+        assertTrue(tooShort is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Skipped)
+
+        val lowScore = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = original,
+            sampleEmbedding = slightShift,
+            scoreAgainstLearned = 0.60f,
+            currentAdaptationCount = 0,
+            alreadyDriftLocked = false,
+            activeSpeechMs = 1400L,
+            isAssistantSpeaking = false,
+            isSingleCleanVoice = true
+        )
+        assertTrue(lowScore is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Skipped)
+
+        // 3. Valid clear single-speaker match >= 0.65 & >= 1000ms blends 5% and increments count
+        val updated = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = original,
+            sampleEmbedding = slightShift,
+            scoreAgainstLearned = 0.78f,
+            currentAdaptationCount = 2,
+            alreadyDriftLocked = false,
+            activeSpeechMs = 1600L,
+            isAssistantSpeaking = false,
+            isSingleCleanVoice = true
+        )
+        assertTrue(updated is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Updated)
+        val upd = updated as com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Updated
+        assertEquals(3, upd.newAdaptationCount)
+        assertTrue(upd.baselineSimilarity >= 0.99f)
+
+        // 4. Triggers DriftLocked when learned drifts below 0.72 baseline similarity
+        val farLearned = SpeakerFeatureExtractor.l2Normalize(floatArrayOf(0.70f, 0.714f, 0f, 0f))
+        val farSample = SpeakerFeatureExtractor.l2Normalize(floatArrayOf(0f, 1f, 0f, 0f))
+        val drift = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = farLearned,
+            sampleEmbedding = farSample,
+            scoreAgainstLearned = 0.80f,
+            currentAdaptationCount = 5,
+            alreadyDriftLocked = false,
+            activeSpeechMs = 1500L,
+            isAssistantSpeaking = false,
+            isSingleCleanVoice = true
+        )
+        assertTrue(drift is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.DriftLocked)
+
+        // 5. Already drift-locked skips further adaptation
+        val lockedSkip = com.example.voice.verification.AdaptiveVoiceprintEngine.evaluateAdaptation(
+            originalEmbedding = original,
+            currentLearnedEmbedding = original,
+            sampleEmbedding = slightShift,
+            scoreAgainstLearned = 0.90f,
+            currentAdaptationCount = 5,
+            alreadyDriftLocked = true,
+            activeSpeechMs = 1500L,
+            isAssistantSpeaking = false,
+            isSingleCleanVoice = true
+        )
+        assertTrue(lockedSkip is com.example.voice.verification.AdaptiveVoiceprintEngine.AdaptStepResult.Skipped)
+    }
+
+    @Test
+    fun phoneCommandParserHandlesAllBilingualCategoriesAndDisambiguation() {
+        val parser = com.example.phone.PhoneCommandParser
+
+        // Calls + high-security flag
+        val bnCall = parser.parse("রহিমকে কল দাও")
+        assertTrue(bnCall is com.example.phone.PhoneAction.CallContact)
+        assertEquals("রহিম", (bnCall as com.example.phone.PhoneAction.CallContact).targetQuery)
+        assertTrue(bnCall.isHighSecurity)
+
+        val enCall = parser.parse("call John")
+        assertTrue(enCall is com.example.phone.PhoneAction.CallContact)
+        assertEquals("john", (enCall as com.example.phone.PhoneAction.CallContact).targetQuery)
+        assertTrue(enCall.isHighSecurity)
+
+        // Incoming call controls
+        assertEquals(com.example.phone.PhoneAction.AnswerIncomingCall, parser.parse("কল ধরো"))
+        assertEquals(com.example.phone.PhoneAction.EndIncomingCall, parser.parse("কল কেটে দাও"))
+        assertEquals(
+            com.example.phone.PhoneAction.ToggleSpeakerCall(enable = true),
+            parser.parse("স্পিকার চালু করো")
+        )
+
+        // Timer & Alarm
+        val timer = parser.parse("৫ মিনিটের টাইমার দাও")
+        assertTrue(timer is com.example.phone.PhoneAction.SetTimer)
+        assertEquals(300, (timer as com.example.phone.PhoneAction.SetTimer).durationSeconds)
+
+        val alarm = parser.parse("সকাল ৭টা ৩০ মিনিটে অ্যালার্ম দাও")
+        assertTrue(alarm is com.example.phone.PhoneAction.SetAlarm)
+        assertEquals(7, (alarm as com.example.phone.PhoneAction.SetAlarm).hour24)
+        assertEquals(30, alarm.minute)
+
+        assertEquals(com.example.phone.PhoneAction.DismissAlarm, parser.parse("অ্যালার্ম বন্ধ করো"))
+
+        // Calendar
+        assertEquals(com.example.phone.PhoneAction.ReadTodayEvents, parser.parse("আজকের ইভেন্ট কী?"))
+        val addEvent = parser.parse("কাল সকাল ১০টায় মিটিং ইভেন্ট যোগ করো")
+        assertTrue(addEvent is com.example.phone.PhoneAction.AddCalendarEvent)
+        assertEquals(1, (addEvent as com.example.phone.PhoneAction.AddCalendarEvent).dayOffset)
+        assertEquals(10, addEvent.hour24)
+
+        // Maps Navigation
+        val bnNav = parser.parse("ধানমন্ডি যাওয়ার রাস্তা দেখাও")
+        assertTrue(bnNav is com.example.phone.PhoneAction.NavigateTo)
+        assertEquals("ধানমন্ডি", (bnNav as com.example.phone.PhoneAction.NavigateTo).destination)
+
+        val enNav = parser.parse("navigate to airport")
+        assertTrue(enNav is com.example.phone.PhoneAction.NavigateTo)
+        assertEquals("airport", (enNav as com.example.phone.PhoneAction.NavigateTo).destination)
+
+        // Screen Lock + high-security flag
+        val bnLock = parser.parse("ফোন লক করো")
+        assertEquals(com.example.phone.PhoneAction.LockPhoneScreen, bnLock)
+        assertTrue(bnLock!!.isHighSecurity)
+        val enLock = parser.parse("lock phone")
+        assertEquals(com.example.phone.PhoneAction.LockPhoneScreen, enLock)
+        assertTrue(enLock!!.isHighSecurity)
+
+        // Open App + nickname matching
+        val bnOpen = parser.parse("ইউটিউব খোলো")
+        assertTrue(bnOpen is com.example.phone.PhoneAction.OpenApp)
+        val enOpen = parser.parse("open WhatsApp")
+        assertTrue(enOpen is com.example.phone.PhoneAction.OpenApp)
+
+        val installed = listOf(
+            com.example.phone.LaunchableAppEntry("com.google.android.youtube", "YouTube"),
+            com.example.phone.LaunchableAppEntry("com.whatsapp", "WhatsApp")
+        )
+        assertEquals(
+            "com.google.android.youtube",
+            parser.findBestMatchingApp((bnOpen as com.example.phone.PhoneAction.OpenApp).appQuery, installed)?.packageName
+        )
+        assertEquals(
+            "com.whatsapp",
+            parser.findBestMatchingApp((enOpen as com.example.phone.PhoneAction.OpenApp).appQuery, installed)?.packageName
+        )
+
+        // Multi-contact disambiguation
+        val candidates = listOf(
+            com.example.phone.ContactEntry("Rahim Home", "01711000001"),
+            com.example.phone.ContactEntry("Rahim Office", "01711000002")
+        )
+        assertEquals(candidates[0], parser.parseDisambiguationChoice("প্রথম", candidates))
+        assertEquals(candidates[1], parser.parseDisambiguationChoice("২ নম্বর", candidates))
+    }
 }
+
 

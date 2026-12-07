@@ -130,6 +130,8 @@ fun SettingsScreen(
     onDeleteResourcePack: (String) -> Unit,
     onOpenResourceManager: () -> Unit = {},
     onDismissMissingResource: () -> Unit = {},
+    onOpenPhoneControl: () -> Unit = {},
+    onResetLearnedVoiceprint: () -> Unit = {},
     onOpenGuide: () -> Unit,
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -1137,7 +1139,67 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                if (verification.hasVoiceprint) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = String.format(strings.adaptationCountLabel, verification.adaptationCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SkyAccent,
+                        modifier = Modifier.testTag("settings_adaptation_count_text")
+                    )
+                    if (verification.isDriftLocked) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = strings.driftLockedWarning,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onResetLearnedVoiceprint,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("settings_reset_learned_voiceprint_button")
+                    ) {
+                        Text(strings.resetLearnedVoiceprintButton, color = AmberWarn)
+                    }
+                }
             }
+            }
+
+            // 5b-2. Phone Control (Voice-verified Calls, Timers, Alarms, Calendar, Navigation, Lock & Apps)
+            SettingsSectionCard(title = strings.phoneControlTitle) {
+                Text(
+                    text = strings.phoneControlNavSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = onOpenPhoneControl,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("settings_open_phone_control_button")
+                ) {
+                    Icon(
+                        imageVector = JarvisIcons.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.phoneControlTitle)
+                }
             }
 
             // 5c. Chat Cache & Memory (Separate Stores)

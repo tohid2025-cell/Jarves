@@ -17,6 +17,8 @@ import android.os.Looper
 import android.os.Process
 import android.util.Base64
 import com.example.data.network.EthernetAwareHttpFactory
+import com.example.voice.verification.SpeakerEvalResult
+import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import okhttp3.Request
@@ -127,6 +129,8 @@ class LiveVoiceController(
     private val verifyPcmStream = ByteArrayOutputStream()
     private var quietChunkStreak = 0
     private var ambientNoiseRms = 0.004f
+    @Volatile
+    private var lastVerifiedEvalScore: Float? = null
 
     init {
         MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
@@ -147,10 +151,7 @@ class LiveVoiceController(
         }
     }
 
-    fun evaluateRecentSpeakerSync(): Result<Pair<Float, Boolean>>? {
-        val verifier = speakerVerifier ?: return null
-        val svState = verifier.state.value
-        if (!svState.isModelPresent || !svState.hasVoiceprint) return null
+    fun consumeRecentAudioSamplesSnapshot(): FloatArray? {
         val snapshotBytes = synchronized(gateLock) {
             if (recentUnverifiedRing.isEmpty()) return null
             val out = ByteArrayOutputStream(recentUnverifiedRing.size * CHUNK_BYTES)
@@ -158,12 +159,22 @@ class LiveVoiceController(
             out.toByteArray()
         }
         if (snapshotBytes.size < 8_000) return null
-        val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(snapshotBytes)
-        return try {
-            verifier.evaluateDetailed(floats)
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
+        return SpeakerFeatureExtractor.pcm16ToFloatArray(snapshotBytes)
+    }
+
+    fun lastVerifiedScore(): Float? = lastVerifiedEvalScore
+
+    fun evaluateRecentSpeakerSync(thresholdOverride: Float? = null): SpeakerEvalResult? {
+        val verifier = speakerVerifier ?: return null
+        val svState = verifier.state.value
+        if (!svState.isModelPresent || !svState.hasVoiceprint) return null
+        val floats = consumeRecentAudioSamplesSnapshot() ?: return null
+        return verifier.evaluateWithOutcome(
+            samples = floats,
+            thresholdOverride = thresholdOverride,
+            allowAdaptiveLearning = true,
+            isAssistantSpeaking = isModelSpeaking.get()
+        )
     }
 
     private fun forceReleaseForOwnershipSync() {
@@ -873,57 +884,65 @@ class LiveVoiceController(
 
         val payload = bytesToVerify
         if (payload != null) {
-            postToMain {
-                if (isRunning && sessionSeq.get() == sessionId) {
-                    onDiagnosticEvent("Checking voiceprint...")
-                }
-            }
             verificationExecutor.execute {
                 if (!isRunning || sessionSeq.get() != sessionId) return@execute
                 val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(payload)
-                val detailed = try {
-                    verifier.evaluateDetailed(floats)
-                } catch (t: Throwable) {
-                    Result.failure(t)
-                }
-                val accepted = detailed.getOrNull()?.second == true
-                val score = detailed.getOrNull()?.first
-                val errNote = detailed.exceptionOrNull()?.message
+                val eval = verifier.evaluateWithOutcome(
+                    samples = floats,
+                    allowAdaptiveLearning = true,
+                    isAssistantSpeaking = isModelSpeaking.get()
+                )
                 val flushBatch: List<ByteArray>? = synchronized(gateLock) {
                     if (!isRunning || sessionSeq.get() != sessionId) {
                         pendingTurnFrames.clear()
                         gateState = GateState.IDLE_SILENCE
                         null
-                    } else if (accepted) {
-                        gateState = GateState.VERIFIED_STREAMING
-                        quietChunkStreak = 0
-                        pendingTurnFrames.toList().also { pendingTurnFrames.clear() }
-                    } else {
-                        // Silently ignore non-enrolled speaker audio
-                        gateState = GateState.REJECTED_WAIT_SILENCE
-                        quietChunkStreak = 0
-                        pendingTurnFrames.clear()
-                        null
+                    } else when (eval.status) {
+                        SpeakerEvalStatus.MATCHED -> {
+                            lastVerifiedEvalScore = eval.score
+                            gateState = GateState.VERIFIED_STREAMING
+                            quietChunkStreak = 0
+                            pendingTurnFrames.toList().also { pendingTurnFrames.clear() }
+                        }
+                        SpeakerEvalStatus.SILENCE_NO_SPEECH,
+                        SpeakerEvalStatus.ERROR -> {
+                            gateState = GateState.IDLE_SILENCE
+                            quietChunkStreak = 0
+                            pendingTurnFrames.clear()
+                            null
+                        }
+                        SpeakerEvalStatus.REJECTED_STRANGER -> {
+                            lastVerifiedEvalScore = null
+                            gateState = GateState.REJECTED_WAIT_SILENCE
+                            quietChunkStreak = 0
+                            pendingTurnFrames.clear()
+                            null
+                        }
                     }
                 }
                 postToMain {
-                    val thresh = verifier.state.value.threshold
-                    if (!accepted && errNote.isNullOrBlank()) {
-                        onStrangerRejected?.invoke(score ?: 0f, thresh)
-                    } else if (accepted && score != null) {
-                        onSpeakerMatched?.invoke(score)
+                    when (eval.status) {
+                        SpeakerEvalStatus.MATCHED -> {
+                            eval.score?.let { sc ->
+                                onSpeakerMatched?.invoke(sc)
+                                val note = if (eval.adaptationApplied) {
+                                    String.format(java.util.Locale.US, "Speaker matched (%.2f) • Adapted", sc)
+                                } else {
+                                    String.format(java.util.Locale.US, "Speaker matched (%.2f)", sc)
+                                }
+                                onDiagnosticEvent(note)
+                            }
+                        }
+                        SpeakerEvalStatus.REJECTED_STRANGER -> {
+                            onStrangerRejected?.invoke(eval.score ?: 0f, eval.threshold)
+                        }
+                        SpeakerEvalStatus.SILENCE_NO_SPEECH -> {
+                            // Silence/noise never triggers stranger alerts or warning text
+                        }
+                        SpeakerEvalStatus.ERROR -> {
+                            eval.errorMessage?.let { onDiagnosticEvent(it) }
+                        }
                     }
-                    val note = when {
-                        score != null && accepted ->
-                            String.format(java.util.Locale.US, "Speaker matched (%.2f)", score)
-                        score != null ->
-                            String.format(java.util.Locale.US, "Voice ignored (%.2f)", score)
-                        !errNote.isNullOrBlank() ->
-                            "Voice check error: $errNote"
-                        else ->
-                            "Voice check rejected"
-                    }
-                    onDiagnosticEvent(note)
                 }
                 flushBatch?.forEach { frame -> sendAudioChunkToSocket(frame) }
             }

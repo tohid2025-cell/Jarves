@@ -6,15 +6,28 @@ import org.json.JSONObject
 import java.io.File
 
 data class VoiceprintRecord(
-    val embedding: FloatArray,
+    val originalEmbedding: FloatArray,
+    val learnedEmbedding: FloatArray,
     val phraseCount: Int,
     val enrolledAtMs: Long,
-    val modelAssetName: String
-)
+    val modelAssetName: String,
+    val adaptationCount: Int = 0,
+    val lastAdaptedAtMs: Long? = null,
+    val driftLocked: Boolean = false
+) {
+    /** Active embedding used for runtime speaker matching. */
+    val embedding: FloatArray
+        get() = learnedEmbedding
+
+    val baselineSimilarity: Float
+        get() = SpeakerFeatureExtractor.cosineSimilarity(originalEmbedding, learnedEmbedding)
+}
 
 /**
- * Stores the user's averaged L2-normalized local voiceprint in app-private storage (no encryption needed).
- * Separate from SecureKeyVault and Room ChatMessageEntity/MemoryNoteEntity.
+ * Stores two local embeddings in app-private storage (`filesDir/jarvis_voiceprint.json`):
+ * 1. `originalEmbedding` — baseline from initial enrollment (never modified).
+ * 2. `learnedEmbedding` — online-refined embedding that stays anchored to `originalEmbedding`.
+ * Protected from `Clear Cache`.
  */
 class VoiceprintStore(context: Context) {
 
@@ -28,14 +41,38 @@ class VoiceprintStore(context: Context) {
             if (!storeFile.exists()) return null
             return try {
                 val json = JSONObject(storeFile.readText())
-                val arr = json.optJSONArray("embedding") ?: return null
-                if (arr.length() == 0) return null
-                val vec = FloatArray(arr.length()) { i -> arr.optDouble(i, 0.0).toFloat() }
+                val origArr = json.optJSONArray("originalEmbedding")
+                    ?: json.optJSONArray("embedding")
+                    ?: return null
+                if (origArr.length() == 0) return null
+                val origVec = SpeakerFeatureExtractor.l2Normalize(
+                    FloatArray(origArr.length()) { i -> origArr.optDouble(i, 0.0).toFloat() }
+                )
+
+                val learnedArr = json.optJSONArray("learnedEmbedding")
+                val learnedVec = if (learnedArr != null && learnedArr.length() == origVec.size) {
+                    SpeakerFeatureExtractor.l2Normalize(
+                        FloatArray(learnedArr.length()) { i -> learnedArr.optDouble(i, 0.0).toFloat() }
+                    )
+                } else {
+                    origVec.copyOf()
+                }
+
+                val lastAdapted = if (json.has("lastAdaptedAtMs") && !json.isNull("lastAdaptedAtMs")) {
+                    json.optLong("lastAdaptedAtMs", 0L).takeIf { it > 0L }
+                } else {
+                    null
+                }
+
                 VoiceprintRecord(
-                    embedding = SpeakerFeatureExtractor.l2Normalize(vec),
+                    originalEmbedding = origVec,
+                    learnedEmbedding = learnedVec,
                     phraseCount = json.optInt("phraseCount", 1),
                     enrolledAtMs = json.optLong("enrolledAtMs", storeFile.lastModified()),
-                    modelAssetName = json.optString("modelAssetName", OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME)
+                    modelAssetName = json.optString("modelAssetName", OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME),
+                    adaptationCount = json.optInt("adaptationCount", 0).coerceAtLeast(0),
+                    lastAdaptedAtMs = lastAdapted,
+                    driftLocked = json.optBoolean("driftLocked", false)
                 )
             } catch (_: Exception) {
                 null
@@ -51,30 +88,90 @@ class VoiceprintStore(context: Context) {
         synchronized(lock) {
             val normalized = SpeakerFeatureExtractor.l2Normalize(embedding)
             val now = System.currentTimeMillis()
-            val arr = JSONArray()
-            for (v in normalized) {
-                arr.put(v.toDouble())
-            }
-            val obj = JSONObject()
-                .put("embedding", arr)
-                .put("phraseCount", phraseCount)
-                .put("enrolledAtMs", now)
-                .put("modelAssetName", modelAssetName)
-            val tmpFile = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
-            tmpFile.writeText(obj.toString())
-            if (storeFile.exists()) {
-                storeFile.delete()
-            }
-            if (!tmpFile.renameTo(storeFile)) {
-                tmpFile.copyTo(storeFile, overwrite = true)
-                tmpFile.delete()
-            }
-            return VoiceprintRecord(
-                embedding = normalized,
+            val record = VoiceprintRecord(
+                originalEmbedding = normalized,
+                learnedEmbedding = normalized.copyOf(),
                 phraseCount = phraseCount,
                 enrolledAtMs = now,
-                modelAssetName = modelAssetName
+                modelAssetName = modelAssetName,
+                adaptationCount = 0,
+                lastAdaptedAtMs = null,
+                driftLocked = false
             )
+            writeRecordLocked(record)
+            return record
+        }
+    }
+
+    fun updateLearnedEmbedding(
+        newLearnedEmbedding: FloatArray,
+        adaptationCount: Int,
+        driftLocked: Boolean
+    ): VoiceprintRecord? {
+        synchronized(lock) {
+            val current = loadVoiceprint() ?: return null
+            val normalizedLearned = SpeakerFeatureExtractor.l2Normalize(newLearnedEmbedding)
+            val updated = current.copy(
+                learnedEmbedding = normalizedLearned,
+                adaptationCount = adaptationCount.coerceAtLeast(0),
+                lastAdaptedAtMs = System.currentTimeMillis(),
+                driftLocked = driftLocked
+            )
+            writeRecordLocked(updated)
+            return updated
+        }
+    }
+
+    fun markDriftLocked(locked: Boolean): VoiceprintRecord? {
+        synchronized(lock) {
+            val current = loadVoiceprint() ?: return null
+            val updated = current.copy(driftLocked = locked)
+            writeRecordLocked(updated)
+            return updated
+        }
+    }
+
+    fun resetToOriginalVoiceprint(): VoiceprintRecord? {
+        synchronized(lock) {
+            val current = loadVoiceprint() ?: return null
+            val reset = current.copy(
+                learnedEmbedding = current.originalEmbedding.copyOf(),
+                adaptationCount = 0,
+                lastAdaptedAtMs = null,
+                driftLocked = false
+            )
+            writeRecordLocked(reset)
+            return reset
+        }
+    }
+
+    private fun writeRecordLocked(record: VoiceprintRecord) {
+        val origArr = JSONArray().apply {
+            for (v in record.originalEmbedding) put(v.toDouble())
+        }
+        val learnedArr = JSONArray().apply {
+            for (v in record.learnedEmbedding) put(v.toDouble())
+        }
+        val obj = JSONObject()
+            .put("embedding", learnedArr) // backward-compatible mirror
+            .put("originalEmbedding", origArr)
+            .put("learnedEmbedding", learnedArr)
+            .put("phraseCount", record.phraseCount)
+            .put("enrolledAtMs", record.enrolledAtMs)
+            .put("modelAssetName", record.modelAssetName)
+            .put("adaptationCount", record.adaptationCount)
+            .put("driftLocked", record.driftLocked)
+        if (record.lastAdaptedAtMs != null) {
+            obj.put("lastAdaptedAtMs", record.lastAdaptedAtMs)
+        }
+        val tmpFile = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
+        tmpFile.writeText(obj.toString())
+        if (storeFile.exists()) {
+            storeFile.delete()
+        }
+        if (!tmpFile.renameTo(storeFile)) {
+            tmpFile.copyTo(storeFile, overwrite = true)
+            tmpFile.delete()
         }
     }
 

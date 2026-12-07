@@ -20,6 +20,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.model.AppLanguage
 import com.example.model.JarvisVoice
+import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import java.io.ByteArrayOutputStream
@@ -63,16 +64,23 @@ class VoiceController(
     private val captureSeq = AtomicInteger(0)
     private val isCapturingVerified = AtomicBoolean(false)
     private val forceFinishVerified = AtomicBoolean(false)
+    private val isTtsSpeaking = AtomicBoolean(false)
     @Volatile
     private var verifiedAudioRecord: AudioRecord? = null
     @Volatile
     private var verifiedRecordThread: Thread? = null
     @Volatile
     private var activePipeReadFd: ParcelFileDescriptor? = null
+    @Volatile
+    private var lastCapturedSamples: FloatArray? = null
 
     private var listeningWatchdogRunnable: Runnable? = null
     private var readyWatchdogRunnable: Runnable? = null
     private var ttsWatchdogRunnable: Runnable? = null
+
+    fun isSpeaking(): Boolean = isTtsSpeaking.get()
+
+    fun getLastCapturedSamples(): FloatArray? = lastCapturedSamples
 
     init {
         MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
@@ -125,6 +133,7 @@ class VoiceController(
                         )
                         textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
+                                isTtsSpeaking.set(true)
                                 postMain {
                                     scheduleTtsWatchdog()
                                     onSpeakingStateChanged(true)
@@ -132,6 +141,7 @@ class VoiceController(
                             }
 
                             override fun onDone(utteranceId: String?) {
+                                isTtsSpeaking.set(false)
                                 postMain {
                                     cancelTtsWatchdog()
                                     onSpeakingStateChanged(false)
@@ -140,6 +150,7 @@ class VoiceController(
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
+                                isTtsSpeaking.set(false)
                                 postMain {
                                     cancelTtsWatchdog()
                                     onSpeakingStateChanged(false)
@@ -147,6 +158,7 @@ class VoiceController(
                             }
 
                             override fun onError(utteranceId: String?, errorCode: Int) {
+                                isTtsSpeaking.set(false)
                                 postMain {
                                     cancelTtsWatchdog()
                                     onSpeakingStateChanged(false)
@@ -163,6 +175,7 @@ class VoiceController(
                     }
                 } else {
                     ttsReady = false
+                    isTtsSpeaking.set(false)
                     pendingSpeakQueue.clear()
                     postMain {
                         onStatusEvent("Device TTS unavailable (code $status)")
@@ -172,6 +185,7 @@ class VoiceController(
             }
         } catch (e: Exception) {
             ttsReady = false
+            isTtsSpeaking.set(false)
             postMain { onStatusEvent("TTS init failed: ${e.message ?: "error"}") }
         }
     }
@@ -179,6 +193,7 @@ class VoiceController(
     private fun scheduleTtsWatchdog() {
         cancelTtsWatchdog()
         val runnable = Runnable {
+            isTtsSpeaking.set(false)
             onSpeakingStateChanged(false)
         }
         ttsWatchdogRunnable = runnable
@@ -290,6 +305,7 @@ class VoiceController(
      * Only My Voice gate is currently OFF (used to verify lock-toggle voice commands).
      */
     fun captureSampleAndVerifySpeaker(
+        thresholdOverride: Float? = null,
         onVerifiedResult: (accepted: Boolean, score: Float?, threshold: Float?) -> Unit,
         onVerifyError: (String) -> Unit
     ) {
@@ -312,7 +328,7 @@ class VoiceController(
                 MicOwnershipManager.release(MIC_OWNER_ID)
                 return@execute
             }
-            captureAudioAndEvaluateOnce(seq, verifier, onVerifiedResult, onVerifyError)
+            captureAudioAndEvaluateOnce(seq, verifier, thresholdOverride, onVerifiedResult, onVerifyError)
         }
     }
 
@@ -320,6 +336,7 @@ class VoiceController(
     private fun captureAudioAndEvaluateOnce(
         seq: Int,
         verifier: SpeakerVerificationCoordinator,
+        thresholdOverride: Float?,
         onVerifiedResult: (Boolean, Float?, Float?) -> Unit,
         onVerifyError: (String) -> Unit
     ) {
@@ -418,17 +435,26 @@ class VoiceController(
                 return@thread
             }
             val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(bytes)
-            val eval = try {
-                verifier.evaluateDetailed(floats)
-            } catch (t: Throwable) {
-                Result.failure(t)
-            }
+            val eval = verifier.evaluateWithOutcome(
+                samples = floats,
+                thresholdOverride = thresholdOverride,
+                allowAdaptiveLearning = true,
+                isAssistantSpeaking = isTtsSpeaking.get()
+            )
             postMain {
-                if (eval.isSuccess) {
-                    val (score, accepted) = eval.getOrThrow()
-                    onVerifiedResult(accepted, score, verifier.state.value.threshold)
-                } else {
-                    onVerifyError(eval.exceptionOrNull()?.message ?: "Verification error")
+                when (eval.status) {
+                    com.example.voice.verification.SpeakerEvalStatus.MATCHED -> {
+                        onVerifiedResult(true, eval.score, eval.threshold)
+                    }
+                    com.example.voice.verification.SpeakerEvalStatus.REJECTED_STRANGER -> {
+                        onVerifiedResult(false, eval.score, eval.threshold)
+                    }
+                    com.example.voice.verification.SpeakerEvalStatus.SILENCE_NO_SPEECH -> {
+                        onVerifyError("No voice heard during verification check.")
+                    }
+                    com.example.voice.verification.SpeakerEvalStatus.ERROR -> {
+                        onVerifyError(eval.errorMessage ?: "Verification error")
+                    }
                 }
             }
         }
@@ -714,46 +740,46 @@ class VoiceController(
                 return@thread
             }
 
+            val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcmBytes)
+            lastCapturedSamples = floats
+
             // Evaluate on-device before any audio leaves phone
             val activeVerifier = speakerVerifier
             if (activeVerifier != null && activeVerifier.shouldGateSpeech()) {
-                postMain { onStatusEvent("Checking voiceprint...") }
                 verifyExecutor.execute {
                     if (captureSeq.get() != seq) return@execute
-                    val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcmBytes)
-                    val detailed = try {
-                        activeVerifier.evaluateDetailed(floats)
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
-                    val accepted = detailed.getOrNull()?.second == true
-                    val score = detailed.getOrNull()?.first
-                    val errMsg = detailed.exceptionOrNull()?.message
+                    val eval = activeVerifier.evaluateWithOutcome(
+                        samples = floats,
+                        allowAdaptiveLearning = true,
+                        isAssistantSpeaking = isTtsSpeaking.get()
+                    )
                     postMain {
                         if (captureSeq.get() != seq) return@postMain
-                        if (accepted) {
-                            if (score != null) {
-                                onStatusEvent(String.format(Locale.US, "Speaker matched (%.2f)", score))
+                        when (eval.status) {
+                            SpeakerEvalStatus.MATCHED -> {
+                                eval.score?.let { sc ->
+                                    onStatusEvent(String.format(Locale.US, "Speaker matched (%.2f)", sc))
+                                }
+                                val wavBytes = encodePcm16ToWav(pcmBytes, sampleRate)
+                                if (onVerifiedAudioCaptured != null) {
+                                    onVerifiedAudioCaptured.invoke(wavBytes, pcmBytes)
+                                } else {
+                                    transcribeVerifiedPcm(pcmBytes, language)
+                                }
                             }
-                            val wavBytes = encodePcm16ToWav(pcmBytes, sampleRate)
-                            if (onVerifiedAudioCaptured != null) {
-                                onVerifiedAudioCaptured.invoke(wavBytes, pcmBytes)
-                            } else {
-                                transcribeVerifiedPcm(pcmBytes, language)
+                            SpeakerEvalStatus.SILENCE_NO_SPEECH -> {
+                                // Silence or ambient click must NEVER raise stranger rejection
+                                onVerificationRejected()
                             }
-                        } else if (!errMsg.isNullOrBlank()) {
-                            onStatusEvent("Voice check error: $errMsg")
-                            onRecognitionError("Speaker verification error: $errMsg")
-                        } else {
-                            val thresh = activeVerifier.state.value.threshold
-                            val rejectNote = if (score != null) {
-                                String.format(Locale.US, "Voice ignored (%.2f)", score)
-                            } else {
-                                "Voice not recognized"
+                            SpeakerEvalStatus.REJECTED_STRANGER -> {
+                                onStrangerRejected?.invoke(eval.score, eval.threshold)
+                                onVerificationRejected()
                             }
-                            onStatusEvent(rejectNote)
-                            onStrangerRejected?.invoke(score, thresh)
-                            onVerificationRejected()
+                            SpeakerEvalStatus.ERROR -> {
+                                val msg = eval.errorMessage ?: "Speaker verification error"
+                                onStatusEvent(msg)
+                                onRecognitionError(msg)
+                            }
                         }
                     }
                 }
@@ -1114,6 +1140,7 @@ class VoiceController(
     }
 
     fun stopSpeaking() {
+        isTtsSpeaking.set(false)
         pendingSpeakQueue.clear()
         cancelTtsWatchdog()
         try {

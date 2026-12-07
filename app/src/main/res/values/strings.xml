@@ -7,4 +7,6 @@
     <string name="live_voice_notification_active">Gemini Live session active in background</string>
     <string name="live_voice_notification_wake">Always-on mic: say "Hey Jarvis" to start, "Bye Jarvis" to stop</string>
     <string name="live_voice_notification_stop">Stop</string>
+    <string name="jarvis_accessibility_lock_label">Jarvis Screen Lock</string>
+    <string name="jarvis_accessibility_lock_desc">Lets you lock your phone screen with your verified voice command ("Lock phone" / "ফোন লক করো"). Does not read screen content.</string>
 </resources>

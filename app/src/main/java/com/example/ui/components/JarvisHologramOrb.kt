@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,29 +60,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
+private const val MAX_HOLOGRAM_DOTS = 96
+private const val MIN_HOLOGRAM_DOTS = 28
+
 /**
- * Pure Jetpack Compose Canvas holographic J.A.R.V.I.S. orb centerpiece.
- *
- * Battery optimizations:
- * - Pauses rendering loop whenever lifecycle leaves RESUMED or screen turns off.
- * - Throttles idle quiet standby breathing to ~18 fps (55 ms frame interval) and ramps to
- *   60 fps (`withFrameNanos`) only during speech, thinking, speaking, or stranger flash.
- * - Reads animated time/amplitude state only inside `Canvas` DrawScope so the parent
- *   composable hierarchy does not recompose every frame.
+ * Shared lifecycle/screen-aware hologram clock with adaptive particle budget (28..96 dots)
+ * driven by rolling EMA frame render time so older or thermally throttled devices stay smooth.
  */
 @Composable
-fun JarvisHologramOrb(
+private fun rememberHologramMotionState(
     voiceState: VoiceSessionState,
     audioAmplitude: Float,
-    isWakeWordStandby: Boolean,
     isLiveSpeaking: Boolean,
     strangerRejectedSeq: Int,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+    adaptiveParticles: Boolean
+): HologramMotionState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -153,24 +149,43 @@ fun JarvisHologramOrb(
 
     val animSeconds = remember { mutableFloatStateOf(0f) }
     val smoothAmplitude = remember { mutableFloatStateOf(0f) }
+    val activeDotCount = remember { mutableIntStateOf(64) }
 
     LaunchedEffect(isResumed, isScreenOn, isHighActivity, audioAmplitude, isListening, isThinking, isSpeaking) {
         if (!isResumed || !isScreenOn) return@LaunchedEffect
         var lastNs = System.nanoTime()
+        var emaFrameMs = 16.0f
+        var checkCounter = 0
         while (isActive) {
             if (isHighActivity || crimsonBlend.value > 0.01f) {
                 withFrameNanos { nowNs ->
-                    val dt = ((nowNs - lastNs).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+                    val rawDtMs = ((nowNs - lastNs).coerceIn(1_000_000L, 120_000_000L)) / 1_000_000f
+                    val dt = rawDtMs / 1000f
                     lastNs = nowNs
+
+                    if (adaptiveParticles) {
+                        emaFrameMs = emaFrameMs * 0.88f + rawDtMs * 0.12f
+                        checkCounter++
+                        if (checkCounter >= 12) {
+                            checkCounter = 0
+                            val cur = activeDotCount.intValue
+                            if (emaFrameMs > 23f && cur > MIN_HOLOGRAM_DOTS) {
+                                activeDotCount.intValue = (cur - 8).coerceAtLeast(MIN_HOLOGRAM_DOTS)
+                            } else if (emaFrameMs < 14f && cur < MAX_HOLOGRAM_DOTS) {
+                                activeDotCount.intValue = (cur + 6).coerceAtMost(MAX_HOLOGRAM_DOTS)
+                            }
+                        }
+                    }
+
                     val speed = when {
                         isThinking -> 2.8f
-                        isSpeaking -> 2.1f
-                        isListening -> 1.7f
+                        isSpeaking -> 2.15f
+                        isListening -> 1.75f
                         else -> 1.15f
                     }
                     animSeconds.floatValue = (animSeconds.floatValue + dt * speed) % 3600f
                     val targetAmp = when {
-                        isSpeaking -> (0.35f + 0.25f * sin(animSeconds.floatValue * 6.5f)
+                        isSpeaking -> (0.38f + 0.28f * sin(animSeconds.floatValue * 6.5f)
                             .let { (it + 1f) * 0.5f }).coerceIn(0f, 1f)
                         else -> audioAmplitude.coerceIn(0f, 1f)
                     }
@@ -187,12 +202,208 @@ fun JarvisHologramOrb(
         }
     }
 
+    return remember(animSeconds, smoothAmplitude, crimsonBlend, activeDotCount) {
+        HologramMotionState(
+            animSeconds = animSeconds,
+            smoothAmplitude = smoothAmplitude,
+            crimsonBlend = crimsonBlend,
+            activeDotCount = activeDotCount
+        )
+    }
+}
+
+private class HologramMotionState(
+    val animSeconds: androidx.compose.runtime.MutableFloatState,
+    val smoothAmplitude: androidx.compose.runtime.MutableFloatState,
+    val crimsonBlend: Animatable<Float, *>,
+    val activeDotCount: androidx.compose.runtime.MutableIntState
+)
+
+/**
+ * Full-screen transparent holographic backdrop stretched across TalkScreen behind all cards.
+ * Zero per-frame allocations inside `Canvas`: uses pre-allocated FloatArray particle pools.
+ * Automatically scales dot count between 28 and 96 based on device frame rate.
+ */
+@Composable
+fun JarvisFullScreenHologramBackdrop(
+    voiceState: VoiceSessionState,
+    audioAmplitude: Float,
+    isWakeWordStandby: Boolean,
+    isLiveSpeaking: Boolean,
+    strangerRejectedSeq: Int,
+    modifier: Modifier = Modifier
+) {
+    val motion = rememberHologramMotionState(
+        voiceState = voiceState,
+        audioAmplitude = audioAmplitude,
+        isLiveSpeaking = isLiveSpeaking,
+        strangerRejectedSeq = strangerRejectedSeq,
+        adaptiveParticles = true
+    )
+
+    // Pre-allocated deterministic particle pool (96 particles, zero allocations per frame)
+    val particleBaseAngles = remember { FloatArray(MAX_HOLOGRAM_DOTS) { i -> (i * 2.3999632f) } }
+    val particleBaseDistRatio = remember { FloatArray(MAX_HOLOGRAM_DOTS) { i -> 0.14f + ((i * 37) % 100) / 115f } }
+    val particleAngularSpeed = remember { FloatArray(MAX_HOLOGRAM_DOTS) { i ->
+        val dir = if (i % 2 == 0) 1f else -1f
+        dir * (0.08f + ((i * 19) % 45) / 160f)
+    } }
+    val particleSizeDp = remember { FloatArray(MAX_HOLOGRAM_DOTS) { i -> 1.4f + ((i * 13) % 24) / 10f } }
+    val particlePhase = remember { FloatArray(MAX_HOLOGRAM_DOTS) { i -> (i * 0.71f) % (2f * PI.toFloat()) } }
+
+    val isListening = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.LIVE_ACTIVE
+    val isThinking = voiceState == VoiceSessionState.THINKING ||
+        voiceState == VoiceSessionState.LIVE_CONNECTING
+    val isSpeaking = voiceState == VoiceSessionState.SPEAKING || isLiveSpeaking
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.44f
+        val center = Offset(cx, cy)
+        val diagRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.55f
+        val t = motion.animSeconds.floatValue
+        val amp = motion.smoothAmplitude.floatValue
+        val redMix = motion.crimsonBlend.value.coerceIn(0f, 1f)
+        val dotLimit = motion.activeDotCount.intValue
+
+        val standbyTint = if (isWakeWordStandby && !isListening && !isThinking && !isSpeaking) {
+            lerp(CyanPulse, EmeraldOk, 0.30f)
+        } else {
+            CyanPulse
+        }
+        val primaryGlow = lerp(standbyTint, RoseAlert, redMix)
+        val accentGlow = lerp(SkyAccent, RoseAlert, redMix * 0.85f)
+
+        // Subtle wide cosmic vignette aura that stays transparent so cards remain high-contrast
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    primaryGlow.copy(alpha = (0.14f + amp * 0.18f + redMix * 0.14f).coerceAtMost(0.42f)),
+                    CyanDeep.copy(alpha = 0.06f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = diagRadius * (0.72f + amp * 0.15f)
+            ),
+            radius = diagRadius * (0.72f + amp * 0.15f),
+            center = center
+        )
+
+        // Radiating light beams reaching toward all screen corners
+        val rayCount = 16
+        val raySpin = t * (if (isThinking) 0.36f else 0.08f)
+        for (r in 0 until rayCount) {
+            val angle = raySpin + r * (2f * PI.toFloat() / rayCount)
+            val cosA = cos(angle.toDouble()).toFloat()
+            val sinA = sin(angle.toDouble()).toFloat()
+            val innerR = size.minDimension * 0.16f
+            val outerR = diagRadius * (0.78f + amp * 0.20f + 0.08f * sin(t * 1.4f + r))
+            val rayAlpha = ((if (r % 2 == 0) 0.10f else 0.05f) + amp * 0.12f).coerceAtMost(0.28f)
+            drawLine(
+                color = primaryGlow.copy(alpha = rayAlpha),
+                start = Offset(cx + cosA * innerR, cy + sinA * innerR),
+                end = Offset(cx + cosA * outerR, cy + sinA * outerR),
+                strokeWidth = if (r % 2 == 0) 1.5.dp.toPx() else 0.9.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Large screen-spanning orbital HUD arcs at low alpha
+        val bigOrbit1 = size.minDimension * (0.48f + amp * 0.04f)
+        val rot1 = (t * if (isThinking) 42f else 12f) % 360f
+        for (seg in 0 until 4) {
+            drawArc(
+                color = primaryGlow.copy(alpha = (0.13f + amp * 0.12f).coerceAtMost(0.32f)),
+                startAngle = rot1 + seg * 90f,
+                sweepAngle = 54f,
+                useCenter = false,
+                topLeft = Offset(cx - bigOrbit1, cy - bigOrbit1),
+                size = Size(bigOrbit1 * 2f, bigOrbit1 * 2f),
+                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+        val bigOrbit2 = size.minDimension * (0.68f + amp * 0.06f)
+        val rot2 = -(t * if (isThinking) 30f else 8f) % 360f
+        for (seg in 0 until 3) {
+            drawArc(
+                color = accentGlow.copy(alpha = (0.09f + amp * 0.10f).coerceAtMost(0.25f)),
+                startAngle = rot2 + seg * 120f,
+                sweepAngle = 42f,
+                useCenter = false,
+                topLeft = Offset(cx - bigOrbit2, cy - bigOrbit2),
+                size = Size(bigOrbit2 * 2f, bigOrbit2 * 2f),
+                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // Floating / orbiting / scattering holographic particles across the entire screen
+        val speedFactor = if (isListening || isSpeaking || isThinking) 1.6f + amp * 1.4f else 0.7f
+        val scatterFactor = 1f + amp * 0.24f + if (isSpeaking) 0.08f * sin(t * 5f) else 0f
+        for (i in 0 until dotLimit) {
+            val angle = particleBaseAngles[i] + t * particleAngularSpeed[i] * speedFactor
+            val drift = 0.035f * sin(t * 1.35f + particlePhase[i])
+            val dist = (particleBaseDistRatio[i] + drift) * diagRadius * scatterFactor
+            val px = cx + cos(angle.toDouble()).toFloat() * dist
+            val py = cy + sin(angle.toDouble()).toFloat() * dist
+            if (px < -12f || px > size.width + 12f || py < -12f || py > size.height + 12f) continue
+
+            val twinkle = 0.45f + 0.55f * ((sin(t * 2.4f + particlePhase[i]) + 1f) * 0.5f)
+            val baseAlpha = (0.14f + amp * 0.30f + redMix * 0.22f) * twinkle
+            val radiusPx = particleSizeDp[i].dp.toPx() * (1f + amp * 0.45f)
+            val dotColor = if (i % 4 == 0) accentGlow else primaryGlow
+
+            // Soft outer halo on brighter particles
+            if (i % 3 == 0) {
+                drawCircle(
+                    color = dotColor.copy(alpha = (baseAlpha * 0.30f).coerceAtMost(0.22f)),
+                    radius = radiusPx * 2.6f,
+                    center = Offset(px, py)
+                )
+            }
+            drawCircle(
+                color = dotColor.copy(alpha = baseAlpha.coerceIn(0.08f, 0.70f)),
+                radius = radiusPx,
+                center = Offset(px, py)
+            )
+        }
+    }
+}
+
+/**
+ * Centerpiece clickable holographic J.A.R.V.I.S. core button.
+ */
+@Composable
+fun JarvisHologramOrb(
+    voiceState: VoiceSessionState,
+    audioAmplitude: Float,
+    isWakeWordStandby: Boolean,
+    isLiveSpeaking: Boolean,
+    strangerRejectedSeq: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val motion = rememberHologramMotionState(
+        voiceState = voiceState,
+        audioAmplitude = audioAmplitude,
+        isLiveSpeaking = isLiveSpeaking,
+        strangerRejectedSeq = strangerRejectedSeq,
+        adaptiveParticles = false
+    )
+
+    val isListening = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.LIVE_ACTIVE
+    val isThinking = voiceState == VoiceSessionState.THINKING ||
+        voiceState == VoiceSessionState.LIVE_CONNECTING
+    val isSpeaking = voiceState == VoiceSessionState.SPEAKING || isLiveSpeaking
+
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(188.dp)
+            .size(172.dp)
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .clickable(
@@ -211,9 +422,9 @@ fun JarvisHologramOrb(
             val cy = size.height * 0.5f
             val center = Offset(cx, cy)
             val maxR = size.minDimension * 0.5f
-            val t = animSeconds.floatValue
-            val amp = smoothAmplitude.floatValue
-            val redMix = crimsonBlend.value.coerceIn(0f, 1f)
+            val t = motion.animSeconds.floatValue
+            val amp = motion.smoothAmplitude.floatValue
+            val redMix = motion.crimsonBlend.value.coerceIn(0f, 1f)
 
             val baseCyan = if (isWakeWordStandby && !isListening && !isThinking && !isSpeaking) {
                 lerp(CyanPulse, EmeraldOk, 0.28f)
@@ -236,8 +447,8 @@ fun JarvisHologramOrb(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        primaryGlow.copy(alpha = (0.28f + amp * 0.24f + redMix * 0.18f).coerceAtMost(0.65f)),
-                        secondaryGlow.copy(alpha = 0.14f),
+                        primaryGlow.copy(alpha = (0.30f + amp * 0.26f + redMix * 0.18f).coerceAtMost(0.68f)),
+                        secondaryGlow.copy(alpha = 0.15f),
                         Color.Transparent
                     ),
                     center = center,
@@ -263,7 +474,7 @@ fun JarvisHologramOrb(
                 val outer = outerTickRingR + maxR * 0.03f + waveBoost
                 val isMajor = i % 3 == 0
                 drawLine(
-                    color = primaryGlow.copy(alpha = if (isMajor) 0.72f else 0.30f),
+                    color = primaryGlow.copy(alpha = if (isMajor) 0.76f else 0.32f),
                     start = Offset(cx + cosA * inner, cy + sinA * inner),
                     end = Offset(cx + cosA * outer, cy + sinA * outer),
                     strokeWidth = if (isMajor) 2.2.dp.toPx() else 1.2.dp.toPx(),
@@ -276,7 +487,7 @@ fun JarvisHologramOrb(
             val orbit1Start = (t * if (isThinking) 170f else 42f) % 360f
             for (seg in 0 until 3) {
                 drawArc(
-                    color = primaryGlow.copy(alpha = if (isThinking) 0.90f else 0.65f),
+                    color = primaryGlow.copy(alpha = if (isThinking) 0.92f else 0.68f),
                     startAngle = orbit1Start + seg * 120f,
                     sweepAngle = if (isThinking) 84f else 68f,
                     useCenter = false,
@@ -291,7 +502,7 @@ fun JarvisHologramOrb(
             val orbit2Start = -(t * if (isThinking) 220f else 64f) % 360f
             for (seg in 0 until 4) {
                 drawArc(
-                    color = rimAccent.copy(alpha = 0.75f),
+                    color = rimAccent.copy(alpha = 0.78f),
                     startAngle = orbit2Start + seg * 90f,
                     sweepAngle = 52f,
                     useCenter = false,
@@ -304,7 +515,7 @@ fun JarvisHologramOrb(
             // 4. Inner energy ring modulated when speaking or listening
             val innerRingR = maxR * (0.43f + amp * 0.06f + if (isSpeaking) 0.025f * sin(t * 8f) else 0f)
             drawCircle(
-                color = primaryGlow.copy(alpha = 0.85f),
+                color = primaryGlow.copy(alpha = 0.88f),
                 radius = innerRingR,
                 center = center,
                 style = Stroke(width = 2.6.dp.toPx())
@@ -315,7 +526,7 @@ fun JarvisHologramOrb(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        lerp(Color(0xFFE0FCFF), Color(0xFFFFD6DF), redMix).copy(alpha = 0.95f),
+                        lerp(Color(0xFFE0FCFF), Color(0xFFFFD6DF), redMix).copy(alpha = 0.96f),
                         primaryGlow.copy(alpha = 0.90f),
                         secondaryGlow.copy(alpha = 0.75f),
                         BgObsidian.copy(alpha = 0.92f)

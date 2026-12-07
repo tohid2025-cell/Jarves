@@ -69,6 +69,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.data.local.ChatMessageEntity
 import com.example.data.network.UpdateCheckResult
@@ -102,6 +106,7 @@ import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
+import com.example.ui.components.JarvisFullScreenHologramBackdrop
 import com.example.ui.components.JarvisHologramOrb
 import com.example.ui.components.Top50ModelsDialog
 import com.example.ui.theme.AmberWarn
@@ -153,15 +158,27 @@ fun TalkScreen(
     onOpenMemory: () -> Unit,
     onOpenResourceManager: () -> Unit = {},
     onDismissMissingResource: () -> Unit = {},
+    onResumeEnsureWakeWord: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val strings = AppStrings.forLanguage(uiState.language)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onResumeEnsureWakeWord()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
@@ -250,6 +267,16 @@ fun TalkScreen(
             ),
         contentAlignment = Alignment.TopCenter
     ) {
+        if (!isImeVisible) {
+            JarvisFullScreenHologramBackdrop(
+                voiceState = uiState.voiceState,
+                audioAmplitude = uiState.audioAmplitude,
+                isWakeWordStandby = uiState.isWakeWordStandby,
+                isLiveSpeaking = uiState.isLiveSpeaking,
+                strangerRejectedSeq = uiState.strangerRejectedSeq,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -504,157 +531,159 @@ fun TalkScreen(
                 }
             }
 
-            // Live / Offline Voice Mode Switch (LiveVoiceController when online, VoiceController fallback)
+            // Live / Offline Voice Mode + Hands-Free Wake Word Switches (stacked cleanly in Column)
             AnimatedVisibility(visible = !isImeVisible) {
-                val isLiveEffective = uiState.useGeminiLive && uiState.isOnline
-                val statusDotColor = when {
-                    !uiState.useGeminiLive -> TextMuted
-                    uiState.isOnline -> EmeraldOk
-                    else -> AmberWarn
-                }
-                val modeBadgeText = when {
-                    !uiState.useGeminiLive -> strings.switchOffFallbackBadge
-                    uiState.isOnline -> strings.liveModeOnlineBadge
-                    else -> strings.offlineFallbackBadge
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isLiveEffective) CyanPulse.copy(alpha = 0.10f) else SurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (isLiveEffective) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(statusDotColor)
-                            )
-                            Text(
-                                text = strings.liveModeSwitchLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = statusDotColor.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = modeBadgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statusDotColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = uiState.useGeminiLive,
-                            onCheckedChange = onToggleLiveVoice,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = BgObsidian,
-                                checkedTrackColor = CyanPulse
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("talk_live_voice_switch")
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val isLiveEffective = uiState.useGeminiLive && uiState.isOnline
+                    val statusDotColor = when {
+                        !uiState.useGeminiLive -> TextMuted
+                        uiState.isOnline -> EmeraldOk
+                        else -> AmberWarn
                     }
-                }
-
-                // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.12f) else SurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
-                ) {
-                    Row(
+                    val modeBadgeText = when {
+                        !uiState.useGeminiLive -> strings.switchOffFallbackBadge
+                        uiState.isOnline -> strings.liveModeOnlineBadge
+                        else -> strings.offlineFallbackBadge
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isLiveEffective) CyanPulse.copy(alpha = 0.12f) else SurfaceCard.copy(alpha = 0.80f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isLiveEffective) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(bottom = 6.dp)
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            uiState.isWakeWordStandby -> EmeraldOk
-                                            uiState.wakeWordEnabled -> CyanPulse
-                                            else -> TextMuted
-                                        }
-                                    )
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(statusDotColor)
+                                )
                                 Text(
-                                    text = strings.wakeWordLabel,
+                                    text = strings.liveModeSwitchLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (uiState.isWakeWordStandby) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = statusDotColor.copy(alpha = 0.16f)
+                                ) {
                                     Text(
-                                        text = strings.wakeStandbyBadge,
+                                        text = modeBadgeText,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = EmeraldOk,
+                                        color = statusDotColor,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
+                            Switch(
+                                checked = uiState.useGeminiLive,
+                                onCheckedChange = onToggleLiveVoice,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = CyanPulse
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("talk_live_voice_switch")
+                            )
                         }
-                        Switch(
-                            checked = uiState.wakeWordEnabled,
-                            onCheckedChange = { enabled ->
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                onToggleWakeWord(enabled, granted) {
-                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = BgObsidian,
-                                checkedTrackColor = EmeraldOk
-                            ),
+                    }
+
+                    // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.80f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("talk_wake_word_switch")
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                uiState.isWakeWordStandby -> EmeraldOk
+                                                uiState.wakeWordEnabled -> CyanPulse
+                                                else -> TextMuted
+                                            }
+                                        )
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.wakeWordLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (uiState.isWakeWordStandby) {
+                                        Text(
+                                            text = strings.wakeStandbyBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldOk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Switch(
+                                checked = uiState.wakeWordEnabled,
+                                onCheckedChange = { enabled ->
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    onToggleWakeWord(enabled, granted) {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = EmeraldOk
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("talk_wake_word_switch")
+                            )
+                        }
                     }
                 }
             }
@@ -1106,7 +1135,7 @@ fun TalkScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
+                        .padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1131,22 +1160,38 @@ fun TalkScreen(
                         else ->
                             String.format(java.util.Locale.US, strings.recognitionWaitingLabel, sv.threshold)
                     }
-                    val eventText = uiState.lastRecognitionEvent.ifBlank { uiState.liveStatusDetail }
+                    val rawEventText = uiState.lastRecognitionEvent.ifBlank { uiState.liveStatusDetail }
+                    val eventText = if (rawEventText == strings.wakeStandbyStatus &&
+                        !uiState.isStrangerRejected &&
+                        uiState.errorMessage == null
+                    ) {
+                        ""
+                    } else {
+                        rawEventText
+                    }
                     val eventColor = when {
                         eventText.contains("error", ignoreCase = true) ||
                             eventText.contains("ignored", ignoreCase = true) ||
                             eventText.contains("rejected", ignoreCase = true) ||
                             eventText.contains("fail", ignoreCase = true) ||
-                            eventText.contains("unavailable", ignoreCase = true) -> RoseAlert
+                            eventText.contains("unavailable", ignoreCase = true) ||
+                            eventText.contains("blocked", ignoreCase = true) ||
+                            eventText.contains("চিনতে পারেনি") ||
+                            eventText.contains("মেলেনি") ||
+                            eventText.contains("আপনার না") ||
+                            eventText.contains("এরর") -> RoseAlert
                         eventText.contains("matched", ignoreCase = true) ||
                             eventText.contains("ready", ignoreCase = true) ||
-                            eventText.contains("Wake word", ignoreCase = true) -> EmeraldOk
+                            eventText.contains("Wake word", ignoreCase = true) ||
+                            eventText.contains("চিনতে পেরেছে") ||
+                            eventText.contains("শোনা গেছে") ||
+                            eventText.contains("অপেক্ষা") -> EmeraldOk
                         else -> TextSecondary
                     }
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.94f),
+                        color = SurfaceCard.copy(alpha = 0.80f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.2.dp,
                             verdictColor.copy(alpha = 0.55f)
@@ -1396,7 +1441,7 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.85f),
+                        color = SurfaceCard.copy(alpha = 0.78f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1456,7 +1501,7 @@ fun TalkScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(16.dp),
-                                color = SurfaceCard,
+                                color = SurfaceCard.copy(alpha = 0.78f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1471,6 +1516,7 @@ fun TalkScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
                 }
             }
 
