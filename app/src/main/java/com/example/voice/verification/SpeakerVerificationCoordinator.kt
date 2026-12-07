@@ -15,6 +15,8 @@ data class SpeakerVerificationSnapshot(
     val downloadProgress: Float? = null,
     val downloadedMb: Float = 0f,
     val totalMb: Float = 0f,
+    val etaSeconds: Long? = null,
+    val partialBytes: Long = 0L,
     val modelActionError: String? = null,
     val hasVoiceprint: Boolean = false,
     val enrolledPhraseCount: Int = 0,
@@ -59,10 +61,12 @@ class SpeakerVerificationCoordinator(context: Context) {
     private fun buildInitialSnapshot(): SpeakerVerificationSnapshot {
         val resolved = verifier.resolveModel()
         val rec = cachedRecord
+        val partBytes = if (resolved == null) modelManager.getPartialDownloadBytes() else 0L
         return SpeakerVerificationSnapshot(
             isModelPresent = resolved != null,
             modelAssetName = resolved?.displayName,
             modelSizeBytes = resolved?.sizeBytes ?: 0L,
+            partialBytes = partBytes,
             hasVoiceprint = rec != null,
             enrolledPhraseCount = rec?.phraseCount ?: 0,
             enrolledAtMs = rec?.enrolledAtMs,
@@ -74,12 +78,14 @@ class SpeakerVerificationCoordinator(context: Context) {
     fun refreshModelAndVoiceprintState() {
         val resolved = verifier.resolveModel()
         val rec = store.loadVoiceprint()
+        val partBytes = if (resolved == null) modelManager.getPartialDownloadBytes() else 0L
         cachedRecord = rec
         _state.update {
             it.copy(
                 isModelPresent = resolved != null,
                 modelAssetName = resolved?.displayName,
                 modelSizeBytes = resolved?.sizeBytes ?: 0L,
+                partialBytes = partBytes,
                 hasVoiceprint = rec != null,
                 enrolledPhraseCount = rec?.phraseCount ?: 0,
                 enrolledAtMs = rec?.enrolledAtMs
@@ -87,24 +93,44 @@ class SpeakerVerificationCoordinator(context: Context) {
         }
     }
 
-    suspend fun downloadDefaultModel(): Result<Long> {
+    fun getPartialModelBytes(): Long = modelManager.getPartialDownloadBytes()
+
+    suspend fun downloadDefaultModel(
+        customUrls: List<String>? = null,
+        expectedSha256: String? = SpeakerModelManager.DEFAULT_PRIMARY_SHA256,
+        approxSizeBytes: Long = SpeakerModelManager.DEFAULT_MODEL_SIZE_BYTES,
+        onProgressCallback: ((Float?, Float, Float, Long?) -> Unit)? = null
+    ): Result<Long> {
         if (_state.value.isDownloadingModel) {
             return Result.failure(IllegalStateException("Model download already in progress."))
         }
+        val startPart = modelManager.getPartialDownloadBytes()
         _state.update {
             it.copy(
                 isDownloadingModel = true,
-                downloadProgress = 0f,
-                downloadedMb = 0f,
-                totalMb = 0f,
+                downloadProgress = if (startPart > 0L && approxSizeBytes > 0L) {
+                    (startPart.toFloat() / approxSizeBytes.toFloat()).coerceIn(0f, 1f)
+                } else 0f,
+                downloadedMb = startPart.toFloat() / (1024f * 1024f),
+                totalMb = approxSizeBytes.toFloat() / (1024f * 1024f),
+                etaSeconds = null,
+                partialBytes = startPart,
                 modelActionError = null
             )
         }
-        val result = modelManager.downloadDefaultModel { downloadedBytes, totalBytes ->
-            val downloadedMb = downloadedBytes.toFloat() / (1024f * 1024f)
-            val totalMb = if (totalBytes > 0L) totalBytes.toFloat() / (1024f * 1024f) else 0f
-            val progress = if (totalBytes > 0L) {
-                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        val result = modelManager.downloadDefaultModel(
+            customUrls = customUrls,
+            expectedSha256 = expectedSha256,
+            approxSizeBytes = approxSizeBytes
+        ) { progressUpdate ->
+            val downloadedMb = progressUpdate.downloadedBytes.toFloat() / (1024f * 1024f)
+            val totalMb = if (progressUpdate.totalBytes > 0L) {
+                progressUpdate.totalBytes.toFloat() / (1024f * 1024f)
+            } else {
+                approxSizeBytes.toFloat() / (1024f * 1024f)
+            }
+            val progress = if (progressUpdate.totalBytes > 0L) {
+                (progressUpdate.downloadedBytes.toFloat() / progressUpdate.totalBytes.toFloat()).coerceIn(0f, 1f)
             } else {
                 null
             }
@@ -112,9 +138,12 @@ class SpeakerVerificationCoordinator(context: Context) {
                 it.copy(
                     downloadProgress = progress,
                     downloadedMb = downloadedMb,
-                    totalMb = totalMb
+                    totalMb = totalMb,
+                    etaSeconds = progressUpdate.etaSeconds,
+                    partialBytes = progressUpdate.downloadedBytes
                 )
             }
+            onProgressCallback?.invoke(progress, downloadedMb, totalMb, progressUpdate.etaSeconds)
         }
         result.fold(
             onSuccess = {
@@ -123,6 +152,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                     it.copy(
                         isDownloadingModel = false,
                         downloadProgress = 1f,
+                        etaSeconds = 0L,
+                        partialBytes = 0L,
                         isModelPresent = resolved != null,
                         modelAssetName = resolved?.displayName,
                         modelSizeBytes = resolved?.sizeBytes ?: it.modelSizeBytes,
@@ -131,16 +162,36 @@ class SpeakerVerificationCoordinator(context: Context) {
                 }
             },
             onFailure = { err ->
+                val partNow = modelManager.getPartialDownloadBytes()
+                val isCancelled = err is kotlinx.coroutines.CancellationException
                 _state.update {
                     it.copy(
                         isDownloadingModel = false,
-                        downloadProgress = null,
-                        modelActionError = err.message ?: "Failed to download model."
+                        downloadProgress = if (partNow > 0L && approxSizeBytes > 0L) {
+                            (partNow.toFloat() / approxSizeBytes.toFloat()).coerceIn(0f, 1f)
+                        } else null,
+                        etaSeconds = null,
+                        partialBytes = partNow,
+                        modelActionError = if (isCancelled) null else (err.message ?: "Failed to download model.")
                     )
                 }
             }
         )
         return result
+    }
+
+    fun markModelDownloadPaused() {
+        val partNow = modelManager.getPartialDownloadBytes()
+        val approxTotal = SpeakerModelManager.DEFAULT_MODEL_SIZE_BYTES.toFloat() / (1024f * 1024f)
+        _state.update {
+            it.copy(
+                isDownloadingModel = false,
+                etaSeconds = null,
+                partialBytes = partNow,
+                downloadedMb = partNow.toFloat() / (1024f * 1024f),
+                totalMb = if (it.totalMb > 0f) it.totalMb else approxTotal
+            )
+        }
     }
 
     suspend fun importModelFromUri(uri: Uri): Result<Long> {

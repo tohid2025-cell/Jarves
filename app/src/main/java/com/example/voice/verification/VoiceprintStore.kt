@@ -60,7 +60,15 @@ class VoiceprintStore(context: Context) {
                 .put("phraseCount", phraseCount)
                 .put("enrolledAtMs", now)
                 .put("modelAssetName", modelAssetName)
-            storeFile.writeText(obj.toString())
+            val tmpFile = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
+            tmpFile.writeText(obj.toString())
+            if (storeFile.exists()) {
+                storeFile.delete()
+            }
+            if (!tmpFile.renameTo(storeFile)) {
+                tmpFile.copyTo(storeFile, overwrite = true)
+                tmpFile.delete()
+            }
             return VoiceprintRecord(
                 embedding = normalized,
                 phraseCount = phraseCount,

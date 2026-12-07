@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "updated_at": "2026-12-06",
+  "models": [
+    {
+      "id": "speaker_ecapa_tdnn",
+      "kind": "speaker_model",
+      "feature_key": "speaker_verification",
+      "name_en": "ECAPA-TDNN512 Voice Model",
+      "name_bn": "ECAPA-TDNN ভয়েস চেনা মডেল",
+      "purpose_en": "Voice Recognition (Only My Voice on-device speaker lock)",
+      "purpose_bn": "ভয়েস চেনা (ফোনের ভেতরেই শুধু আপনার কণ্ঠ চেনার জন্য)",
+      "description_en": "On-device neural speaker embedding model. Verifies your voiceprint locally before any audio is sent.",
+      "description_bn": "ফোনের ভেতরেই আপনার ভয়েসপ্রিন্ট যাচাই করে। অন্য কারও কণ্ঠ নীরবে বাদ দেয়।",
+      "version": "1.0",
+      "file_name": "speaker_embedding.onnx",
+      "size_mb": 23.71,
+      "download_url": "https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM/resolve/main/voxceleb_ECAPA512_LM.onnx",
+      "sha256": "d71b85d9b48058ef68004f04f1b78acebefb9dfcf542e19b976a12a5ad1f10b0"
+    },
+    {
+      "id": "bengali_commands_pack",
+      "kind": "knowledge_pack",
+      "feature_key": "bengali_commands",
+      "name_en": "Bengali Command & Pronunciation Dictionary",
+      "name_bn": "বাংলা কথা বোঝা ও কমান্ড ডিকশনারি",
+      "purpose_en": "Speech Understanding (Hey/Bye Jarvis, Bengali voice fixes)",
+      "purpose_bn": "কথা বোঝা (হেই/বাই জারভিস ও বাংলা উচ্চারণ সংশোধন)",
+      "description_en": "Fuzzy & phonetic Bengali/English wake/sleep phrases and speech recognition corrections.",
+      "description_bn": "হেই জারভিস, বাই জারভিস, মনে রাখো ও ক্যাশ ক্লিন কমান্ডের কাছাকাছি উচ্চারণ মেলানোর তালিকা।",
+      "version": "1.2",
+      "file_name": "bengali_commands.json",
+      "size_mb": 0.01,
+      "download_url": "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bengali_commands.json",
+      "urls": [
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bengali_commands.json",
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/master/resources/bengali_commands.json"
+      ],
+      "sha256": "24d4561cf2df648d1680dd857a81d8f579f80fde76e072d53581d3e71b8bbe02"
+    },
+    {
+      "id": "bilingual_prompt_pack",
+      "kind": "knowledge_pack",
+      "feature_key": "bilingual_ai",
+      "name_en": "Bilingual Assistant Prompt Pack",
+      "name_bn": "বাংলা-ইংরেজি এআই প্রম্পট প্যাক",
+      "purpose_en": "AI Guidance (Natural Bengali/English voice answers)",
+      "purpose_bn": "এআই (স্বাভাবিক বাংলা ও ইংরেজি ভয়েস উত্তরের নির্দেশনা)",
+      "description_en": "Lightweight prompt & shortcut pack keeping the base APK small while improving bilingual replies.",
+      "description_bn": "অ্যাপের সাইজ ছোট রেখে বাংলা-ইংরেজি উত্তর ও ভয়েস শর্টকাট উন্নত করার প্যাক।",
+      "version": "1.0",
+      "file_name": "bilingual_pack.json",
+      "size_mb": 0.01,
+      "download_url": "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bilingual_pack.json",
+      "urls": [
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/main/resources/bilingual_pack.json",
+        "https://raw.githubusercontent.com/tohid2025-cell/Jarves/master/resources/bilingual_pack.json"
+      ],
+      "sha256": "f7a2a91fd39ffe7103b0b2f4d6fc7e7c663a5d0604c66c5bb6a742bbb74c0af0"
+    }
+  ]
+}

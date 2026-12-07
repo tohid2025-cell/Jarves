@@ -31,7 +31,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,14 +74,16 @@ import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.JarvisIcons
 import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.voice.verification.EnrollmentRecorder
-import com.example.voice.verification.SpeakerFeatureExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -93,19 +95,37 @@ import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+
+data class EnrollmentPromptItem(
+    val styleLabel: String,
+    val phraseText: String
+)
 
 private val ENROLLMENT_PHRASES_EN = listOf(
-    "Hey Jarvis, check my schedule for today and tell me the weather.",
-    "Jarvis, remember that I prefer short and direct voice answers.",
-    "Turn on private mode and keep my notes organized on this phone.",
-    "Clear the chat cache, keep my saved memories safe, and stay ready."
+    EnrollmentPromptItem("Normally", "Hey Jarvis, how is my day looking and what time is it right now?"),
+    EnrollmentPromptItem("Normally", "Remember that I like short and clear spoken answers from you."),
+    EnrollmentPromptItem("A little softer", "At night, please keep all my personal notes safe inside this phone."),
+    EnrollmentPromptItem("A little faster", "Quickly remind me about morning meetings, shopping lists, and key tasks."),
+    EnrollmentPromptItem("Normally", "Check whether today will be sunny or rainy before I step outside."),
+    EnrollmentPromptItem("From a little farther away", "Hey Jarvis, I am calling from across the room, can you hear me clearly?"),
+    EnrollmentPromptItem("Clear and firm", "Only respond to my voiceprint and quietly ignore anyone else speaking."),
+    EnrollmentPromptItem("A little softer", "Clear the chat cache when I ask, while keeping my saved memories untouched."),
+    EnrollmentPromptItem("Normally", "Before leaving home, read out any urgent reminders waiting for me."),
+    EnrollmentPromptItem("A little faster", "When I say Bye Jarvis at the end, close the conversation and free the mic.")
 )
 
 private val ENROLLMENT_PHRASES_BN = listOf(
-    "হ্যালো জারভিস, আজকের সময়সূচি আর আবহাওয়ার খবর বলো।",
-    "জারভিস, মনে রাখো আমি সংক্ষিপ্ত এবং স্পষ্ট উত্তর পছন্দ করি।",
-    "আমার ফোনের সব নোট নিরাপদে রাখো এবং এখন কথা বলার জন্য প্রস্তুত হও।",
-    "চ্যাট ক্যাশ পরিষ্কার করো, কিন্তু আমার সেভ করা মেমোরি সবসময় সুরক্ষিত রাখো।"
+    EnrollmentPromptItem("স্বাভাবিকভাবে", "হ্যালো জারভিস, আজকের দিনটা কেমন যাবে আর এখন সময় কত হয়েছে?"),
+    EnrollmentPromptItem("স্বাভাবিকভাবে", "মনে রাখো, আমি সবসময় সহজ আর সংক্ষিপ্ত উত্তর শুনতে পছন্দ করি।"),
+    EnrollmentPromptItem("একটু আস্তে", "রাতে কাজের সময় আমার ফোনের সব নোট চুপচাপ নিরাপদে রাখবে।"),
+    EnrollmentPromptItem("একটু দ্রুত", "সকালের মিটিং, বাজারের তালিকা আর জরুরি কাজগুলো দ্রুত মনে করিয়ে দাও।"),
+    EnrollmentPromptItem("স্বাভাবিকভাবে", "বাইরে যাওয়ার আগে আকাশে মেঘ নাকি রোদ উঠবে তা একটু খুঁজে বলো।"),
+    EnrollmentPromptItem("একটু দূর থেকে", "হেই জারভিস, আমি ঘরের অন্য পাশ থেকে ডাকছি, তুমি কি স্পষ্ট শুনতে পাচ্ছ?"),
+    EnrollmentPromptItem("একটু জোরালো ও স্পষ্ট", "শুধু আমার কণ্ঠ চিনে উত্তর দাও, অন্য কারও কথায় কখনো সাড়া দেবে না।"),
+    EnrollmentPromptItem("একটু আস্তে", "চ্যাট ক্যাশ পরিষ্কার করে দিলেও আমার সেভ করা মেমোরি যেন অক্ষত থাকে।"),
+    EnrollmentPromptItem("স্বাভাবিকভাবে", "পথে বেরোনোর আগে জরুরি মেসেজ আর রিমাইন্ডারগুলো একবার দেখে নিও।"),
+    EnrollmentPromptItem("একটু দ্রুত", "কথা বলা শেষ হলে বাই জারভিস বলব, তখন সাথে সাথে মাইক্রোফোন ছেড়ে দেবে।")
 )
 
 @Composable
@@ -119,6 +139,7 @@ fun VoiceEnrollmentScreen(
     onDeleteVoiceprint: () -> Unit,
     onDownloadModel: () -> Unit,
     onImportModel: (Uri) -> Unit,
+    onOpenResourceManager: () -> Unit = {},
     onTestMyVoice: suspend (FloatArray) -> Result<Pair<Float, Boolean>>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -147,14 +168,21 @@ fun VoiceEnrollmentScreen(
     }
 
     var currentPhraseIdx by remember { mutableIntStateOf(0) }
+    var isStartingMic by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var isProcessingPhrase by remember { mutableStateOf(false) }
     var isTestingVoice by remember { mutableStateOf(false) }
+
+    var waitingForSpeech by remember { mutableStateOf(true) }
+    var speechElapsedMs by remember { mutableLongStateOf(0L) }
+    var clearSpeechMs by remember { mutableLongStateOf(0L) }
+    var silenceAfterSpeechMs by remember { mutableLongStateOf(0L) }
+
     var testResultText by remember { mutableStateOf<String?>(null) }
     var testResultMatched by remember { mutableStateOf<Boolean?>(null) }
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
     var micAmplitude by remember { mutableFloatStateOf(0f) }
     var enrollmentError by remember { mutableStateOf<String?>(null) }
+    var retryWarningText by remember { mutableStateOf<String?>(null) }
     var showEnrollFlow by remember(verification.hasVoiceprint) {
         mutableStateOf(!verification.hasVoiceprint)
     }
@@ -176,11 +204,10 @@ fun VoiceEnrollmentScreen(
         }
     }
 
-    // Preload speaker model & pause any active mic capture immediately on entry (hard 10s watchdog)
     LaunchedEffect(verification.isModelPresent) {
         if (verification.isModelPresent) {
             val prepResult = try {
-                val deferred = kotlinx.coroutines.CompletableDeferred<Result<Unit>>()
+                val deferred = CompletableDeferred<Result<Unit>>()
                 val runner = scope.launch(Dispatchers.Default) {
                     val res = try {
                         onPrepareEnrollment()
@@ -211,7 +238,7 @@ fun VoiceEnrollmentScreen(
         onTimeoutCleanup: () -> Unit = {},
         block: suspend () -> T
     ): T {
-        val deferred = kotlinx.coroutines.CompletableDeferred<Result<T>>()
+        val deferred = CompletableDeferred<Result<T>>()
         val worker = scope.launch(Dispatchers.IO) {
             val outcome = try {
                 Result.success(block())
@@ -234,11 +261,13 @@ fun VoiceEnrollmentScreen(
         }
     }
 
-    fun finishPhraseCapture() {
+    fun finishPhraseCapture(noSpeechTimeout: Boolean = false) {
         if (isProcessingPhrase) return
+        isStartingMic = false
         isRecording = false
         isProcessingPhrase = true
         enrollmentError = null
+        retryWarningText = null
         activeJob?.cancel()
         activeJob = scope.launch {
             try {
@@ -250,30 +279,52 @@ fun VoiceEnrollmentScreen(
                         }
                     }
                 ) {
-                    val samples = recorder.stopAndExtractSamples()
+                    val extraction = recorder.stopAndExtractDetailed(
+                        requireMinClearSpeechMs = EnrollmentRecorder.MIN_CLEAR_SPEECH_MS
+                    )
                     withContext(Dispatchers.Main) { micAmplitude = 0f }
-                    val recorderErr = recorder.getLastError()
-                    if (samples.isEmpty()) {
-                        enrollmentError = String.format(
-                            strings.enrollmentMicErrorPrefix,
-                            recorderErr ?: "No audio captured (check mic or speak closer)."
-                        )
+
+                    if (noSpeechTimeout && extraction.clearSpeechMs == 0L) {
+                        withContext(Dispatchers.Main) {
+                            retryWarningText = strings.enrollmentNoSpeechDetected
+                        }
                         return@runWithTrueDeadline
                     }
-                    if (samples.size < SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) {
-                        enrollmentError = String.format(
-                            strings.enrollmentMicErrorPrefix,
-                            recorderErr ?: "Too short (${samples.size * 1000 / SpeakerFeatureExtractor.SAMPLE_RATE_HZ} ms) — speak clearly for 3–5 seconds."
-                        )
+
+                    if (extraction.error != null) {
+                        withContext(Dispatchers.Main) {
+                            enrollmentError = String.format(
+                                strings.enrollmentMicErrorPrefix,
+                                extraction.error
+                            )
+                        }
                         return@runWithTrueDeadline
                     }
-                    val embResult = onComputePhraseEmbedding(samples)
+
+                    // Requirement: if less than 3 seconds of clear speech, show "আবার বলুন" and re-take SAME phrase
+                    if (extraction.samples.isEmpty() ||
+                        extraction.clearSpeechMs < EnrollmentRecorder.MIN_CLEAR_SPEECH_MS
+                    ) {
+                        val secs = extraction.clearSpeechMs / 1000f
+                        withContext(Dispatchers.Main) {
+                            retryWarningText = String.format(
+                                Locale.US,
+                                strings.enrollmentSpeakAgainShort,
+                                secs
+                            )
+                        }
+                        return@runWithTrueDeadline
+                    }
+
+                    val embResult = onComputePhraseEmbedding(extraction.samples)
                     withContext(Dispatchers.Main) {
                         embResult.fold(
                             onSuccess = { emb ->
                                 collectedEmbeddings.add(emb)
                                 enrollmentError = null
+                                retryWarningText = null
                                 if (currentPhraseIdx + 1 >= phrases.size) {
+                                    // Replaces any old voiceprint completely with this 10-phrase set
                                     onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
                                     collectedEmbeddings.clear()
                                     currentPhraseIdx = 0
@@ -307,28 +358,20 @@ fun VoiceEnrollmentScreen(
                     t.message ?: t.javaClass.simpleName
                 )
             } finally {
+                isStartingMic = false
                 isRecording = false
                 isProcessingPhrase = false
+                waitingForSpeech = true
+                speechElapsedMs = 0L
+                clearSpeechMs = 0L
+                silenceAfterSpeechMs = 0L
                 micAmplitude = 0f
             }
         }
     }
 
-    // Timer-only LaunchedEffect: delegates stop+embedding to finishPhraseCapture() on scope.launch
-    // so changing isRecording=false NEVER cancels the in-flight stop/ONNX coroutine!
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            elapsedSeconds = 0
-            while (elapsedSeconds < 5) {
-                delay(1000)
-                elapsedSeconds += 1
-            }
-            finishPhraseCapture()
-        }
-    }
-
     fun startOrStopPhrase() {
-        if (isProcessingPhrase || isTestingVoice) return
+        if (isProcessingPhrase || isTestingVoice || isStartingMic) return
         if (!verification.isModelPresent) {
             enrollmentError = String.format(
                 strings.enrollmentModelErrorPrefix,
@@ -337,67 +380,99 @@ fun VoiceEnrollmentScreen(
             return
         }
         if (isRecording) {
-            finishPhraseCapture()
-        } else {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                return
-            }
-            enrollmentError = null
-            activeJob?.cancel()
-            activeJob = scope.launch {
-                try {
-                    val started = runWithTrueDeadline(
-                        timeoutMs = 10_000L,
-                        onTimeoutCleanup = {
-                            scope.launch(Dispatchers.IO + NonCancellable) {
-                                recorder.release()
-                            }
-                        }
-                    ) {
-                        recorder.startRecording(
-                            onAmplitude = { amp -> micAmplitude = amp },
-                            onError = { msg ->
-                                isRecording = false
-                                isProcessingPhrase = false
-                                enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
-                            }
-                        )
-                    }
-                    if (started) {
-                        isRecording = true
-                    } else {
-                        isRecording = false
-                        isProcessingPhrase = false
-                        if (enrollmentError == null) {
-                            enrollmentError = String.format(
-                                strings.enrollmentMicErrorPrefix,
-                                recorder.getLastError() ?: "Could not start microphone recording."
-                            )
+            finishPhraseCapture(noSpeechTimeout = false)
+            return
+        }
+
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+
+        enrollmentError = null
+        retryWarningText = null
+        waitingForSpeech = true
+        speechElapsedMs = 0L
+        clearSpeechMs = 0L
+        silenceAfterSpeechMs = 0L
+        isStartingMic = true
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                val started = runWithTrueDeadline(
+                    timeoutMs = 10_000L,
+                    onTimeoutCleanup = {
+                        scope.launch(Dispatchers.IO + NonCancellable) {
+                            recorder.release()
                         }
                     }
-                } catch (_: TimeoutCancellationException) {
-                    isRecording = false
-                    isProcessingPhrase = false
-                    enrollmentError = strings.enrollmentTimeoutError
-                } catch (t: Throwable) {
-                    isRecording = false
-                    isProcessingPhrase = false
-                    enrollmentError = String.format(
-                        strings.enrollmentMicErrorPrefix,
-                        t.message ?: t.javaClass.simpleName
+                ) {
+                    recorder.startRecording(
+                        maxSpeechMs = EnrollmentRecorder.MAX_SPEECH_DURATION_MS,
+                        autoStopSilenceMs = EnrollmentRecorder.AUTO_STOP_SILENCE_MS,
+                        enableVadTiming = true,
+                        onProgress = { progress ->
+                            waitingForSpeech = progress.waitingForSpeech
+                            speechElapsedMs = progress.speechElapsedMs
+                            clearSpeechMs = progress.clearSpeechMs
+                            silenceAfterSpeechMs = progress.silenceAfterSpeechMs
+                            micAmplitude = progress.amplitude
+                        },
+                        onAutoStop = { noSpeechTimeout ->
+                            finishPhraseCapture(noSpeechTimeout = noSpeechTimeout)
+                        },
+                        onError = { msg ->
+                            isStartingMic = false
+                            isRecording = false
+                            isProcessingPhrase = false
+                            enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
+                        }
                     )
                 }
+                isStartingMic = false
+                if (started) {
+                    isRecording = true
+                } else {
+                    isRecording = false
+                    isProcessingPhrase = false
+                    if (enrollmentError == null) {
+                        enrollmentError = String.format(
+                            strings.enrollmentMicErrorPrefix,
+                            recorder.getLastError() ?: "Could not start microphone recording."
+                        )
+                    }
+                }
+            } catch (_: TimeoutCancellationException) {
+                isStartingMic = false
+                isRecording = false
+                isProcessingPhrase = false
+                enrollmentError = strings.enrollmentTimeoutError
+            } catch (t: Throwable) {
+                isStartingMic = false
+                isRecording = false
+                isProcessingPhrase = false
+                enrollmentError = String.format(
+                    strings.enrollmentMicErrorPrefix,
+                    t.message ?: t.javaClass.simpleName
+                )
             }
         }
     }
 
     fun runQuickVoiceTest() {
-        if (isRecording || isProcessingPhrase || isTestingVoice) return
+        if (isRecording || isProcessingPhrase || isTestingVoice || isStartingMic) return
+        if (!verification.isModelPresent) {
+            enrollmentError = String.format(
+                strings.enrollmentModelErrorPrefix,
+                strings.enrollmentMissingModelTitle
+            )
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
@@ -422,7 +497,8 @@ fun VoiceEnrollmentScreen(
                     }
                 ) {
                     recorder.startRecording(
-                        onAmplitude = { amp -> micAmplitude = amp },
+                        enableVadTiming = false,
+                        onProgress = { progress -> micAmplitude = progress.amplitude },
                         onError = { msg ->
                             testResultMatched = false
                             testResultText = msg
@@ -462,19 +538,22 @@ fun VoiceEnrollmentScreen(
                         res.fold(
                             onSuccess = { (score, accepted) ->
                                 testResultMatched = accepted
+                                val delta = abs(score - verification.threshold)
                                 testResultText = if (accepted) {
                                     String.format(
                                         Locale.US,
-                                        strings.testVoiceResultMatched,
+                                        strings.testVoiceResultDetailedMatched,
                                         score,
-                                        verification.threshold
+                                        verification.threshold,
+                                        delta
                                     )
                                 } else {
                                     String.format(
                                         Locale.US,
-                                        strings.testVoiceResultRejected,
+                                        strings.testVoiceResultDetailedRejected,
                                         score,
-                                        verification.threshold
+                                        verification.threshold,
+                                        delta
                                     )
                                 }
                             },
@@ -551,7 +630,7 @@ fun VoiceEnrollmentScreen(
                 )
             }
 
-            // On-device privacy card
+            // On-device privacy & replace info card
             Card(
                 colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                 border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.4f)),
@@ -569,15 +648,22 @@ fun VoiceEnrollmentScreen(
                         tint = EmeraldOk,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = strings.enrollmentPrivacyNote,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = strings.enrollmentPrivacyNote,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = strings.enrollmentReplaceNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOk
+                        )
+                    }
                 }
             }
 
-            // Persistent ONNX model card (one-tap download inside app or protected storage badge)
+            // Missing ONNX model card -> directs to Resource Manager or quick download
             if (!verification.isModelPresent) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = AmberWarn.copy(alpha = 0.14f)),
@@ -607,10 +693,38 @@ fun VoiceEnrollmentScreen(
                             )
                         }
                         Text(
-                            text = strings.enrollmentMissingModelDesc,
+                            text = String.format(
+                                strings.missingResourcePromptFormat,
+                                if (uiState.language == AppLanguage.BENGALI) {
+                                    "ECAPA-TDNN ভয়েস চেনা মডেল"
+                                } else {
+                                    "ECAPA-TDNN512 Voice Model"
+                                }
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextPrimary
                         )
+
+                        Button(
+                            onClick = onOpenResourceManager,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("enrollment_open_resource_manager_button")
+                        ) {
+                            Icon(
+                                imageVector = JarvisIcons.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.goToResourceManagerButton)
+                        }
 
                         if (verification.isDownloadingModel) {
                             val pct = verification.downloadProgress?.let { (it * 100f).toInt() }
@@ -635,72 +749,51 @@ fun VoiceEnrollmentScreen(
                                             .clip(RoundedCornerShape(50))
                                     )
                                 }
-                                val progressText = buildString {
-                                    append(strings.downloadingModelLabel)
-                                    if (verification.downloadedMb > 0f) {
-                                        append(String.format(Locale.US, " %.1f MB", verification.downloadedMb))
-                                        if (verification.totalMb > 0f) {
-                                            append(String.format(Locale.US, " / %.1f MB", verification.totalMb))
-                                        }
-                                    }
-                                    if (pct != null) {
-                                        append(" ($pct%)")
-                                    }
-                                }
                                 Text(
-                                    text = progressText,
+                                    text = buildString {
+                                        append(strings.downloadingModelLabel)
+                                        if (verification.downloadedMb > 0f) {
+                                            append(String.format(Locale.US, " %.1f MB", verification.downloadedMb))
+                                            if (verification.totalMb > 0f) {
+                                                append(String.format(Locale.US, " / %.1f MB", verification.totalMb))
+                                            }
+                                        }
+                                        if (pct != null) append(" ($pct%)")
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CyanPulse
                                 )
                             }
                         }
 
-                        Button(
-                            onClick = onDownloadModel,
-                            enabled = !verification.isDownloadingModel,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanPulse,
-                                contentColor = BgObsidian
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("download_onnx_model_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = JarvisIcons.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (verification.isDownloadingModel) {
-                                    strings.downloadingModelLabel
-                                } else {
-                                    strings.downloadModelButton
-                                }
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = { onnxPickerLauncher.launch(arrayOf("*/*")) },
-                            enabled = !verification.isDownloadingModel,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("import_onnx_model_button")
-                        ) {
-                            Icon(
-                                imageVector = JarvisIcons.FolderOpen,
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.importModelButton, color = TextPrimary)
+                            OutlinedButton(
+                                onClick = onDownloadModel,
+                                enabled = !verification.isDownloadingModel,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("download_onnx_model_button")
+                            ) {
+                                Text(strings.downloadPackButton, color = AmberWarn)
+                            }
+                            OutlinedButton(
+                                onClick = { onnxPickerLauncher.launch(arrayOf("*/*")) },
+                                enabled = !verification.isDownloadingModel,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("import_onnx_model_button")
+                            ) {
+                                Text(strings.importModelButton, color = TextPrimary)
+                            }
                         }
 
                         verification.modelActionError?.let { err ->
@@ -762,7 +855,7 @@ fun VoiceEnrollmentScreen(
             if (!visibleTopError.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = RoseAlert.copy(alpha = 0.16f),
+                    color = RoseAlert.copy(alpha = 0.18f),
                     border = androidx.compose.foundation.BorderStroke(1.2.dp, RoseAlert),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -789,7 +882,7 @@ fun VoiceEnrollmentScreen(
                 }
             }
 
-            // Voiceprint status + Re-enroll / Delete controls
+            // Voiceprint status (including exact saved phrase count) + Re-enroll / Delete + Test Button
             if (verification.hasVoiceprint) {
                 val enrolledDate = verification.enrolledAtMs?.let { ts ->
                     SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()).format(Date(ts))
@@ -798,7 +891,9 @@ fun VoiceEnrollmentScreen(
                     colors = CardDefaults.cardColors(containerColor = SurfaceCard),
                     border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.5f)),
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("voiceprint_status_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -819,7 +914,8 @@ fun VoiceEnrollmentScreen(
                                     verification.enrolledPhraseCount
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = EmeraldOk
+                                color = EmeraldOk,
+                                modifier = Modifier.testTag("saved_phrase_count_text")
                             )
                         }
                         if (enrolledDate.isNotBlank()) {
@@ -838,6 +934,7 @@ fun VoiceEnrollmentScreen(
                                     collectedEmbeddings.clear()
                                     currentPhraseIdx = 0
                                     enrollmentError = null
+                                    retryWarningText = null
                                     showEnrollFlow = true
                                 },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
@@ -860,6 +957,7 @@ fun VoiceEnrollmentScreen(
                                 onClick = {
                                     activeJob?.cancel()
                                     recorder.release()
+                                    isStartingMic = false
                                     isRecording = false
                                     isProcessingPhrase = false
                                     isTestingVoice = false
@@ -868,6 +966,7 @@ fun VoiceEnrollmentScreen(
                                     testResultText = null
                                     testResultMatched = null
                                     enrollmentError = null
+                                    retryWarningText = null
                                     onDeleteVoiceprint()
                                     showEnrollFlow = true
                                 },
@@ -892,7 +991,7 @@ fun VoiceEnrollmentScreen(
                         if (verification.isModelPresent) {
                             OutlinedButton(
                                 onClick = { runQuickVoiceTest() },
-                                enabled = !isRecording && !isProcessingPhrase && !isTestingVoice,
+                                enabled = !isRecording && !isProcessingPhrase && !isTestingVoice && !isStartingMic,
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
                                     if (isTestingVoice) CyanPulse else EmeraldOk.copy(alpha = 0.7f)
@@ -933,7 +1032,7 @@ fun VoiceEnrollmentScreen(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = accent.copy(alpha = 0.14f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("test_my_voice_result")
@@ -951,8 +1050,9 @@ fun VoiceEnrollmentScreen(
                 }
             }
 
-            // Guided 4-phrase recording flow (~15-20s total)
+            // Guided 10-phrase recording flow with speaking style cues & VAD silence auto-stop
             if (showEnrollFlow) {
+                val promptItem = phrases[currentPhraseIdx]
                 val ampScale by animateFloatAsState(
                     targetValue = if (isRecording) 1.08f + (micAmplitude * 0.25f) else 1f,
                     animationSpec = spring(stiffness = 300f),
@@ -967,7 +1067,7 @@ fun VoiceEnrollmentScreen(
                     Column(
                         modifier = Modifier.padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -981,12 +1081,18 @@ fun VoiceEnrollmentScreen(
                                     phrases.size
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = CyanPulse
+                                color = CyanPulse,
+                                modifier = Modifier.testTag("enrollment_phrase_progress_text")
                             )
                             Text(
-                                text = if (isRecording) "${elapsedSeconds}s / 5s" else "~15–20s total",
+                                text = when {
+                                    isStartingMic -> strings.enrollmentStartingMicLabel
+                                    isRecording && waitingForSpeech -> "..."
+                                    isRecording -> "${(speechElapsedMs / 1000)}s / 10s"
+                                    else -> "3–10s / phrase"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
+                                color = if (isRecording && !waitingForSpeech && clearSpeechMs >= 3000L) EmeraldOk else TextSecondary
                             )
                         }
 
@@ -1002,6 +1108,22 @@ fun VoiceEnrollmentScreen(
                                 .clip(RoundedCornerShape(50))
                         )
 
+                        // Speaking style cue chip ABOVE the phrase
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = SkyAccent.copy(alpha = 0.16f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, SkyAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("enrollment_style_cue_badge")
+                        ) {
+                            Text(
+                                text = String.format(strings.enrollmentStyleCuePrefix, promptItem.styleLabel),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SkyAccent,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = SurfaceElevated,
@@ -1009,13 +1131,72 @@ fun VoiceEnrollmentScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "“${phrases[currentPhraseIdx]}”",
+                                text = "“${promptItem.phraseText}”",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = TextPrimary,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(16.dp)
                             )
+                        }
+
+                        // Live VAD timing readout
+                        if (isRecording) {
+                            val clearSec = clearSpeechMs / 1000f
+                            val elapsedSec = (speechElapsedMs / 1000L).toInt()
+                            val timingText = when {
+                                waitingForSpeech -> strings.enrollmentWaitingSpeech
+                                silenceAfterSpeechMs >= 700L && clearSpeechMs >= 3000L ->
+                                    strings.enrollmentSilenceCountdownLabel
+                                else -> String.format(
+                                    Locale.US,
+                                    strings.enrollmentSpeechTimerLabel,
+                                    clearSec,
+                                    elapsedSec
+                                )
+                            }
+                            Text(
+                                text = timingText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = when {
+                                    waitingForSpeech -> AmberWarn
+                                    clearSpeechMs >= 3000L -> EmeraldOk
+                                    else -> CyanPulse
+                                },
+                                textAlign = TextAlign.Center
+                            )
+                            if (!waitingForSpeech) {
+                                LinearProgressIndicator(
+                                    progress = { (clearSpeechMs / 3000f).coerceIn(0f, 1f) },
+                                    color = if (clearSpeechMs >= 3000L) EmeraldOk else CyanPulse,
+                                    trackColor = SurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                )
+                            }
+                        }
+
+                        // "আবার বলুন" retry banner when speech was < 3 seconds
+                        retryWarningText?.let { retryMsg ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AmberWarn.copy(alpha = 0.16f),
+                                border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("enrollment_retry_again_banner")
+                            ) {
+                                Text(
+                                    text = retryMsg,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AmberWarn,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
 
                         Box(
@@ -1038,7 +1219,7 @@ fun VoiceEnrollmentScreen(
                             )
                             Surface(
                                 onClick = { startOrStopPhrase() },
-                                enabled = verification.isModelPresent && !isProcessingPhrase,
+                                enabled = verification.isModelPresent && !isProcessingPhrase && !isStartingMic,
                                 shape = CircleShape,
                                 color = when {
                                     !verification.isModelPresent -> BorderSubtle
@@ -1051,7 +1232,7 @@ fun VoiceEnrollmentScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     when {
-                                        isProcessingPhrase -> CircularProgressIndicator(
+                                        isStartingMic || isProcessingPhrase -> CircularProgressIndicator(
                                             color = BgObsidian,
                                             strokeWidth = 3.dp,
                                             modifier = Modifier.size(28.dp)
@@ -1073,7 +1254,7 @@ fun VoiceEnrollmentScreen(
                             }
                         }
 
-                        // Live enrollment mic signal meter so user sees audio reaching the microphone
+                        // Live enrollment mic signal meter
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1103,7 +1284,7 @@ fun VoiceEnrollmentScreen(
 
                         Button(
                             onClick = { startOrStopPhrase() },
-                            enabled = verification.isModelPresent && !isProcessingPhrase,
+                            enabled = verification.isModelPresent && !isProcessingPhrase && !isStartingMic,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isRecording) RoseAlert else CyanPulse,
                                 contentColor = BgObsidian
@@ -1121,10 +1302,10 @@ fun VoiceEnrollmentScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isRecording) {
-                                    strings.enrollmentStopPhrase
-                                } else {
-                                    strings.enrollmentRecordPhrase
+                                text = when {
+                                    isStartingMic -> strings.enrollmentStartingMicLabel
+                                    isRecording -> strings.enrollmentStopPhrase
+                                    else -> strings.enrollmentRecordPhrase
                                 }
                             )
                         }

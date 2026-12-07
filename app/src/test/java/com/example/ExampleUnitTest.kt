@@ -291,4 +291,62 @@ class ExampleUnitTest {
 
         assertEquals("বাই জারভিস", dict.normalizeTranscriptForAssistant("বায় জরভিস"))
     }
+
+    @Test
+    fun resumableDownloaderHelpersCheckShaStorageAndEta() {
+        val temp = kotlin.io.path.createTempFile("jarvis_sha_test", ".bin").toFile()
+        try {
+            temp.writeBytes("jarvis-test-payload".toByteArray())
+            val digest = com.example.data.resources.ResumableFileDownloader.computeSha256Hex(temp)
+            assertEquals(64, digest.length)
+            assertEquals(digest, com.example.data.resources.ResumableFileDownloader.computeSha256Hex(temp))
+
+            assertTrue(
+                com.example.data.resources.ResumableFileDownloader.hasEnoughStorage(
+                    availableBytes = 100L * 1024L * 1024L,
+                    expectedTotalBytes = 25L * 1024L * 1024L,
+                    alreadyDownloadedPartBytes = 0L
+                )
+            )
+            assertTrue(
+                !com.example.data.resources.ResumableFileDownloader.hasEnoughStorage(
+                    availableBytes = 20L * 1024L * 1024L,
+                    expectedTotalBytes = 25L * 1024L * 1024L,
+                    alreadyDownloadedPartBytes = 0L
+                )
+            )
+
+            val eta = com.example.data.resources.ResumableFileDownloader.computeEtaSeconds(
+                sessionBytesCopied = 2L * 1024L * 1024L,
+                elapsedMs = 2000L,
+                remainingBytes = 10L * 1024L * 1024L
+            )
+            assertEquals(10L, eta)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Test
+    fun enrollmentTimingConstantsMatchSpec() {
+        assertEquals(10_000L, com.example.voice.verification.EnrollmentRecorder.MAX_SPEECH_DURATION_MS)
+        assertEquals(1_500L, com.example.voice.verification.EnrollmentRecorder.AUTO_STOP_SILENCE_MS)
+        assertEquals(3_000L, com.example.voice.verification.EnrollmentRecorder.MIN_CLEAR_SPEECH_MS)
+    }
+
+    @Test
+    fun modelsManifestFileHasValidChecksumsAndEntries() {
+        val manifestFile = listOf(
+            java.io.File("../resources/models_manifest.json"),
+            java.io.File("resources/models_manifest.json")
+        ).firstOrNull { it.isFile }
+        assertTrue("models_manifest.json must exist in repo resources/", manifestFile != null)
+        val raw = manifestFile!!.readText(Charsets.UTF_8)
+        assertTrue(raw.contains("\"speaker_ecapa_tdnn\""))
+        assertTrue(raw.contains("\"purpose_bn\""))
+        assertTrue(raw.contains("\"size_mb\""))
+        assertTrue(raw.contains("\"download_url\""))
+        assertTrue(raw.contains("\"sha256\""))
+        assertTrue(raw.contains("d71b85d9b48058ef68004f04f1b78acebefb9dfcf542e19b976a12a5ad1f10b0"))
+    }
 }

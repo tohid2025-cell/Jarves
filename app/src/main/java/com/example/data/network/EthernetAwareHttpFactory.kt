@@ -61,18 +61,54 @@ object EthernetAwareHttpFactory {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    fun describeActiveNetwork(context: Context?): String {
+    enum class NetworkTransportType {
+        WIFI,
+        CELLULAR,
+        ETHERNET,
+        VPN,
+        OTHER,
+        OFFLINE
+    }
+
+    fun classifyNetworkTransport(context: Context?): NetworkTransportType {
         val cm = context?.applicationContext
             ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return "Unknown"
-        val net = findBestNetwork(cm) ?: return "Offline / No active route"
-        val caps = cm.getNetworkCapabilities(net) ?: return "Connected (Unknown)"
+            ?: return NetworkTransportType.OFFLINE
+        val net = findBestNetwork(cm) ?: return NetworkTransportType.OFFLINE
+        val caps = cm.getNetworkCapabilities(net) ?: return NetworkTransportType.OFFLINE
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return NetworkTransportType.OFFLINE
+        }
         return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "USB Ethernet (LAN)"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
-            else -> "Connected"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransportType.ETHERNET
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkTransportType.WIFI
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkTransportType.CELLULAR
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransportType.VPN
+            else -> NetworkTransportType.OTHER
+        }
+    }
+
+    fun isMeteredConnection(context: Context?): Boolean {
+        val cm = context?.applicationContext
+            ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val transport = classifyNetworkTransport(context)
+        if (transport == NetworkTransportType.CELLULAR) return true
+        return try {
+            cm.isActiveNetworkMetered
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun describeActiveNetwork(context: Context?): String {
+        return when (classifyNetworkTransport(context)) {
+            NetworkTransportType.ETHERNET -> "USB Ethernet (LAN)"
+            NetworkTransportType.WIFI -> "Wi-Fi"
+            NetworkTransportType.CELLULAR -> "Mobile Data"
+            NetworkTransportType.VPN -> "VPN"
+            NetworkTransportType.OTHER -> "Connected"
+            NetworkTransportType.OFFLINE -> "Offline / No active route"
         }
     }
 

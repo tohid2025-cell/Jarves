@@ -11,15 +11,39 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
+data class EnrollmentCaptureProgress(
+    val waitingForSpeech: Boolean,
+    val speechElapsedMs: Long,
+    val clearSpeechMs: Long,
+    val silenceAfterSpeechMs: Long,
+    val amplitude: Float
+)
+
+data class EnrollmentExtractionResult(
+    val samples: FloatArray,
+    val clearSpeechMs: Long,
+    val error: String?
+)
+
 /**
- * Records 16kHz PCM16 mono audio snippets during enrollment (4 phrases of ~4-5s = ~16-20s total),
- * acquires exclusive microphone ownership via MicOwnershipManager so no background WakeWord/LiveVoice
- * controller competes for the mic, and returns normalized FloatArray samples for on-device ONNX inference.
+ * Single-mic (`MicOwnershipManager`) 16kHz PCM16 recorder for Voice Enrollment.
+ *
+ * Timing rules:
+ * - Pre-speech silence does NOT consume recording time; retains a 240ms rolling pre-roll.
+ * - Counts up to `MAX_SPEECH_DURATION_MS` (10s) starting from the first detected speech frame.
+ * - Auto-stops once `AUTO_STOP_SILENCE_MS` (1.5s) of silence follows speech onset.
+ * - Tracks `clearSpeechMs` so phrases shorter than 3.0s clear speech can be rejected cleanly.
+ * - Falls back automatically from VOICE_RECOGNITION -> MIC if 0-signal dead audio is detected,
+ *   and surfaces real errors if mic stays dead or busy.
  */
 class EnrollmentRecorder {
 
     private val isRecordingFlag = AtomicBoolean(false)
+    private val autoStopNotified = AtomicBoolean(false)
+
+    @Volatile
     private var audioRecord: AudioRecord? = null
+    @Volatile
     private var recordThread: Thread? = null
     private val pcmStream = ByteArrayOutputStream()
     private val lock = Any()
@@ -27,6 +51,8 @@ class EnrollmentRecorder {
 
     @Volatile
     private var lastError: String? = null
+    @Volatile
+    private var recordedClearSpeechMs: Long = 0L
 
     init {
         MicOwnershipManager.registerReleaser(OWNER_ID) {
@@ -47,15 +73,7 @@ class EnrollmentRecorder {
     }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(
-        onAmplitude: (Float) -> Unit,
-        onError: (String) -> Unit
-    ): Boolean {
-        // Ensure ALL other mic consumers (WakeWord / LiveVoice / VoiceController) are 100% stopped first
-        MicOwnershipManager.acquireExclusive(OWNER_ID, settleDelayMs = 110L)
-        stopRecordingInternal(keepOwnership = true)
-        lastError = null
-
+    private fun openBestAudioRecord(preferredSource: Int? = null): Pair<AudioRecord?, String?> {
         val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
         val minBuf = AudioRecord.getMinBufferSize(
             sampleRate,
@@ -63,11 +81,14 @@ class EnrollmentRecorder {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(1280)
 
-        var initFailureReason: String? = null
-        val recorder = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
-        ).firstNotNullOfOrNull { src ->
+        val sources = if (preferredSource != null) {
+            listOf(preferredSource)
+        } else {
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        }
+
+        var lastReason: String? = null
+        for (src in sources) {
             try {
                 val cand = AudioRecord(
                     src,
@@ -76,22 +97,51 @@ class EnrollmentRecorder {
                     AudioFormat.ENCODING_PCM_16BIT,
                     minBuf
                 )
-                if (cand.state == AudioRecord.STATE_INITIALIZED) cand else {
+                if (cand.state == AudioRecord.STATE_INITIALIZED) {
+                    cand.startRecording()
+                    if (cand.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        return cand to null
+                    }
+                    lastReason = "AudioSource($src) refused to enter recording state."
+                    cand.stop()
                     cand.release()
-                    null
+                } else {
+                    lastReason = "AudioSource($src) failed initialization (state=${cand.state})."
+                    cand.release()
                 }
             } catch (t: Throwable) {
-                initFailureReason = "${t.javaClass.simpleName}: ${t.message ?: "init failed"}"
-                null
+                lastReason = "${t.javaClass.simpleName}: ${t.message ?: "init failed"}"
             }
         }
+        return null to lastReason
+    }
 
-        if (recorder == null) {
+    @SuppressLint("MissingPermission")
+    fun startRecording(
+        maxSpeechMs: Long = MAX_SPEECH_DURATION_MS,
+        autoStopSilenceMs: Long = AUTO_STOP_SILENCE_MS,
+        enableVadTiming: Boolean = true,
+        onProgress: (EnrollmentCaptureProgress) -> Unit = {},
+        onAutoStop: (noSpeechTimeout: Boolean) -> Unit = {},
+        onError: (String) -> Unit
+    ): Boolean {
+        val prevOwner = MicOwnershipManager.activeOwner()
+        MicOwnershipManager.acquireExclusive(OWNER_ID, settleDelayMs = 120L)
+        stopRecordingInternal(keepOwnership = true)
+        lastError = null
+        recordedClearSpeechMs = 0L
+        autoStopNotified.set(false)
+
+        val (initialRec, initErr) = openBestAudioRecord()
+        if (initialRec == null) {
             MicOwnershipManager.release(OWNER_ID)
-            val msg = if (!initFailureReason.isNullOrBlank()) {
-                "Mic init failed: $initFailureReason"
+            val holderNote = if (!prevOwner.isNullOrBlank() && prevOwner != OWNER_ID) {
+                " (mic previously held by $prevOwner)"
+            } else ""
+            val msg = if (!initErr.isNullOrBlank()) {
+                "Mic unavailable$holderNote: $initErr"
             } else {
-                "Microphone is busy or unavailable (another session or app may hold the mic)."
+                "Microphone is busy or unavailable$holderNote."
             }
             lastError = msg
             postMain { onError(msg) }
@@ -100,95 +150,256 @@ class EnrollmentRecorder {
 
         synchronized(lock) {
             pcmStream.reset()
-            audioRecord = recorder
+            audioRecord = initialRec
         }
 
-        return try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                stopRecordingInternal()
-                val msg = "Microphone refused to start recording (mic busy or blocked by system)."
-                lastError = msg
-                postMain { onError(msg) }
-                return false
-            }
-            isRecordingFlag.set(true)
-            recordThread = thread(start = true, name = "VoiceEnrollmentRecord") {
-                val buf = ByteArray(640) // 20ms @ 16kHz
-                var lastAmpMs = 0L
-                var silentZeroReads = 0
-                var sawNonZeroAudio = false
-                try {
-                    while (isRecordingFlag.get() &&
-                        recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
-                    ) {
-                        val read = recorder.read(buf, 0, buf.size)
-                        if (!isRecordingFlag.get()) break
-                        if (read > 0) {
+        isRecordingFlag.set(true)
+        recordThread = thread(start = true, name = "VoiceEnrollmentRecord") {
+            var currentRec: AudioRecord = initialRec
+            var retriedWithMicFallback = false
+            val buf = ByteArray(640) // 20ms @ 16kHz
+            val preRoll = ArrayDeque<ByteArray>()
+            var lastUiReportMs = 0L
+            var silentZeroReads = 0
+            var sawNonZeroAudio = false
+
+            // Calibration & speech timing state
+            val openTimeMs = System.currentTimeMillis()
+            var noiseFloorAccum = 0.0
+            var noiseSamples = 0
+            var noiseFloor = 0.004f
+            var hasSpeechStarted = false
+            var speechStartTimeMs = 0L
+            var lastVoicedTimeMs = 0L
+            var hangoverMs = 0L
+            var clearSpeechMs = 0L
+
+            try {
+                while (isRecordingFlag.get()) {
+                    val read = currentRec.read(buf, 0, buf.size)
+                    if (!isRecordingFlag.get()) break
+
+                    if (read < 0) {
+                        val errMsg = "AudioRecord read failed (error code $read)."
+                        lastError = errMsg
+                        postMain { onError(errMsg) }
+                        break
+                    }
+                    if (read == 0) continue
+
+                    val rms = SpeakerFeatureExtractor.computeRmsPcm16(buf, read)
+                    if (rms > 0.0001f) {
+                        sawNonZeroAudio = true
+                        silentZeroReads = 0
+                    } else if (!sawNonZeroAudio) {
+                        silentZeroReads++
+                        if (silentZeroReads == 25 &&
+                            !retriedWithMicFallback &&
+                            currentRec.audioSource != MediaRecorder.AudioSource.MIC
+                        ) {
+                            // Some devices mute VOICE_RECOGNITION stream silently; retry once with raw MIC
+                            retriedWithMicFallback = true
+                            try {
+                                currentRec.stop()
+                                currentRec.release()
+                            } catch (_: Exception) {
+                            }
+                            val (fallbackRec, fallbackErr) = openBestAudioRecord(MediaRecorder.AudioSource.MIC)
+                            if (fallbackRec == null) {
+                                val errMsg = "Mic open failed after 0-signal fallback: ${fallbackErr ?: "busy"}"
+                                lastError = errMsg
+                                postMain { onError(errMsg) }
+                                break
+                            }
                             synchronized(lock) {
-                                if (pcmStream.size() < 256_000) {
-                                    pcmStream.write(buf, 0, read)
-                                }
+                                audioRecord = fallbackRec
                             }
-                            val rms = SpeakerFeatureExtractor.computeRmsPcm16(buf, read)
-                            if (rms > 0.0001f) {
-                                sawNonZeroAudio = true
-                            } else if (!sawNonZeroAudio) {
-                                silentZeroReads++
-                                if (silentZeroReads == 40) {
-                                    lastError = "Mic is open but receiving 0 signal (mic muted or held by Android)."
-                                }
-                            }
-                            val now = System.currentTimeMillis()
-                            if (now - lastAmpMs >= 45L) {
-                                lastAmpMs = now
-                                val norm = (rms / 0.18f).coerceIn(0f, 1f)
-                                postMain { onAmplitude(norm) }
-                            }
-                        } else if (read < 0) {
-                            val errMsg = "AudioRecord read failed (error code $read)."
+                            currentRec = fallbackRec
+                            silentZeroReads = 0
+                            continue
+                        }
+                        if (silentZeroReads >= 40) {
+                            val errMsg = "Mic is open but receiving 0 signal (muted or occupied by another app)."
                             lastError = errMsg
                             postMain { onError(errMsg) }
                             break
                         }
                     }
-                } catch (t: Throwable) {
-                    if (isRecordingFlag.get()) {
-                        val errMsg = "Microphone stream interrupted: ${t.message ?: t.javaClass.simpleName}"
-                        lastError = errMsg
-                        postMain { onError(errMsg) }
+
+                    val now = System.currentTimeMillis()
+                    if (!hasSpeechStarted) {
+                        // Save rolling 240ms pre-roll (12 chunks)
+                        if (preRoll.size >= 12) preRoll.removeFirst()
+                        preRoll.addLast(buf.copyOf(read))
+
+                        if (noiseSamples < 8) {
+                            noiseFloorAccum += rms
+                            noiseSamples++
+                            noiseFloor = (noiseFloorAccum / noiseSamples).toFloat().coerceIn(0.002f, 0.018f)
+                        }
+                    }
+
+                    val speechThreshold = maxOf(0.0075f, noiseFloor * 2.1f).coerceAtMost(0.032f)
+
+                    if (!enableVadTiming) {
+                        // Simple fixed-duration capture mode (e.g., 3s Quick Test)
+                        synchronized(lock) {
+                            if (pcmStream.size() < MAX_BUFFER_BYTES) {
+                                pcmStream.write(buf, 0, read)
+                            }
+                        }
+                        if (now - lastUiReportMs >= 50L) {
+                            lastUiReportMs = now
+                            val amp = (rms / 0.16f).coerceIn(0f, 1f)
+                            postMain {
+                                onProgress(
+                                    EnrollmentCaptureProgress(
+                                        waitingForSpeech = false,
+                                        speechElapsedMs = now - openTimeMs,
+                                        clearSpeechMs = now - openTimeMs,
+                                        silenceAfterSpeechMs = 0L,
+                                        amplitude = amp
+                                    )
+                                )
+                            }
+                        }
+                        continue
+                    }
+
+                    if (!hasSpeechStarted) {
+                        if (rms >= speechThreshold) {
+                            hasSpeechStarted = true
+                            speechStartTimeMs = now
+                            lastVoicedTimeMs = now
+                            hangoverMs = HANGOVER_WINDOW_MS
+                            clearSpeechMs = CHUNK_MS
+                            recordedClearSpeechMs = clearSpeechMs
+
+                            synchronized(lock) {
+                                while (preRoll.isNotEmpty() && pcmStream.size() < MAX_BUFFER_BYTES) {
+                                    pcmStream.write(preRoll.removeFirst())
+                                }
+                            }
+                        } else {
+                            // Pre-speech silence does NOT count toward the 10s speech limit;
+                            // guard only against an abandoned open mic after 15s of total silence.
+                            if (now - openTimeMs >= MAX_PRE_SPEECH_WAIT_MS) {
+                                if (autoStopNotified.compareAndSet(false, true)) {
+                                    postMain { onAutoStop(true) }
+                                }
+                                break
+                            }
+                            if (now - lastUiReportMs >= 60L) {
+                                lastUiReportMs = now
+                                val amp = (rms / 0.16f).coerceIn(0f, 1f)
+                                postMain {
+                                    onProgress(
+                                        EnrollmentCaptureProgress(
+                                            waitingForSpeech = true,
+                                            speechElapsedMs = 0L,
+                                            clearSpeechMs = 0L,
+                                            silenceAfterSpeechMs = 0L,
+                                            amplitude = amp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        synchronized(lock) {
+                            if (pcmStream.size() < MAX_BUFFER_BYTES) {
+                                pcmStream.write(buf, 0, read)
+                            }
+                        }
+                        val speechElapsedMs = now - speechStartTimeMs
+                        val silenceMs: Long
+                        if (rms >= speechThreshold) {
+                            lastVoicedTimeMs = now
+                            hangoverMs = HANGOVER_WINDOW_MS
+                            clearSpeechMs += CHUNK_MS
+                            silenceMs = 0L
+                        } else {
+                            silenceMs = now - lastVoicedTimeMs
+                            if (hangoverMs > 0L) {
+                                hangoverMs = (hangoverMs - CHUNK_MS).coerceAtLeast(0L)
+                                clearSpeechMs += CHUNK_MS
+                            }
+                        }
+                        recordedClearSpeechMs = clearSpeechMs
+
+                        if (now - lastUiReportMs >= 55L) {
+                            lastUiReportMs = now
+                            val amp = (rms / 0.16f).coerceIn(0f, 1f)
+                            val cs = clearSpeechMs
+                            postMain {
+                                onProgress(
+                                    EnrollmentCaptureProgress(
+                                        waitingForSpeech = false,
+                                        speechElapsedMs = speechElapsedMs,
+                                        clearSpeechMs = cs,
+                                        silenceAfterSpeechMs = silenceMs,
+                                        amplitude = amp
+                                    )
+                                )
+                            }
+                        }
+
+                        if (silenceMs >= autoStopSilenceMs || speechElapsedMs >= maxSpeechMs) {
+                            if (autoStopNotified.compareAndSet(false, true)) {
+                                postMain { onAutoStop(false) }
+                            }
+                            break
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                if (isRecordingFlag.get()) {
+                    val errMsg = "Microphone stream interrupted: ${t.message ?: t.javaClass.simpleName}"
+                    lastError = errMsg
+                    postMain { onError(errMsg) }
+                }
             }
-            true
-        } catch (t: Throwable) {
-            stopRecordingInternal()
-            val msg = "Failed to start recording: ${t.message ?: t.javaClass.simpleName}"
-            lastError = msg
-            postMain { onError(msg) }
-            false
         }
+        return true
     }
 
-    fun stopAndExtractSamples(): FloatArray {
+    fun stopAndExtractDetailed(requireMinClearSpeechMs: Long = MIN_CLEAR_SPEECH_MS): EnrollmentExtractionResult {
+        val clearMs = recordedClearSpeechMs
         val rawBytes = stopRecordingInternal()
         if (rawBytes.isEmpty()) {
-            if (lastError.isNullOrBlank()) {
-                lastError = "No microphone audio captured (0 bytes). Another voice session may be holding the mic."
-            }
-            return FloatArray(0)
+            val err = lastError ?: "No microphone audio captured (0 bytes)."
+            lastError = err
+            return EnrollmentExtractionResult(FloatArray(0), clearMs, err)
         }
         val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(rawBytes)
         val trimmed = SpeakerFeatureExtractor.trimSilence(floats, 0.004f)
-        if (trimmed.size >= SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) {
-            return trimmed
+        val overallRms = SpeakerFeatureExtractor.computeRms(trimmed)
+        if (overallRms < 0.0008f) {
+            val err = "Only silence recorded (0 signal) — speak closer or restart mic."
+            lastError = err
+            return EnrollmentExtractionResult(FloatArray(0), 0L, err)
         }
-        val overallRms = SpeakerFeatureExtractor.computeRms(floats)
-        if (overallRms < 0.0005f) {
-            lastError = "Only silence recorded (0 signal) — speak closer or restart mic."
-            return FloatArray(0)
+        // Estimated voiced duration combines detected clear speech frames & trimmed envelope length
+        val trimmedMs = (trimmed.size * 1000L) / SpeakerFeatureExtractor.SAMPLE_RATE_HZ
+        val effectiveClearMs = maxOf(clearMs, if (overallRms >= 0.004f) minOf(trimmedMs, clearMs + 300L) else clearMs)
+        if (requireMinClearSpeechMs > 0L && effectiveClearMs < requireMinClearSpeechMs) {
+            return EnrollmentExtractionResult(
+                samples = FloatArray(0),
+                clearSpeechMs = effectiveClearMs,
+                error = null // handled as "আবার বলুন" retry prompt in UI
+            )
         }
-        return floats
+        val usable = if (trimmed.size >= SpeakerFeatureExtractor.SAMPLE_RATE_HZ / 3) trimmed else floats
+        return EnrollmentExtractionResult(
+            samples = usable,
+            clearSpeechMs = effectiveClearMs,
+            error = null
+        )
+    }
+
+    fun stopAndExtractSamples(): FloatArray {
+        val res = stopAndExtractDetailed(requireMinClearSpeechMs = 0L)
+        return res.samples
     }
 
     private fun stopRecordingInternal(keepOwnership: Boolean = false): ByteArray {
@@ -232,5 +443,12 @@ class EnrollmentRecorder {
 
     companion object {
         private const val OWNER_ID = "enrollment"
+        const val MAX_SPEECH_DURATION_MS = 10_000L
+        const val AUTO_STOP_SILENCE_MS = 1_500L
+        const val MIN_CLEAR_SPEECH_MS = 3_000L
+        private const val MAX_PRE_SPEECH_WAIT_MS = 15_000L
+        private const val CHUNK_MS = 20L
+        private const val HANGOVER_WINDOW_MS = 280L
+        private const val MAX_BUFFER_BYTES = 420_000 // ~13.1s @ 16kHz PCM16
     }
 }

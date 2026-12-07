@@ -128,6 +128,8 @@ fun SettingsScreen(
     onDownloadResourcePack: (String) -> Unit,
     onImportResourcePack: (String, Uri) -> Unit,
     onDeleteResourcePack: (String) -> Unit,
+    onOpenResourceManager: () -> Unit = {},
+    onDismissMissingResource: () -> Unit = {},
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -940,6 +942,37 @@ fun SettingsScreen(
                         }
                     }
                 } else {
+                    val missingPackPrompt = uiState.missingResourcePrompt
+                    if (missingPackPrompt != null) {
+                        val missingName = if (uiState.language == AppLanguage.BENGALI) {
+                            missingPackPrompt.titleBn
+                        } else {
+                            missingPackPrompt.titleEn
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoseAlert.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.missingResourceTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = RoseAlert
+                                )
+                                Text(
+                                    text = String.format(strings.missingResourcePromptFormat, missingName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     OutlinedButton(
                         onClick = onDownloadSpeakerModel,
                         enabled = !verification.isDownloadingModel,
@@ -966,6 +999,30 @@ fun SettingsScreen(
                             },
                             color = AmberWarn
                         )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            onDismissMissingResource()
+                            onOpenResourceManager()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_missing_go_resource_manager_button")
+                    ) {
+                        Icon(
+                            imageVector = JarvisIcons.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.goToResourceManagerButton)
                     }
                 }
 
@@ -1131,11 +1188,44 @@ fun SettingsScreen(
                             color = EmeraldOk
                         )
                         Text(
+                            text = String.format(
+                                java.util.Locale.US,
+                                strings.resourceFreeStorageLabel,
+                                resCenter.freeStorageGb,
+                                resCenter.freeStorageMb
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanPulse
+                        )
+                        Text(
                             text = strings.resourceProtectedNote,
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Button(
+                    onClick = onOpenResourceManager,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("open_resource_manager_button")
+                ) {
+                    Icon(
+                        imageVector = JarvisIcons.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.openResourceManagerButton)
                 }
 
                 Spacer(Modifier.height(10.dp))

@@ -149,6 +149,8 @@ fun TalkScreen(
     onOpenSettings: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenResourceManager: () -> Unit = {},
+    onDismissMissingResource: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -699,6 +701,78 @@ fun TalkScreen(
                 }
             }
 
+            AnimatedVisibility(visible = uiState.missingResourcePrompt != null) {
+                uiState.missingResourcePrompt?.let { missingPack ->
+                    val missingTitle = if (uiState.language == AppLanguage.BENGALI) {
+                        missingPack.titleBn
+                    } else {
+                        missingPack.titleEn
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = AmberWarn.copy(alpha = 0.14f)),
+                        border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .testTag("talk_missing_resource_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.missingResourceTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AmberWarn,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = String.format(strings.missingResourcePromptFormat, missingTitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onDismissMissingResource()
+                                        onOpenResourceManager()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanPulse,
+                                        contentColor = BgObsidian
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("talk_go_resource_manager_button")
+                                ) {
+                                    Icon(
+                                        imageVector = JarvisIcons.CloudDownload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.goToResourceManagerButton)
+                                }
+                                OutlinedButton(
+                                    onClick = onDismissMissingResource,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(strings.cancel, color = TextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = uiState.statusBanner != null) {
                 uiState.statusBanner?.let { info ->
                     Card(
@@ -1163,6 +1237,29 @@ fun TalkScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.testTag("talk_speaker_verdict_text")
                                     )
+                                }
+                            }
+
+                            if (sv.enabled && !sv.isModelPresent) {
+                                Button(
+                                    onClick = onOpenResourceManager,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanPulse,
+                                        contentColor = BgObsidian
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("monitor_go_resource_manager_button")
+                                ) {
+                                    Icon(
+                                        imageVector = JarvisIcons.CloudDownload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.goToResourceManagerButton)
                                 }
                             }
 

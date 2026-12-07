@@ -48,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.i18n.AppStrings
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.MemoryScreen
+import com.example.ui.screens.ResourceManagerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
 import com.example.ui.screens.VoiceEnrollmentScreen
@@ -64,6 +65,7 @@ object JarvisRoutes {
     const val GUIDE = "guide"
     const val SETTINGS = "settings"
     const val VOICE_ENROLLMENT = "voice_enrollment"
+    const val RESOURCE_MANAGER = "resource_manager"
 }
 
 private data class NavDestinationItem(
@@ -268,6 +270,8 @@ fun JarvisApp(
                                 onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
+                                onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
+                                onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -326,6 +330,8 @@ fun JarvisApp(
                                 onDownloadResourcePack = viewModel::downloadResourcePack,
                                 onImportResourcePack = viewModel::importResourcePack,
                                 onDeleteResourcePack = viewModel::deleteResourcePack,
+                                onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
+                                onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
                             )
                         }
@@ -340,7 +346,20 @@ fun JarvisApp(
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
                                 onDownloadModel = viewModel::downloadSpeakerModel,
                                 onImportModel = viewModel::importSpeakerModel,
+                                onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onTestMyVoice = viewModel::testVoiceprintSample,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(JarvisRoutes.RESOURCE_MANAGER) {
+                            ResourceManagerScreen(
+                                uiState = uiState,
+                                onRefreshResources = viewModel::refreshVoiceprintStatus,
+                                onSyncCatalog = viewModel::syncResourceCatalog,
+                                onDownloadPack = viewModel::downloadResourcePack,
+                                onPauseDownload = viewModel::pauseResourceDownload,
+                                onImportPack = viewModel::importResourcePack,
+                                onDeletePack = viewModel::deleteResourcePack,
                                 onBack = { navController.popBackStack() }
                             )
                         }

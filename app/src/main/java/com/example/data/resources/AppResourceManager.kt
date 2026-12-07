@@ -7,43 +7,75 @@ import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
 import com.example.voice.BengaliCommandDictionary
 import com.example.voice.verification.SpeakerVerificationCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ResourcePackKind {
     SPEAKER_MODEL,
+    SPEECH_MODEL,
+    AI_MODEL,
     KNOWLEDGE_PACK,
     DATA_ASSET
+}
+
+enum class ResourceDownloadStatus {
+    NOT_DOWNLOADED,
+    DOWNLOADING,
+    DOWNLOADED
 }
 
 data class ResourcePackUiItem(
     val id: String,
     val titleEn: String,
     val titleBn: String,
+    val purposeEn: String,
+    val purposeBn: String,
     val descriptionEn: String,
     val descriptionBn: String,
     val kind: ResourcePackKind,
+    val featureKey: String = "",
     val version: String,
     val approxSizeMb: Float,
     val fileName: String,
     val downloadUrls: List<String>,
+    val sha256: String? = null,
     val isInstalled: Boolean = false,
     val installedSizeBytes: Long = 0L,
     val isDownloading: Boolean = false,
     val downloadProgress: Float? = null,
     val downloadedMb: Float = 0f,
     val totalMb: Float = 0f,
+    val etaSeconds: Long? = null,
+    val partialBytes: Long = 0L,
     val error: String? = null
 ) {
+    val status: ResourceDownloadStatus
+        get() = when {
+            isDownloading -> ResourceDownloadStatus.DOWNLOADING
+            isInstalled -> ResourceDownloadStatus.DOWNLOADED
+            else -> ResourceDownloadStatus.NOT_DOWNLOADED
+        }
+
+    val hasPartialDownload: Boolean
+        get() = !isInstalled && !isDownloading && partialBytes > 0L
+
+    val partialMb: Float
+        get() = partialBytes.toFloat() / (1024f * 1024f)
+
     val installedSizeMb: Float
         get() = installedSizeBytes.toFloat() / (1024f * 1024f)
 }
@@ -52,21 +84,27 @@ data class ResourceCenterSnapshot(
     val packs: List<ResourcePackUiItem> = emptyList(),
     val isSyncingCatalog: Boolean = false,
     val lastSyncMessage: String? = null,
-    val lastSyncError: String? = null
+    val lastSyncError: String? = null,
+    val freeStorageBytes: Long = 0L
 ) {
     val installedCount: Int
         get() = packs.count { it.isInstalled }
     val totalInstalledMb: Float
         get() = packs.filter { it.isInstalled }.sumOf { it.installedSizeBytes }.toFloat() / (1024f * 1024f)
+    val freeStorageMb: Float
+        get() = freeStorageBytes.toFloat() / (1024f * 1024f)
+    val freeStorageGb: Float
+        get() = freeStorageBytes.toFloat() / (1024f * 1024f * 1024f)
 }
 
 /**
- * Manages lightweight APK add-on resources (ML weights like .onnx, JSON prompt/knowledge packs,
- * offline data assets) downloaded after install from GitHub or imported from phone storage.
+ * Manages downloadable AI/Voice/Dictionary resources declared in GitHub `resources/models_manifest.json`.
  *
- * Play-policy compliant: strictly allows non-executable data/model formats only (never .dex/.jar/.so/.apk).
- * Clear-Cache safe: stores everything in `filesDir/speaker_models` and `filesDir/jarvis_resources`,
- * completely isolated from `cacheDir` and Room `ChatMessageEntity`.
+ * - Reads only from the manifest (never searches the web dynamically); adding/changing entries in
+ *   GitHub `resources/models_manifest.json` updates available downloads without an app update.
+ * - Uses `ResumableFileDownloader` for HTTP Range resume, ETA, low-storage precheck, and SHA-256 checks.
+ * - Play-policy compliant: strictly blocks executable extensions (.dex/.jar/.so/.apk/.sh).
+ * - Clear-Cache & app-update safe: stores files in `filesDir/speaker_models` and `filesDir/jarvis_resources`.
  */
 class AppResourceManager(
     context: Context,
@@ -91,8 +129,16 @@ class AppResourceManager(
     @Volatile
     private var lastRepoSlug: String = AppUpdateChecker.DEFAULT_REPO
 
-    private val activeDownloads = mutableMapOf<String, Pair<Float?, Pair<Float, Float>>>()
-    private val packErrors = mutableMapOf<String, String?>()
+    private data class ActiveDownloadMetrics(
+        val progress: Float?,
+        val downloadedMb: Float,
+        val totalMb: Float,
+        val etaSeconds: Long?
+    )
+
+    private val activeDownloads = ConcurrentHashMap<String, ActiveDownloadMetrics>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val packErrors = ConcurrentHashMap<String, String?>()
 
     init {
         applyInstalledBengaliDictionary()
@@ -143,44 +189,85 @@ class AppResourceManager(
         rebuildPackList(ownerRepo)
     }
 
+    fun findPackById(packId: String): ResourcePackUiItem? =
+        _state.value.packs.firstOrNull { it.id == packId }
+
+    fun findMissingPackForFeature(featureKey: String): ResourcePackUiItem? {
+        return _state.value.packs.firstOrNull {
+            it.featureKey.equals(featureKey, ignoreCase = true) && !it.isInstalled
+        }
+    }
+
     suspend fun syncCatalogFromGithub(repoInput: String): Result<Int> = withContext(Dispatchers.IO) {
         val ownerRepo = AppUpdateChecker.parseGithubOwnerRepo(repoInput)
             ?: AppUpdateChecker.DEFAULT_REPO
         lastRepoSlug = ownerRepo
 
-        _state.update { it.copy(isSyncingCatalog = true, lastSyncError = null) }
+        _state.update {
+            it.copy(
+                isSyncingCatalog = true,
+                lastSyncError = null,
+                freeStorageBytes = ResumableFileDownloader.getAvailableBytes(appContext.filesDir)
+            )
+        }
+
+        if (!EthernetAwareHttpFactory.isInternetAvailable(appContext)) {
+            rebuildPackList(ownerRepo)
+            val errMsg = "No internet connection — showing cached resource list."
+            _state.update {
+                it.copy(
+                    isSyncingCatalog = false,
+                    lastSyncMessage = null,
+                    lastSyncError = errMsg
+                )
+            }
+            return@withContext Result.failure(IllegalStateException(errMsg))
+        }
 
         var fetchedJson: String? = null
         var lastError: Throwable? = null
-        for (branch in listOf("main", "master")) {
-            val url = "https://raw.githubusercontent.com/$ownerRepo/$branch/$REMOTE_MANIFEST_PATH"
-            try {
-                val req = Request.Builder()
-                    .url(url)
-                    .addHeader("Cache-Control", "no-cache")
-                    .addHeader("User-Agent", "Jarvis-Android-App")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        if (body.isNotBlank()) {
-                            // Verify valid JSON before saving
-                            parseManifestJson(body)
-                            fetchedJson = body
+        val candidatePaths = listOf(REMOTE_MODELS_MANIFEST_PATH, REMOTE_LEGACY_MANIFEST_PATH)
+
+        outer@ for (path in candidatePaths) {
+            for (branch in listOf("main", "master")) {
+                val url = "https://raw.githubusercontent.com/$ownerRepo/$branch/$path"
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .addHeader("Cache-Control", "no-cache")
+                        .addHeader("User-Agent", "Jarvis-Android-App")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val body = resp.body?.string().orEmpty()
+                            if (body.isNotBlank()) {
+                                val parsed = parseManifestJson(body)
+                                if (parsed.isEmpty()) {
+                                    lastError = IllegalArgumentException("Manifest '$path' contains no valid entries.")
+                                } else {
+                                    fetchedJson = body
+                                }
+                            }
+                        } else if (resp.code != 404) {
+                            lastError = IllegalStateException("GitHub manifest HTTP ${resp.code} ($path)")
+                        } else {
+                            lastError = IllegalStateException("Manifest not found (HTTP 404): $path")
                         }
-                    } else if (resp.code != 404) {
-                        lastError = IllegalStateException("GitHub catalog returned HTTP ${resp.code}")
                     }
+                    if (fetchedJson != null) break@outer
+                } catch (t: Throwable) {
+                    lastError = IllegalStateException(
+                        "Failed to load manifest ($path): ${t.message ?: t.javaClass.simpleName}",
+                        t
+                    )
                 }
-                if (fetchedJson != null) break
-            } catch (t: Throwable) {
-                lastError = t
             }
         }
 
-        if (fetchedJson != null) {
+        val syncedJson = fetchedJson
+        if (syncedJson != null) {
             try {
-                cachedManifestFile.writeText(fetchedJson!!, Charsets.UTF_8)
+                cachedManifestFile.writeText(syncedJson, Charsets.UTF_8)
             } catch (_: Exception) {
             }
             rebuildPackList(ownerRepo)
@@ -188,132 +275,164 @@ class AppResourceManager(
             _state.update {
                 it.copy(
                     isSyncingCatalog = false,
-                    lastSyncMessage = "Synced $count resource packs from $ownerRepo",
+                    lastSyncMessage = "Synced $count models from models_manifest.json",
                     lastSyncError = null
                 )
             }
             return@withContext Result.success(count)
         }
 
-        // Still show built-in + previously cached packs gracefully even if remote manifest isn't pushed yet
         rebuildPackList(ownerRepo)
-        val count = _state.value.packs.size
+        val errText = lastError?.message ?: "Could not fetch resources/models_manifest.json from GitHub."
         _state.update {
             it.copy(
                 isSyncingCatalog = false,
-                lastSyncMessage = if (lastError == null) {
-                    "Built-in resource catalog ready ($count packs)"
-                } else null,
-                lastSyncError = lastError?.message
+                lastSyncMessage = null,
+                lastSyncError = errText
             )
         }
-        return@withContext Result.success(count)
+        return@withContext Result.failure(lastError ?: IllegalStateException(errText))
+    }
+
+    fun cancelOrPauseDownload(packId: String) {
+        activeJobs[packId]?.cancel()
+        activeJobs.remove(packId)
+        activeDownloads.remove(packId)
+        if (packId == SPEAKER_MODEL_PACK_ID) {
+            speakerVerifier.markModelDownloadPaused()
+        }
+        rebuildPackList(lastRepoSlug)
     }
 
     suspend fun downloadPack(packId: String): Result<Long> {
-        if (packId == SPEAKER_MODEL_PACK_ID) {
-            packErrors.remove(packId)
-            val res = speakerVerifier.downloadDefaultModel()
-            res.onFailure { err -> packErrors[packId] = err.message }
-            rebuildPackList(lastRepoSlug)
-            return res
-        }
-
         val pack = _state.value.packs.firstOrNull { it.id == packId }
-            ?: return Result.failure(IllegalArgumentException("Unknown resource pack: $packId"))
+            ?: return Result.failure(IllegalArgumentException("Unknown resource: $packId"))
         if (!isSafeDataFileName(pack.fileName)) {
-            return Result.failure(SecurityException("Unsafe resource extension blocked: ${pack.fileName}"))
+            return Result.failure(SecurityException("Blocked unsafe file extension: ${pack.fileName}"))
         }
-        if (activeDownloads.containsKey(packId)) {
+        if (activeJobs.containsKey(packId) || activeDownloads.containsKey(packId)) {
             return Result.failure(IllegalStateException("Download already in progress."))
+        }
+        if (!EthernetAwareHttpFactory.isInternetAvailable(appContext)) {
+            val msg = "No internet connection (${EthernetAwareHttpFactory.describeActiveNetwork(appContext)})."
+            packErrors[packId] = msg
+            rebuildPackList(lastRepoSlug)
+            return Result.failure(IllegalStateException(msg))
         }
 
         return withContext(Dispatchers.IO) {
             packErrors.remove(packId)
-            activeDownloads[packId] = 0f to (0f to pack.approxSizeMb)
-            rebuildPackList(lastRepoSlug)
+            val approxBytes = (pack.approxSizeMb * 1024f * 1024f).toLong().coerceAtLeast(4096L)
+
+            if (packId == SPEAKER_MODEL_PACK_ID) {
+                var result: Result<Long> = Result.failure(IllegalStateException("Download cancelled."))
+                coroutineScope {
+                    val job = launch {
+                        result = speakerVerifier.downloadDefaultModel(
+                            customUrls = pack.downloadUrls,
+                            expectedSha256 = pack.sha256,
+                            approxSizeBytes = approxBytes
+                        ) { _, _, _, _ ->
+                            rebuildPackList(lastRepoSlug)
+                        }
+                    }
+                    activeJobs[packId] = job
+                    try {
+                        job.join()
+                    } catch (ce: CancellationException) {
+                        job.cancel(ce)
+                        throw ce
+                    } finally {
+                        activeJobs.remove(packId)
+                    }
+                }
+                result.onFailure { err ->
+                    if (err !is CancellationException) {
+                        packErrors[packId] = err.message
+                    }
+                }
+                rebuildPackList(lastRepoSlug)
+                return@withContext result
+            }
 
             val packDir = File(resourcesRoot, pack.id).apply { mkdirs() }
-            val targetFile = File(packDir, pack.fileName)
-            val tempFile = File(packDir, "${pack.fileName}.tmp")
+            val partFile = File(packDir, "${pack.fileName}.part")
+            val initialPartMb = if (partFile.exists()) partFile.length().toFloat() / (1024f * 1024f) else 0f
+            val initialProgress = if (initialPartMb > 0f && pack.approxSizeMb > 0f) {
+                (initialPartMb / pack.approxSizeMb).coerceIn(0f, 1f)
+            } else 0f
 
+            activeDownloads[packId] = ActiveDownloadMetrics(
+                progress = initialProgress,
+                downloadedMb = initialPartMb,
+                totalMb = pack.approxSizeMb,
+                etaSeconds = null
+            )
+            rebuildPackList(lastRepoSlug)
+
+            var outcome: Result<File> = Result.failure(IllegalStateException("Download cancelled."))
             try {
-                if (tempFile.exists()) tempFile.delete()
-                var lastErr: Throwable? = null
-                var ok = false
-
-                for (url in pack.downloadUrls) {
-                    try {
-                        val req = Request.Builder()
-                            .url(url)
-                            .addHeader("Cache-Control", "no-cache")
-                            .addHeader("User-Agent", "Jarvis-Android-App")
-                            .build()
-                        client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code} from server")
-                            val body = resp.body ?: error("Empty download response")
-                            val totalBytes = body.contentLength()
-                            var copied = 0L
-                            body.byteStream().use { input ->
-                                FileOutputStream(tempFile).use { output ->
-                                    val buffer = ByteArray(16 * 1024)
-                                    var lastReported = 0L
-                                    while (true) {
-                                        val read = input.read(buffer)
-                                        if (read == -1) break
-                                        output.write(buffer, 0, read)
-                                        copied += read
-                                        if (copied - lastReported >= 32 * 1024 || read == 0) {
-                                            lastReported = copied
-                                            val prog = if (totalBytes > 0L) {
-                                                (copied.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                            } else null
-                                            val dlMb = copied.toFloat() / (1024f * 1024f)
-                                            val totMb = if (totalBytes > 0L) {
-                                                totalBytes.toFloat() / (1024f * 1024f)
-                                            } else pack.approxSizeMb
-                                            activeDownloads[packId] = prog to (dlMb to totMb)
-                                            rebuildPackList(lastRepoSlug)
-                                        }
-                                    }
-                                    output.flush()
-                                }
+                coroutineScope {
+                    val job = launch {
+                        outcome = ResumableFileDownloader.downloadWithResumeAndChecksum(
+                            client = client,
+                            urls = pack.downloadUrls,
+                            targetDir = packDir,
+                            targetFileName = pack.fileName,
+                            approxTotalBytes = approxBytes,
+                            expectedSha256 = pack.sha256,
+                            onProgress = { progressUpdate ->
+                                val prog = if (progressUpdate.totalBytes > 0L) {
+                                    (progressUpdate.downloadedBytes.toFloat() / progressUpdate.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else null
+                                val dlMb = progressUpdate.downloadedBytes.toFloat() / (1024f * 1024f)
+                                val totMb = if (progressUpdate.totalBytes > 0L) {
+                                    progressUpdate.totalBytes.toFloat() / (1024f * 1024f)
+                                } else pack.approxSizeMb
+                                activeDownloads[packId] = ActiveDownloadMetrics(
+                                    progress = prog,
+                                    downloadedMb = dlMb,
+                                    totalMb = totMb,
+                                    etaSeconds = progressUpdate.etaSeconds
+                                )
+                                rebuildPackList(lastRepoSlug)
+                            },
+                            extraValidator = { downloadedFile ->
+                                validateDownloadedResource(pack, downloadedFile)
                             }
-                            ok = true
-                        }
-                        if (ok) break
-                    } catch (t: Throwable) {
-                        lastErr = t
-                        if (tempFile.exists()) tempFile.delete()
+                        )
+                    }
+                    activeJobs[packId] = job
+                    try {
+                        job.join()
+                    } catch (ce: CancellationException) {
+                        job.cancel(ce)
+                        throw ce
+                    } finally {
+                        activeJobs.remove(packId)
                     }
                 }
 
-                if (!ok) {
-                    val msg = lastErr?.message ?: "Failed to download ${pack.titleEn}."
-                    packErrors[packId] = msg
-                    return@withContext Result.failure(lastErr ?: IllegalStateException(msg))
-                }
-
-                validateDownloadedResource(pack, tempFile).getOrElse { err ->
-                    tempFile.delete()
-                    packErrors[packId] = err.message
-                    return@withContext Result.failure(err)
-                }
-
-                if (targetFile.exists()) targetFile.delete()
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-                if (pack.id == BENGALI_COMMANDS_PACK_ID) {
-                    applyInstalledBengaliDictionary()
-                }
-                Result.success(targetFile.length())
+                outcome.fold(
+                    onSuccess = { finalFile ->
+                        if (pack.id == BENGALI_COMMANDS_PACK_ID) {
+                            applyInstalledBengaliDictionary()
+                        }
+                        Result.success(finalFile.length())
+                    },
+                    onFailure = { err ->
+                        packErrors[packId] = err.message ?: "Failed to download ${pack.titleEn}."
+                        Result.failure(err)
+                    }
+                )
+            } catch (ce: CancellationException) {
+                // Keep .part on pause/cancellation
+                throw ce
             } catch (t: Throwable) {
-                if (tempFile.exists()) tempFile.delete()
                 packErrors[packId] = t.message
                 Result.failure(t)
             } finally {
+                activeJobs.remove(packId)
                 activeDownloads.remove(packId)
                 rebuildPackList(lastRepoSlug)
             }
@@ -362,6 +481,9 @@ class AppResourceManager(
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
                 }
+                val partFile = File(packDir, "${pack.fileName}.part")
+                if (partFile.exists()) partFile.delete()
+
                 if (pack.id == BENGALI_COMMANDS_PACK_ID) {
                     applyInstalledBengaliDictionary()
                 }
@@ -378,6 +500,9 @@ class AppResourceManager(
     }
 
     fun deletePack(packId: String) {
+        activeJobs[packId]?.cancel()
+        activeJobs.remove(packId)
+        activeDownloads.remove(packId)
         packErrors.remove(packId)
         if (packId == SPEAKER_MODEL_PACK_ID) {
             speakerVerifier.deleteModel()
@@ -448,8 +573,7 @@ class AppResourceManager(
 
     private fun rebuildPackList(ownerRepo: String) {
         val speakerSnap = speakerVerifier.state.value
-        val builtins = buildBuiltInCatalog(ownerRepo)
-        val cachedRemote = if (cachedManifestFile.exists()) {
+        val remoteEntries = if (cachedManifestFile.exists()) {
             try {
                 parseManifestJson(cachedManifestFile.readText(Charsets.UTF_8))
             } catch (_: Exception) {
@@ -457,16 +581,15 @@ class AppResourceManager(
             }
         } else emptyList()
 
-        // Remote catalog overrides matching IDs cleanly and appends new future packs
-        val mergedById = linkedMapOf<String, ResourcePackUiItem>()
-        for (item in builtins) mergedById[item.id] = item
-        for (remote in cachedRemote) {
-            if (isSafeDataFileName(remote.fileName)) {
-                mergedById[remote.id] = remote
-            }
+        // Strictly use the fetched GitHub manifest once available so adding/changing/removing
+        // models in resources/models_manifest.json reflects without an app update.
+        val sourceItems = if (remoteEntries.isNotEmpty()) {
+            remoteEntries.filter { isSafeDataFileName(it.fileName) }
+        } else {
+            buildBuiltInCatalog(ownerRepo)
         }
 
-        val resolvedList = mergedById.values.map { item ->
+        val resolvedList = sourceItems.map { item ->
             if (item.id == SPEAKER_MODEL_PACK_ID) {
                 item.copy(
                     isInstalled = speakerSnap.isModelPresent,
@@ -476,85 +599,113 @@ class AppResourceManager(
                     downloadProgress = speakerSnap.downloadProgress,
                     downloadedMb = speakerSnap.downloadedMb,
                     totalMb = if (speakerSnap.totalMb > 0f) speakerSnap.totalMb else item.approxSizeMb,
+                    etaSeconds = speakerSnap.etaSeconds,
+                    partialBytes = if (speakerSnap.isModelPresent) 0L else speakerSnap.partialBytes,
                     error = speakerSnap.modelActionError ?: packErrors[item.id]
                 )
             } else {
-                val installedFile = File(File(resourcesRoot, item.id), item.fileName)
+                val packDir = File(resourcesRoot, item.id)
+                val installedFile = File(packDir, item.fileName)
+                val partFile = File(packDir, "${item.fileName}.part")
                 val active = activeDownloads[item.id]
+                val installed = installedFile.isFile && installedFile.length() > 0L
+                val partialSize = if (!installed && partFile.isFile) partFile.length() else 0L
                 item.copy(
-                    isInstalled = installedFile.isFile && installedFile.length() > 0L,
-                    installedSizeBytes = if (installedFile.isFile) installedFile.length() else 0L,
+                    isInstalled = installed,
+                    installedSizeBytes = if (installed) installedFile.length() else 0L,
                     isDownloading = active != null,
-                    downloadProgress = active?.first,
-                    downloadedMb = active?.second?.first ?: 0f,
-                    totalMb = active?.second?.second ?: item.approxSizeMb,
+                    downloadProgress = active?.progress ?: if (partialSize > 0L && item.approxSizeMb > 0f) {
+                        ((partialSize.toFloat() / (1024f * 1024f)) / item.approxSizeMb).coerceIn(0f, 1f)
+                    } else null,
+                    downloadedMb = active?.downloadedMb ?: (partialSize.toFloat() / (1024f * 1024f)),
+                    totalMb = active?.totalMb ?: item.approxSizeMb,
+                    etaSeconds = active?.etaSeconds,
+                    partialBytes = partialSize,
                     error = packErrors[item.id]
                 )
             }
         }
 
-        _state.update { it.copy(packs = resolvedList) }
+        val freeBytes = ResumableFileDownloader.getAvailableBytes(appContext.filesDir)
+        _state.update { it.copy(packs = resolvedList, freeStorageBytes = freeBytes) }
     }
 
     private fun buildBuiltInCatalog(ownerRepo: String): List<ResourcePackUiItem> {
         return listOf(
             ResourcePackUiItem(
                 id = SPEAKER_MODEL_PACK_ID,
-                titleEn = "Only My Voice • ECAPA-TDNN Model",
-                titleBn = "শুধু আমার ভয়েস • ECAPA-TDNN মডেল",
-                descriptionEn = "On-device neural speaker recognition model (~24 MB). Verifies your voiceprint before AI hears audio.",
-                descriptionBn = "ফোনের ভেতরেই আপনার কণ্ঠস্বর চেনার মডেল (~২৪ MB)। অন্য কারও কণ্ঠ নীরবে বাদ দেয়।",
+                titleEn = "ECAPA-TDNN512 Voice Model",
+                titleBn = "ECAPA-TDNN ভয়েস চেনা মডেল",
+                purposeEn = "Voice Recognition (Only My Voice on-device speaker lock)",
+                purposeBn = "ভয়েস চেনা (ফোনের ভেতরেই শুধু আপনার কণ্ঠ চেনার জন্য)",
+                descriptionEn = "On-device neural speaker recognition model. Verifies your voiceprint before forwarding audio.",
+                descriptionBn = "ফোনের ভেতরেই আপনার ভয়েসপ্রিন্ট যাচাই করে। অন্য কারও কণ্ঠ নীরবে বাদ দেয়।",
                 kind = ResourcePackKind.SPEAKER_MODEL,
+                featureKey = FEATURE_SPEAKER_VERIFICATION,
                 version = "1.0",
-                approxSizeMb = 24.0f,
+                approxSizeMb = 23.71f,
                 fileName = "speaker_embedding.onnx",
                 downloadUrls = listOf(
-                    "https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM/resolve/main/voxceleb_ECAPA512_LM.onnx",
-                    "https://huggingface.co/Wespeaker/wespeaker-voxceleb-ecapa-tdnn512/resolve/main/voxceleb_ECAPA512.onnx"
-                )
+                    "https://huggingface.co/Wespeaker/wespeaker-ecapa-tdnn512-LM/resolve/main/voxceleb_ECAPA512_LM.onnx"
+                ),
+                sha256 = "d71b85d9b48058ef68004f04f1b78acebefb9dfcf542e19b976a12a5ad1f10b0"
             ),
             ResourcePackUiItem(
                 id = BENGALI_COMMANDS_PACK_ID,
-                titleEn = "Bengali Fuzzy Voice & Command Dictionary",
-                titleBn = "বাংলা ভয়েস ও উচ্চারণ ডিকশনারি প্যাক",
+                titleEn = "Bengali Command & Pronunciation Dictionary",
+                titleBn = "বাংলা কথা বোঝা ও কমান্ড ডিকশনারি",
+                purposeEn = "Speech Understanding (Hey/Bye Jarvis, Bengali voice fixes)",
+                purposeBn = "কথা বোঝা (হেই/বাই জারভিস ও বাংলা উচ্চারণ সংশোধন)",
                 descriptionEn = "Updatable GitHub dictionary of Bengali/English command variants and fuzzy ASR fixes.",
                 descriptionBn = "GitHub থেকে আপডেটযোগ্য বাংলা-ইংরেজি কমান্ড ও কাছাকাছি উচ্চারণ মেলানোর তালিকা।",
                 kind = ResourcePackKind.KNOWLEDGE_PACK,
-                version = "1.1",
+                featureKey = FEATURE_BENGALI_COMMANDS,
+                version = "1.2",
                 approxSizeMb = 0.01f,
                 fileName = "bengali_commands.json",
                 downloadUrls = listOf(
                     "https://raw.githubusercontent.com/$ownerRepo/main/resources/bengali_commands.json",
                     "https://raw.githubusercontent.com/$ownerRepo/master/resources/bengali_commands.json"
-                )
+                ),
+                sha256 = "24d4561cf2df648d1680dd857a81d8f579f80fde76e072d53581d3e71b8bbe02"
             ),
             ResourcePackUiItem(
                 id = BILINGUAL_PACK_ID,
-                titleEn = "Bilingual Voice & Prompt Pack",
-                titleBn = "বাংলা-ইংরেজি ভয়েস ও স্মার্ট প্রম্পট প্যাক",
-                descriptionEn = "Downloadable expansion pack from GitHub with Bengali & English voice shortcuts without inflating the APK.",
+                titleEn = "Bilingual Assistant Prompt Pack",
+                titleBn = "বাংলা-ইংরেজি এআই প্রম্পট প্যাক",
+                purposeEn = "AI Guidance (Natural Bengali/English voice answers)",
+                purposeBn = "এআই (স্বাভাবিক বাংলা ও ইংরেজি ভয়েস উত্তরের নির্দেশনা)",
+                descriptionEn = "Downloadable expansion pack from GitHub with Bengali & English voice shortcuts.",
                 descriptionBn = "APK বড় না করে গিটহাব থেকে ডাউনলোডযোগ্য বাংলা ও ইংরেজি ভয়েস শর্টকাট ও অ্যাসিস্ট্যান্ট প্যাক।",
                 kind = ResourcePackKind.KNOWLEDGE_PACK,
+                featureKey = FEATURE_BILINGUAL_AI,
                 version = "1.0",
-                approxSizeMb = 0.02f,
+                approxSizeMb = 0.01f,
                 fileName = "bilingual_pack.json",
                 downloadUrls = listOf(
                     "https://raw.githubusercontent.com/$ownerRepo/main/resources/bilingual_pack.json",
                     "https://raw.githubusercontent.com/$ownerRepo/master/resources/bilingual_pack.json"
-                )
+                ),
+                sha256 = "f7a2a91fd39ffe7103b0b2f4d6fc7e7c663a5d0604c66c5bb6a742bbb74c0af0"
             )
         )
     }
 
     companion object {
         const val RESOURCES_DIR_NAME = "jarvis_resources"
-        const val CACHED_MANIFEST_FILE = "cached_manifest.json"
-        const val REMOTE_MANIFEST_PATH = "resources/manifest.json"
+        const val CACHED_MANIFEST_FILE = "cached_models_manifest.json"
+        const val REMOTE_MODELS_MANIFEST_PATH = "resources/models_manifest.json"
+        const val REMOTE_LEGACY_MANIFEST_PATH = "resources/manifest.json"
+
         const val SPEAKER_MODEL_PACK_ID = "speaker_ecapa_tdnn"
         const val BENGALI_COMMANDS_PACK_ID = "bengali_commands_pack"
         const val BILINGUAL_PACK_ID = "bilingual_prompt_pack"
 
-        private val ALLOWED_EXTENSIONS = setOf("onnx", "tflite", "json", "txt", "bin", "wav", "ogg", "mp3")
+        const val FEATURE_SPEAKER_VERIFICATION = "speaker_verification"
+        const val FEATURE_BENGALI_COMMANDS = "bengali_commands"
+        const val FEATURE_BILINGUAL_AI = "bilingual_ai"
+
+        private val ALLOWED_EXTENSIONS = setOf("onnx", "tflite", "json", "txt", "bin", "wav", "ogg", "mp3", "gguf")
         private val BLOCKED_EXTENSIONS = setOf("dex", "jar", "apk", "so", "sh", "exe", "bat")
 
         fun isSafeDataFileName(fileName: String): Boolean {
@@ -569,7 +720,9 @@ class AppResourceManager(
 
         fun parseManifestJson(rawJson: String): List<ResourcePackUiItem> {
             val root = JSONObject(rawJson)
-            val arr = root.optJSONArray("resources") ?: JSONArray()
+            val arr = root.optJSONArray("models")
+                ?: root.optJSONArray("resources")
+                ?: JSONArray()
             val out = mutableListOf<ResourcePackUiItem>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -578,37 +731,63 @@ class AppResourceManager(
                 if (id.isEmpty() || !isSafeDataFileName(fileName)) continue
 
                 val urls = mutableListOf<String>()
+                val primaryUrl = obj.optString("download_url").trim()
+                    .ifBlank { obj.optString("url").trim() }
+                if (primaryUrl.startsWith("https://")) {
+                    urls.add(primaryUrl)
+                }
                 val urlArr = obj.optJSONArray("urls")
                 if (urlArr != null) {
                     for (j in 0 until urlArr.length()) {
                         val u = urlArr.optString(j).trim()
-                        if (u.startsWith("https://")) urls.add(u)
+                        if (u.startsWith("https://") && u !in urls) urls.add(u)
                     }
-                }
-                val singleUrl = obj.optString("url").trim()
-                if (singleUrl.startsWith("https://") && singleUrl !in urls) {
-                    urls.add(singleUrl)
                 }
                 if (urls.isEmpty()) continue
 
                 val kind = when (obj.optString("kind").lowercase()) {
                     "speaker_model" -> ResourcePackKind.SPEAKER_MODEL
+                    "speech_model" -> ResourcePackKind.SPEECH_MODEL
+                    "ai_model" -> ResourcePackKind.AI_MODEL
                     "knowledge_pack" -> ResourcePackKind.KNOWLEDGE_PACK
                     else -> ResourcePackKind.DATA_ASSET
                 }
 
+                val nameEn = obj.optString("name_en")
+                    .ifBlank { obj.optString("name") }
+                    .ifBlank { obj.optString("title_en") }
+                    .ifBlank { id }
+                val nameBn = obj.optString("name_bn")
+                    .ifBlank { obj.optString("title_bn") }
+                    .ifBlank { nameEn }
+
+                val purposeEn = obj.optString("purpose_en")
+                    .ifBlank { obj.optString("purpose") }
+                    .ifBlank { obj.optString("description_en") }
+                val purposeBn = obj.optString("purpose_bn")
+                    .ifBlank { obj.optString("description_bn") }
+                    .ifBlank { purposeEn }
+
+                val descEn = obj.optString("description_en").ifBlank { purposeEn }
+                val descBn = obj.optString("description_bn").ifBlank { purposeBn.ifBlank { descEn } }
+                val sha256 = obj.optString("sha256").trim().lowercase().takeIf { it.isNotBlank() }
+
                 out.add(
                     ResourcePackUiItem(
                         id = id,
-                        titleEn = obj.optString("title_en").ifBlank { id },
-                        titleBn = obj.optString("title_bn").ifBlank { obj.optString("title_en").ifBlank { id } },
-                        descriptionEn = obj.optString("description_en"),
-                        descriptionBn = obj.optString("description_bn").ifBlank { obj.optString("description_en") },
+                        titleEn = nameEn,
+                        titleBn = nameBn,
+                        purposeEn = purposeEn,
+                        purposeBn = purposeBn,
+                        descriptionEn = descEn,
+                        descriptionBn = descBn,
                         kind = kind,
+                        featureKey = obj.optString("feature_key").trim(),
                         version = obj.optString("version").ifBlank { "1.0" },
                         approxSizeMb = obj.optDouble("size_mb", 1.0).toFloat().coerceAtLeast(0.01f),
                         fileName = fileName,
-                        downloadUrls = urls
+                        downloadUrls = urls,
+                        sha256 = sha256
                     )
                 )
             }

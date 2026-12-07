@@ -22,7 +22,10 @@ import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
 import com.example.data.network.UpdateCheckResult
 import com.example.data.resources.AppResourceManager
+import com.example.data.resources.ChecksumMismatchException
+import com.example.data.resources.InsufficientStorageException
 import com.example.data.resources.ResourceCenterSnapshot
+import com.example.data.resources.ResourcePackUiItem
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -95,6 +98,7 @@ data class JarvisUiState(
     val toastMessage: String? = null,
     val speakerVerification: SpeakerVerificationSnapshot = SpeakerVerificationSnapshot(),
     val resourceCenter: ResourceCenterSnapshot = ResourceCenterSnapshot(),
+    val missingResourcePrompt: ResourcePackUiItem? = null,
     val wakeWordEnabled: Boolean = false,
     val isWakeWordStandby: Boolean = false,
     val isHandsFreeSession: Boolean = false,
@@ -170,7 +174,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val toastMessage: String? = null,
         val isWakeWordStandby: Boolean = false,
         val isHandsFreeSession: Boolean = false,
-        val lastRecognitionEvent: String = ""
+        val lastRecognitionEvent: String = "",
+        val missingResourcePrompt: ResourcePackUiItem? = null
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -233,6 +238,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             toastMessage = runtime.toastMessage,
             speakerVerification = verification,
             resourceCenter = resources,
+            missingResourcePrompt = runtime.missingResourcePrompt,
             wakeWordEnabled = prefs.wakeWordEnabled,
             isWakeWordStandby = runtime.isWakeWordStandby,
             isHandsFreeSession = runtime.isHandsFreeSession,
@@ -353,6 +359,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         checkForUpdates(autoDownloadIfAvailable = false)
         viewModelScope.launch {
             if (EthernetAwareHttpFactory.isInternetAvailable(getApplication())) {
+                resourceManager.syncCatalogFromGithub(uiState.value.githubRepo)
                 resourceManager.syncBengaliDictionaryFromGithub(uiState.value.githubRepo)
             }
         }
@@ -931,6 +938,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         // Allow offline VoiceController fallback when offline; check active key when online
         if (online && !state.hasActiveKey) {
             runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+            return
+        }
+
+        if (state.speakerVerification.enabled && !state.speakerVerification.isModelPresent) {
+            val missingPack = resourceManager.findPackById(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+            val packName = missingPack?.let {
+                if (state.language == AppLanguage.BENGALI) it.titleBn else it.titleEn
+            } ?: "ECAPA-TDNN512"
+            val promptMsg = String.format(strings.missingResourcePromptFormat, packName)
+            runtimeState.update {
+                it.copy(
+                    missingResourcePrompt = missingPack,
+                    errorMessage = promptMsg
+                )
+            }
             return
         }
 
@@ -1744,11 +1766,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setOnlyMyVoiceEnabled(enabled: Boolean, onRequireEnrollment: () -> Unit) {
         speakerVerifier.refreshModelAndVoiceprintState()
+        resourceManager.refreshState(uiState.value.githubRepo)
         val snap = speakerVerifier.state.value
-        val strings = AppStrings.forLanguage(uiState.value.language)
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        if (enabled && !snap.isModelPresent) {
+            val missingPack = resourceManager.findPackById(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+            val packName = missingPack?.let {
+                if (state.language == AppLanguage.BENGALI) it.titleBn else it.titleEn
+            } ?: "ECAPA-TDNN512"
+            val promptMsg = String.format(strings.missingResourcePromptFormat, packName)
+            runtimeState.update {
+                it.copy(
+                    missingResourcePrompt = missingPack,
+                    errorMessage = promptMsg,
+                    statusBanner = null
+                )
+            }
+            return
+        }
         if (enabled && !snap.hasVoiceprint) {
             runtimeState.update {
                 it.copy(
+                    missingResourcePrompt = null,
                     statusBanner = strings.enrollFirstPrompt,
                     toastMessage = strings.enrollFirstPrompt
                 )
@@ -1756,9 +1796,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onRequireEnrollment()
             return
         }
+        runtimeState.update { it.copy(missingResourcePrompt = null) }
         viewModelScope.launch {
             prefsRepo.setSpeakerVerificationEnabled(enabled)
         }
+    }
+
+    fun dismissMissingResourcePrompt() {
+        runtimeState.update { it.copy(missingResourcePrompt = null) }
     }
 
     fun setSpeakerSimilarityThreshold(threshold: Float) {
@@ -1851,11 +1896,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun saveEnrolledEmbeddings(embeddings: List<FloatArray>) {
         val strings = AppStrings.forLanguage(uiState.value.language)
         speakerVerifier.saveEnrolledEmbeddings(embeddings).fold(
-            onSuccess = {
+            onSuccess = { saved ->
+                val banner = String.format(strings.enrollmentSavedCountBanner, saved.phraseCount)
                 runtimeState.update {
                     it.copy(
-                        statusBanner = strings.enrollmentSavedBanner,
-                        toastMessage = strings.enrollmentSavedBanner
+                        missingResourcePrompt = null,
+                        statusBanner = banner,
+                        toastMessage = banner
                     )
                 }
             },
@@ -1912,32 +1959,52 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun pauseResourceDownload(packId: String) {
+        resourceManager.cancelOrPauseDownload(packId)
+    }
+
     fun downloadResourcePack(packId: String) {
         viewModelScope.launch {
             val strings = AppStrings.forLanguage(uiState.value.language)
-            resourceManager.downloadPack(packId).fold(
-                onSuccess = {
-                    val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
-                        strings.modelSavedToast
-                    } else {
-                        "Resource downloaded & saved inside app"
+            try {
+                resourceManager.downloadPack(packId).fold(
+                    onSuccess = {
+                        val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
+                            strings.modelSavedToast
+                        } else {
+                            "Resource downloaded & saved inside app"
+                        }
+                        runtimeState.update {
+                            it.copy(
+                                missingResourcePrompt = if (it.missingResourcePrompt?.id == packId) null else it.missingResourcePrompt,
+                                statusBanner = msg,
+                                toastMessage = msg,
+                                errorMessage = null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        if (err is CancellationException) return@fold
+                        val readableMsg = when (err) {
+                            is ChecksumMismatchException -> strings.resourceChecksumMismatchError
+                            is InsufficientStorageException -> String.format(
+                                Locale.US,
+                                strings.resourceLowStorageError,
+                                err.requiredMb,
+                                err.freeMb
+                            )
+                            else -> err.message ?: "Failed to download resource pack."
+                        }
+                        runtimeState.update {
+                            it.copy(
+                                errorMessage = readableMsg
+                            )
+                        }
                     }
-                    runtimeState.update {
-                        it.copy(
-                            statusBanner = msg,
-                            toastMessage = msg,
-                            errorMessage = null
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    runtimeState.update {
-                        it.copy(
-                            errorMessage = err.message ?: "Failed to download resource pack."
-                        )
-                    }
-                }
-            )
+                )
+            } catch (_: CancellationException) {
+                // Paused by user; keep .part intact
+            }
         }
     }
 
@@ -1953,6 +2020,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     runtimeState.update {
                         it.copy(
+                            missingResourcePrompt = if (it.missingResourcePrompt?.id == packId) null else it.missingResourcePrompt,
                             statusBanner = msg,
                             toastMessage = msg,
                             errorMessage = null
