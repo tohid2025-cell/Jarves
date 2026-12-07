@@ -1087,6 +1087,20 @@ object JarvisIcons {
         }
     }
 
+    val ChevronRight: ImageVector by lazy {
+        materialIcon("ChevronRight", autoMirror = true) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10f, 6f)
+                lineTo(8.59f, 7.41f)
+                lineTo(13.17f, 12f)
+                lineToRelative(-4.58f, 4.59f)
+                lineTo(10f, 18f)
+                lineToRelative(6f, -6f)
+                close()
+            }
+        }
+    }
+
     private fun materialIcon(
         name: String,
         autoMirror: Boolean = false,

@@ -50,7 +50,10 @@ class LiveVoiceController(
     private val onAmplitudeChanged: (Float) -> Unit,
     private val onSessionEnded: () -> Unit,
     private val onFallbackToOffline: (String) -> Unit,
-    private val onDiagnosticEvent: (String) -> Unit = {}
+    private val onDiagnosticEvent: (String) -> Unit = {},
+    private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
+    private val onSpeakerMatched: ((score: Float) -> Unit)? = null,
+    private val onModelSpeakingChanged: ((Boolean) -> Unit)? = null
 ) {
 
     private val client = EthernetAwareHttpFactory.createBuilder(
@@ -120,6 +123,7 @@ class LiveVoiceController(
     private var gateState = GateState.IDLE_SILENCE
     private val preRollFrames = ArrayDeque<ByteArray>()
     private val pendingTurnFrames = mutableListOf<ByteArray>()
+    private val recentUnverifiedRing = ArrayDeque<ByteArray>()
     private val verifyPcmStream = ByteArrayOutputStream()
     private var quietChunkStreak = 0
     private var ambientNoiseRms = 0.004f
@@ -136,11 +140,37 @@ class LiveVoiceController(
         flushAudioPlayback()
     }
 
+    private fun updateModelSpeaking(speaking: Boolean) {
+        val prev = isModelSpeaking.getAndSet(speaking)
+        if (prev != speaking) {
+            postToMain { onModelSpeakingChanged?.invoke(speaking) }
+        }
+    }
+
+    fun evaluateRecentSpeakerSync(): Result<Pair<Float, Boolean>>? {
+        val verifier = speakerVerifier ?: return null
+        val svState = verifier.state.value
+        if (!svState.isModelPresent || !svState.hasVoiceprint) return null
+        val snapshotBytes = synchronized(gateLock) {
+            if (recentUnverifiedRing.isEmpty()) return null
+            val out = ByteArrayOutputStream(recentUnverifiedRing.size * CHUNK_BYTES)
+            for (c in recentUnverifiedRing) out.write(c)
+            out.toByteArray()
+        }
+        if (snapshotBytes.size < 8_000) return null
+        val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(snapshotBytes)
+        return try {
+            verifier.evaluateDetailed(floats)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     private fun forceReleaseForOwnershipSync() {
         sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
-        isModelSpeaking.set(false)
+        updateModelSpeaking(false)
         try {
             watchdogThread?.interrupt()
         } catch (_: Exception) {
@@ -651,6 +681,14 @@ class LiveVoiceController(
                         if (verifier?.shouldGateSpeech() == true) {
                             handleGatedAudioChunk(sessionId, verifier, chunk)
                         } else {
+                            if (verifier != null) {
+                                synchronized(gateLock) {
+                                    recentUnverifiedRing.addLast(chunk)
+                                    while (recentUnverifiedRing.size > 150) {
+                                        recentUnverifiedRing.removeFirst()
+                                    }
+                                }
+                            }
                             sendAudioChunkToSocket(chunk)
                         }
                     } else if (read < 0) {
@@ -869,6 +907,12 @@ class LiveVoiceController(
                     }
                 }
                 postToMain {
+                    val thresh = verifier.state.value.threshold
+                    if (!accepted && errNote.isNullOrBlank()) {
+                        onStrangerRejected?.invoke(score ?: 0f, thresh)
+                    } else if (accepted && score != null) {
+                        onSpeakerMatched?.invoke(score)
+                    }
                     val note = when {
                         score != null && accepted ->
                             String.format(java.util.Locale.US, "Speaker matched (%.2f)", score)
@@ -973,7 +1017,7 @@ class LiveVoiceController(
                         if (isModelSpeaking.get() &&
                             System.currentTimeMillis() - lastAudioEnqueuedAtMs > 550L
                         ) {
-                            isModelSpeaking.set(false)
+                            updateModelSpeaking(false)
                         }
                         continue
                     }
@@ -1002,13 +1046,13 @@ class LiveVoiceController(
     private fun enqueuePcmAudio(bytes: ByteArray) {
         if (isRunning && bytes.isNotEmpty()) {
             lastAudioEnqueuedAtMs = System.currentTimeMillis()
-            isModelSpeaking.set(true)
+            updateModelSpeaking(true)
             playbackQueue.offer(bytes)
         }
     }
 
     private fun flushAudioPlayback() {
-        isModelSpeaking.set(false)
+        updateModelSpeaking(false)
         playbackQueue.clear()
         synchronized(audioTrackLock) {
             try {
@@ -1179,6 +1223,7 @@ class LiveVoiceController(
                 gateState = GateState.IDLE_SILENCE
                 preRollFrames.clear()
                 pendingTurnFrames.clear()
+                recentUnverifiedRing.clear()
                 verifyPcmStream.reset()
                 quietChunkStreak = 0
                 ambientNoiseRms = 0.004f

@@ -102,6 +102,7 @@ import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
+import com.example.ui.components.JarvisHologramOrb
 import com.example.ui.components.Top50ModelsDialog
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
@@ -147,6 +148,7 @@ fun TalkScreen(
     onAddBookmarkNote: (String) -> Unit,
     onPinMessageToMemory: (ChatMessageEntity) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenOnlyMyVoiceSettings: () -> Unit = onOpenSettings,
     onOpenGuide: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenResourceManager: () -> Unit = {},
@@ -1081,7 +1083,19 @@ fun TalkScreen(
                 }
             }
 
-            // Hidden-chat Private Voice Stage + Live Voice Recognition Monitor (never displays conversation chat)
+            // Active state indicator (no conversation transcript shown)
+            val statusLabel = when {
+                uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby ->
+                    strings.wakeStandbyStatus
+                uiState.voiceState == VoiceSessionState.IDLE -> strings.tapToSpeak
+                uiState.voiceState == VoiceSessionState.LISTENING -> strings.tapToStop
+                uiState.voiceState == VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
+                uiState.voiceState == VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
+                uiState.voiceState == VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
+                else -> strings.speaking
+            }
+
+            // Hidden-chat Private Voice Stage + Live Voice Recognition Monitor + Centerpiece Jarvis Orb
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1096,52 +1110,11 @@ fun TalkScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.85f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("hidden_chat_stage_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(CyanPulse.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = strings.hiddenChatStageTitle,
-                                    tint = CyanPulse,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.hiddenChatStageTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = strings.hiddenChatStageSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                    }
-
-                    // Live Voice Recognition & Pipeline Status Card (so user sees why Jarvis matched/rejected audio)
+                    // Live Voice Recognition & Pipeline Status Card (tappable -> jumps to Only My Voice in Settings)
                     val sv = uiState.speakerVerification
                     val scoreVal = sv.lastSimilarityScore
                     val verdictColor = when {
+                        uiState.isStrangerRejected -> RoseAlert
                         !sv.enabled -> SkyAccent
                         !sv.isModelPresent -> RoseAlert
                         sv.lastAccepted == true && scoreVal != null -> EmeraldOk
@@ -1180,6 +1153,8 @@ fun TalkScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onOpenOnlyMyVoiceSettings)
                             .testTag("voice_recognition_monitor_card")
                     ) {
                         Column(
@@ -1194,22 +1169,49 @@ fun TalkScreen(
                                 Text(
                                     text = strings.recognitionStatusTitle,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = verdictColor.copy(alpha = 0.16f)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = uiState.voiceState.name.replace('_', ' '),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = verdictColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (sv.enabled) EmeraldOk.copy(alpha = 0.16f) else SurfaceElevated
+                                    ) {
+                                        Text(
+                                            text = if (sv.enabled) strings.voiceLockOnChip else strings.voiceLockOffChip,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (sv.enabled) EmeraldOk else TextSecondary,
+                                            modifier = Modifier
+                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                .testTag("talk_voice_lock_badge")
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = verdictColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = uiState.voiceState.name.replace('_', ' '),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = verdictColor,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = JarvisIcons.ChevronRight,
+                                        contentDescription = strings.openOnlyMyVoiceSettingsHint,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
 
-                            // Speaker Verification Match/Reject Banner
+                            // Speaker Verification Match/Reject Banner + Heard Phrase + Stranger Warning
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = verdictColor.copy(alpha = 0.14f),
@@ -1219,24 +1221,58 @@ fun TalkScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(verdictColor)
-                                    )
-                                    Text(
-                                        text = verdictText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = verdictColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.testTag("talk_speaker_verdict_text")
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(verdictColor)
+                                        )
+                                        Text(
+                                            text = verdictText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = verdictColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.testTag("talk_speaker_verdict_text")
+                                        )
+                                    }
+
+                                    if (uiState.isStrangerRejected) {
+                                        Text(
+                                            text = strings.strangerRejectedWarning,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = RoseAlert,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .padding(start = 18.dp)
+                                                .testTag("talk_stranger_rejected_text")
+                                        )
+                                    }
+
+                                    if (uiState.lastHeardPhrase.isNotBlank()) {
+                                        val heardColor = when {
+                                            uiState.isStrangerRejected -> RoseAlert.copy(alpha = 0.88f)
+                                            uiState.lastHeardMatched == true -> EmeraldOk
+                                            else -> TextSecondary.copy(alpha = 0.85f)
+                                        }
+                                        Text(
+                                            text = String.format(strings.heardPrefix, uiState.lastHeardPhrase),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = heardColor,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .padding(start = 18.dp)
+                                                .testTag("talk_heard_phrase_text")
+                                        )
+                                    }
                                 }
                             }
 
@@ -1306,6 +1342,100 @@ fun TalkScreen(
                         }
                     }
 
+                    // Centerpiece Living Iron Man J.A.R.V.I.S. Holographic Orb
+                    AnimatedVisibility(visible = !isImeVisible) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            JarvisHologramOrb(
+                                voiceState = uiState.voiceState,
+                                audioAmplitude = uiState.audioAmplitude,
+                                isWakeWordStandby = uiState.isWakeWordStandby,
+                                isLiveSpeaking = uiState.isLiveSpeaking,
+                                strangerRejectedSeq = uiState.strangerRejectedSeq,
+                                contentDescription = statusLabel,
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    onMicTapped(granted) {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            )
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = when {
+                                    uiState.isStrangerRejected -> RoseAlert
+                                    uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk
+                                    uiState.voiceState == VoiceSessionState.IDLE -> TextSecondary
+                                    else -> CyanPulse
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (uiState.voiceState == VoiceSessionState.LIVE_CONNECTING &&
+                                uiState.liveStatusDetail.isNotBlank()
+                            ) {
+                                Text(
+                                    text = uiState.liveStatusDetail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = SurfaceCard.copy(alpha = 0.85f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hidden_chat_stage_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(CyanPulse.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = strings.hiddenChatStageTitle,
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.hiddenChatStageTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = strings.hiddenChatStageSubtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+
                     if (uiState.voiceState == VoiceSessionState.IDLE && !isImeVisible) {
                         Text(
                             text = strings.starterTitle,
@@ -1344,49 +1474,12 @@ fun TalkScreen(
                 }
             }
 
-            // Active state indicator (no conversation transcript shown)
-            val statusLabel = when {
-                uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby ->
-                    strings.wakeStandbyStatus
-                uiState.voiceState == VoiceSessionState.IDLE -> strings.tapToSpeak
-                uiState.voiceState == VoiceSessionState.LISTENING -> strings.tapToStop
-                uiState.voiceState == VoiceSessionState.LIVE_CONNECTING -> strings.connectingLive
-                uiState.voiceState == VoiceSessionState.LIVE_ACTIVE -> strings.tapToEndLive
-                uiState.voiceState == VoiceSessionState.THINKING -> "${strings.appTitle}: ${strings.thinking}"
-                else -> strings.speaking
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = when {
-                        uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk
-                        uiState.voiceState == VoiceSessionState.IDLE -> TextSecondary
-                        else -> CyanPulse
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (uiState.voiceState == VoiceSessionState.LIVE_CONNECTING &&
-                    uiState.liveStatusDetail.isNotBlank()
-                ) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = uiState.liveStatusDetail,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
 
                 // Gemini-style Live Vision Dock (Camera, Screen Share, Screenshot/Photo)
                 AnimatedVisibility(visible = !isImeVisible) {
@@ -1629,12 +1722,12 @@ fun TalkScreen(
                     }
                 }
 
-                // Big Mic Orb Row (collapses while keyboard is open so input sits directly above keyboard)
+                // Bottom utility bar (Keyboard toggle + Stop Speaking / Settings)
                 AnimatedVisibility(visible = !isImeVisible) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)
                     ) {
                         // Keyboard toggle button
                         Surface(
@@ -1646,7 +1739,7 @@ fun TalkScreen(
                                 if (showTextInput) CyanPulse else BorderSubtle
                             ),
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(50.dp)
                                 .testTag("toggle_keyboard_button")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -1658,31 +1751,15 @@ fun TalkScreen(
                             }
                         }
 
-                        // Giant Glowing Microphone Button
-                        BigVoiceMicOrb(
-                            voiceState = uiState.voiceState,
-                            amplitude = uiState.audioAmplitude,
-                            contentDescription = statusLabel,
-                            onClick = {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                onMicTapped(granted) {
-                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            }
-                        )
-
                         // Stop Speaking or Quick Settings button
-                        if (uiState.voiceState == VoiceSessionState.SPEAKING) {
+                        if (uiState.voiceState == VoiceSessionState.SPEAKING || uiState.isLiveSpeaking) {
                             Surface(
                                 onClick = onStopSpeaking,
                                 shape = CircleShape,
                                 color = RoseAlert.copy(alpha = 0.2f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(50.dp)
                                     .testTag("stop_speaking_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1700,7 +1777,7 @@ fun TalkScreen(
                                 color = SurfaceCard,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(50.dp)
                                     .testTag("quick_settings_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1860,103 +1937,3 @@ fun TalkScreen(
     }
 }
 
-@Composable
-private fun BigVoiceMicOrb(
-    voiceState: VoiceSessionState,
-    amplitude: Float,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val isActive = voiceState == VoiceSessionState.LISTENING ||
-        voiceState == VoiceSessionState.LIVE_ACTIVE ||
-        voiceState == VoiceSessionState.SPEAKING
-
-    val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
-    val idleBreath by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breath"
-    )
-    val dynamicScale by animateFloatAsState(
-        targetValue = if (isActive) 1.08f + (amplitude * 0.28f) else idleBreath,
-        animationSpec = spring(stiffness = 300f),
-        label = "ampScale"
-    )
-
-    val orbColor = when (voiceState) {
-        VoiceSessionState.LISTENING,
-        VoiceSessionState.LIVE_ACTIVE -> RoseAlert
-        VoiceSessionState.LIVE_CONNECTING,
-        VoiceSessionState.THINKING -> VioletAccent
-        VoiceSessionState.SPEAKING -> EmeraldOk
-        VoiceSessionState.IDLE -> CyanPulse
-    }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(124.dp)
-    ) {
-        // Outer glow ring
-        Box(
-            modifier = Modifier
-                .size(116.dp)
-                .scale(dynamicScale)
-                .clip(CircleShape)
-                .background(orbColor.copy(alpha = if (isActive) 0.22f else 0.10f))
-                .border(1.dp, orbColor.copy(alpha = 0.35f), CircleShape)
-        )
-
-        // Primary 92dp touch target button
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = orbColor,
-            shadowElevation = 12.dp,
-            modifier = Modifier
-                .size(90.dp)
-                .testTag("mic_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                when (voiceState) {
-                    VoiceSessionState.THINKING,
-                    VoiceSessionState.LIVE_CONNECTING -> {
-                        CircularProgressIndicator(
-                            color = BgObsidian,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                    VoiceSessionState.LISTENING,
-                    VoiceSessionState.LIVE_ACTIVE -> {
-                        Icon(
-                            imageVector = JarvisIcons.Stop,
-                            contentDescription = contentDescription,
-                            tint = BgObsidian,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    VoiceSessionState.SPEAKING -> {
-                        Icon(
-                            imageVector = JarvisIcons.GraphicEq,
-                            contentDescription = contentDescription,
-                            tint = BgObsidian,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    VoiceSessionState.IDLE -> {
-                        Icon(
-                            imageVector = JarvisIcons.Mic,
-                            contentDescription = contentDescription,
-                            tint = BgObsidian,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

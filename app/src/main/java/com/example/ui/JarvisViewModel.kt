@@ -102,7 +102,12 @@ data class JarvisUiState(
     val wakeWordEnabled: Boolean = false,
     val isWakeWordStandby: Boolean = false,
     val isHandsFreeSession: Boolean = false,
-    val lastRecognitionEvent: String = ""
+    val lastRecognitionEvent: String = "",
+    val lastHeardPhrase: String = "",
+    val lastHeardMatched: Boolean? = null,
+    val isStrangerRejected: Boolean = false,
+    val strangerRejectedSeq: Int = 0,
+    val isLiveSpeaking: Boolean = false
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -175,6 +180,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isWakeWordStandby: Boolean = false,
         val isHandsFreeSession: Boolean = false,
         val lastRecognitionEvent: String = "",
+        val lastHeardPhrase: String = "",
+        val lastHeardMatched: Boolean? = null,
+        val isStrangerRejected: Boolean = false,
+        val strangerRejectedSeq: Int = 0,
+        val isLiveSpeaking: Boolean = false,
         val missingResourcePrompt: ResourcePackUiItem? = null
     )
 
@@ -242,7 +252,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             wakeWordEnabled = prefs.wakeWordEnabled,
             isWakeWordStandby = runtime.isWakeWordStandby,
             isHandsFreeSession = runtime.isHandsFreeSession,
-            lastRecognitionEvent = runtime.lastRecognitionEvent
+            lastRecognitionEvent = runtime.lastRecognitionEvent,
+            lastHeardPhrase = runtime.lastHeardPhrase,
+            lastHeardMatched = runtime.lastHeardMatched,
+            isStrangerRejected = runtime.isStrangerRejected,
+            strangerRejectedSeq = runtime.strangerRejectedSeq,
+            isLiveSpeaking = runtime.isLiveSpeaking
         )
     }.stateIn(
         scope = viewModelScope,
@@ -288,7 +303,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onSpeechHeard = { note ->
                 viewModelScope.launch(Dispatchers.Main) {
                     appendDiagnostic(note)
-                    runtimeState.update { it.copy(lastRecognitionEvent = note) }
+                }
+            },
+            onHeardTranscript = { transcript, verifiedAccepted, _ ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    recordHeardPhrase(transcript, verifiedAccepted)
+                }
+            },
+            onStrangerRejected = { score, threshold ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    markStrangerRejected(score, threshold)
+                }
+            },
+            onVoiceLockCommandDetected = { kind, _, alreadyVerifiedAccepted, _ ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    val enable = kind == BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE
+                    handleVoiceLockCommand(
+                        enable = enable,
+                        alreadyVerified = alreadyVerifiedAccepted == true,
+                        fromLiveVoice = false,
+                        fromTapSpeechRecognizer = false
+                    )
                 }
             },
             onTranscribeFallbackWav = { wavBytes, lang ->
@@ -436,10 +471,49 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     micSignalObservedInTurn = true
                     voiceStartupWatchdogJob?.cancel()
                     val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(transcript)
-                    if (WakePhraseMatcher.isSleepPhrase(normalized)) {
-                        handleSleepPhraseTriggered(speakGoodbye = true)
-                        return@launch
+                    val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
+                    recordHeardPhrase(normalized, verifiedInTurn)
+
+                    when (BengaliCommandDictionary.classifyCommand(normalized)) {
+                        BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
+                            handleSleepPhraseTriggered(speakGoodbye = true)
+                            return@launch
+                        }
+                        BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE -> {
+                            runtimeState.update {
+                                it.copy(
+                                    partialTranscript = "",
+                                    audioAmplitude = 0f,
+                                    voiceState = VoiceSessionState.IDLE
+                                )
+                            }
+                            handleVoiceLockCommand(
+                                enable = true,
+                                alreadyVerified = verifiedInTurn == true,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = verifiedInTurn != true
+                            )
+                            return@launch
+                        }
+                        BengaliCommandDictionary.CommandKind.DISABLE_ONLY_MY_VOICE -> {
+                            runtimeState.update {
+                                it.copy(
+                                    partialTranscript = "",
+                                    audioAmplitude = 0f,
+                                    voiceState = VoiceSessionState.IDLE
+                                )
+                            }
+                            handleVoiceLockCommand(
+                                enable = false,
+                                alreadyVerified = verifiedInTurn == true,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = verifiedInTurn != true
+                            )
+                            return@launch
+                        }
+                        else -> Unit
                     }
+
                     runtimeState.update {
                         it.copy(
                             partialTranscript = "",
@@ -447,7 +521,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             voiceState = VoiceSessionState.IDLE
                         )
                     }
-                    sendMessage(normalized, fromVoice = true)
+                    sendMessage(normalized, fromVoice = true, voiceVerifiedInTurn = verifiedInTurn == true)
                 }
             },
             onVerifiedAudioCaptured = { wavBytes, pcmBytes ->
@@ -461,27 +535,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch(Dispatchers.Main) {
                     micSignalObservedInTurn = true
                     voiceStartupWatchdogJob?.cancel()
-                    val lastScore = speakerVerifier.state.value.lastSimilarityScore
-                    val note = if (lastScore != null) {
-                        String.format(Locale.US, "Voice ignored (%.2f)", lastScore)
-                    } else {
-                        "Voice ignored (not recognized)"
-                    }
-                    appendDiagnostic(note)
                     val shouldResumeStandby = uiState.value.wakeWordEnabled && !isEnrollmentActive
                     runtimeState.update {
                         it.copy(
                             partialTranscript = "",
                             audioAmplitude = 0f,
                             voiceState = VoiceSessionState.IDLE,
-                            isHandsFreeSession = false,
-                            lastRecognitionEvent = note
+                            isHandsFreeSession = false
                         )
                     }
                     if (shouldResumeStandby) {
                         delay(350)
                         startWakeWordStandbyIfAllowed()
                     }
+                }
+            },
+            onStrangerRejected = { score, threshold ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    markStrangerRejected(score, threshold)
                 }
             },
             onRmsChanged = { amp ->
@@ -594,15 +665,40 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onUserTranscript = { transcript ->
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
+                val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
+                recordHeardPhrase(transcript, verifiedInTurn)
                 runtimeState.update { it.copy(partialTranscript = "") }
-                if (WakePhraseMatcher.isSleepPhrase(transcript)) {
-                    handleSleepPhraseTriggered(speakGoodbye = true)
-                    return@launch
+
+                when (BengaliCommandDictionary.classifyCommand(transcript)) {
+                    BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
+                        handleSleepPhraseTriggered(speakGoodbye = true)
+                        return@launch
+                    }
+                    BengaliCommandDictionary.CommandKind.CLEAR_CACHE -> {
+                        clearChatCache(speakConfirmation = true, fromLiveVoice = true)
+                        return@launch
+                    }
+                    BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE -> {
+                        handleVoiceLockCommand(
+                            enable = true,
+                            alreadyVerified = verifiedInTurn == true,
+                            fromLiveVoice = true,
+                            fromTapSpeechRecognizer = false
+                        )
+                        return@launch
+                    }
+                    BengaliCommandDictionary.CommandKind.DISABLE_ONLY_MY_VOICE -> {
+                        handleVoiceLockCommand(
+                            enable = false,
+                            alreadyVerified = verifiedInTurn == true,
+                            fromLiveVoice = true,
+                            fromTapSpeechRecognizer = false
+                        )
+                        return@launch
+                    }
+                    else -> Unit
                 }
-                if (ChatCacheCommands.isClearCacheCommand(transcript)) {
-                    clearChatCache(speakConfirmation = true, fromLiveVoice = true)
-                    return@launch
-                }
+
                 val extracted = repository.extractMemoryNoteIfPresent(transcript)
                 if (extracted != null) {
                     repository.addNote(extracted, source = "voice_live")
@@ -656,7 +752,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         partialTranscript = "",
                         audioAmplitude = 0f,
                         isCameraLiveActive = false,
-                        isHandsFreeSession = false
+                        isHandsFreeSession = false,
+                        isLiveSpeaking = false
                     )
                 }
                 if (uiState.value.wakeWordEnabled && !resumeWakeAfterGoodbye && !isEnrollmentActive) {
@@ -682,7 +779,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         statusBanner = if (showRedMicError) null else reason,
                         errorMessage = if (showRedMicError) reason else it.errorMessage,
                         audioAmplitude = 0f,
-                        isCameraLiveActive = false
+                        isCameraLiveActive = false,
+                        isLiveSpeaking = false
                     )
                 }
                 scheduleVoiceStartupWatchdog()
@@ -695,6 +793,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onDiagnosticEvent = { event ->
             viewModelScope.launch(Dispatchers.Main) {
                 appendDiagnostic(event)
+            }
+        },
+        onStrangerRejected = { score, threshold ->
+            viewModelScope.launch(Dispatchers.Main) {
+                markStrangerRejected(score, threshold)
+            }
+        },
+        onSpeakerMatched = { _ ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update {
+                    it.copy(isStrangerRejected = false, lastHeardMatched = true)
+                }
+            }
+        },
+        onModelSpeakingChanged = { speaking ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { it.copy(isLiveSpeaking = speaking) }
             }
         }
     )
@@ -1059,7 +1174,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 ""
             }
-            val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint
+            val voiceLockHint = "\nIf user asks 'শুধু আমার কথায় উত্তর দাও' or 'Only respond to my voice', respond with '[ENABLE_ONLY_MY_VOICE]'. " +
+                "If user asks 'সবার কথায় উত্তর দাও' or 'Respond to everyone', respond with '[DISABLE_ONLY_MY_VOICE]'."
+            val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint
             liveVoiceController.startSession(
                 apiKey = geminiKey,
                 preferredModel = state.activeModel,
@@ -1223,6 +1340,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val systemPrompt = appendInstalledResourceContext(basePrompt) +
                     "\nIf the spoken audio asks to end/stop the conversation (e.g. 'Bye Jarvis' or 'বাই জারভিস'), respond starting with [BYE_JARVIS]. " +
                     "If the spoken audio asks to clear/clean cache (e.g. 'clear cache' or 'ক্যাশ ক্লিন করো'), respond starting with [CLEAR_CACHE]. " +
+                    "If the spoken audio asks to enable Only My Voice (e.g. 'শুধু আমার কথায় উত্তর দাও' or 'only respond to my voice'), respond ONLY with [ENABLE_ONLY_MY_VOICE]. " +
+                    "If the spoken audio asks to allow all voices (e.g. 'সবার কথায় উত্তর দাও' or 'respond to everyone'), respond ONLY with [DISABLE_ONLY_MY_VOICE]. " +
                     "If it asks to remember something (e.g. 'remember that' or 'মনে রাখো'), start with [REMEMBER: <fact>]."
 
                 val audioB64 = withContext(Dispatchers.Default) {
@@ -1248,6 +1367,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             if (state.autoSpeakReplies &&
                                 !sentence.startsWith("[CLEAR_CACHE]") &&
                                 !sentence.startsWith("[BYE_JARVIS]") &&
+                                !sentence.startsWith("[ENABLE_ONLY_MY_VOICE]") &&
+                                !sentence.startsWith("[DISABLE_ONLY_MY_VOICE]") &&
                                 !sentence.startsWith("[REMEMBER:")
                             ) {
                                 spokeStreamingSentence.set(true)
@@ -1274,6 +1395,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         if (cleanReply.contains("[CLEAR_CACHE]", ignoreCase = true)) {
                             clearChatCache(speakConfirmation = true, fromLiveVoice = false)
                             runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                            return@fold
+                        }
+                        if (cleanReply.contains("[ENABLE_ONLY_MY_VOICE]", ignoreCase = true)) {
+                            runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                            handleVoiceLockCommand(
+                                enable = true,
+                                alreadyVerified = true,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = false
+                            )
+                            return@fold
+                        }
+                        if (cleanReply.contains("[DISABLE_ONLY_MY_VOICE]", ignoreCase = true)) {
+                            runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
+                            handleVoiceLockCommand(
+                                enable = false,
+                                alreadyVerified = true,
+                                fromLiveVoice = false,
+                                fromTapSpeechRecognizer = false
+                            )
                             return@fold
                         }
                         if (cleanReply.startsWith("[REMEMBER:", ignoreCase = true)) {
@@ -1337,17 +1478,41 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun sendMessage(
         rawText: String,
         fromVoice: Boolean = false,
-        imageBase64: String? = null
+        imageBase64: String? = null,
+        voiceVerifiedInTurn: Boolean = false
     ) {
         val text = BengaliCommandDictionary.normalizeTranscriptForAssistant(rawText)
         if (text.isEmpty() && imageBase64.isNullOrBlank()) return
-        if (text.isNotEmpty() && imageBase64.isNullOrBlank() && WakePhraseMatcher.isSleepPhrase(text)) {
-            handleSleepPhraseTriggered(speakGoodbye = true)
-            return
-        }
-        if (text.isNotEmpty() && imageBase64.isNullOrBlank() && ChatCacheCommands.isClearCacheCommand(text)) {
-            clearChatCache(speakConfirmation = true, fromLiveVoice = false)
-            return
+        if (text.isNotEmpty() && imageBase64.isNullOrBlank()) {
+            when (BengaliCommandDictionary.classifyCommand(text)) {
+                BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
+                    handleSleepPhraseTriggered(speakGoodbye = true)
+                    return
+                }
+                BengaliCommandDictionary.CommandKind.CLEAR_CACHE -> {
+                    clearChatCache(speakConfirmation = true, fromLiveVoice = false)
+                    return
+                }
+                BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE -> {
+                    handleVoiceLockCommand(
+                        enable = true,
+                        alreadyVerified = voiceVerifiedInTurn || !fromVoice,
+                        fromLiveVoice = false,
+                        fromTapSpeechRecognizer = fromVoice && !voiceVerifiedInTurn
+                    )
+                    return
+                }
+                BengaliCommandDictionary.CommandKind.DISABLE_ONLY_MY_VOICE -> {
+                    handleVoiceLockCommand(
+                        enable = false,
+                        alreadyVerified = voiceVerifiedInTurn || !fromVoice,
+                        fromLiveVoice = false,
+                        fromTapSpeechRecognizer = fromVoice && !voiceVerifiedInTurn
+                    )
+                    return
+                }
+                else -> Unit
+            }
         }
         val promptText = text.ifEmpty { "Read any text in this image and explain what is shown." }
 
@@ -1762,6 +1927,168 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+    }
+
+    private fun recordHeardPhrase(phrase: String, verifiedAccepted: Boolean?) {
+        val cleaned = phrase.replace('\n', ' ').trim().take(90)
+        if (cleaned.isEmpty()) return
+        runtimeState.update {
+            it.copy(
+                lastHeardPhrase = cleaned,
+                lastHeardMatched = verifiedAccepted,
+                isStrangerRejected = false
+            )
+        }
+    }
+
+    private fun markStrangerRejected(score: Float?, threshold: Float?) {
+        val strings = AppStrings.forLanguage(uiState.value.language)
+        val diag = if (score != null) {
+            String.format(Locale.US, "Voice ignored (%.2f < %.2f)", score, threshold ?: 0.54f)
+        } else {
+            "Voice rejected (unrecognized speaker)"
+        }
+        appendDiagnostic(diag)
+        runtimeState.update {
+            it.copy(
+                isStrangerRejected = true,
+                strangerRejectedSeq = it.strangerRejectedSeq + 1,
+                lastHeardPhrase = "",
+                lastHeardMatched = null,
+                lastRecognitionEvent = strings.strangerRejectedWarning
+            )
+        }
+    }
+
+    /**
+     * Executes voice-triggered Only My Voice ON/OFF commands ONLY after speaker verification succeeds.
+     * Speaks a confirmation aloud without touching chat history.
+     */
+    fun handleVoiceLockCommand(
+        enable: Boolean,
+        alreadyVerified: Boolean,
+        fromLiveVoice: Boolean,
+        fromTapSpeechRecognizer: Boolean
+    ) {
+        speakerVerifier.refreshModelAndVoiceprintState()
+        resourceManager.refreshState(uiState.value.githubRepo)
+        val snap = speakerVerifier.state.value
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+
+        if (!snap.isModelPresent) {
+            val missingPack = resourceManager.findPackById(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+            val packName = missingPack?.let {
+                if (state.language == AppLanguage.BENGALI) it.titleBn else it.titleEn
+            } ?: "ECAPA-TDNN512"
+            val promptMsg = String.format(strings.missingResourcePromptFormat, packName)
+            if (fromLiveVoice) liveVoiceController.interruptCurrentPlayback()
+            runtimeState.update {
+                it.copy(
+                    missingResourcePrompt = missingPack,
+                    errorMessage = promptMsg,
+                    statusBanner = null
+                )
+            }
+            voiceController.speak(promptMsg, state.language, state.selectedVoice, flushExisting = true)
+            return
+        }
+
+        if (!snap.hasVoiceprint) {
+            if (fromLiveVoice) liveVoiceController.interruptCurrentPlayback()
+            runtimeState.update {
+                it.copy(
+                    missingResourcePrompt = null,
+                    statusBanner = strings.enrollFirstPrompt,
+                    toastMessage = strings.enrollFirstPrompt
+                )
+            }
+            voiceController.speak(strings.enrollFirstPrompt, state.language, state.selectedVoice, flushExisting = true)
+            return
+        }
+
+        if (!alreadyVerified) {
+            if (fromLiveVoice) {
+                viewModelScope.launch {
+                    val eval = withContext(Dispatchers.Default) {
+                        liveVoiceController.evaluateRecentSpeakerSync()
+                    }
+                    val pair = eval?.getOrNull()
+                    if (pair == null || !pair.second) {
+                        liveVoiceController.interruptCurrentPlayback()
+                        markStrangerRejected(pair?.first, snap.threshold)
+                    } else {
+                        applyVoiceLockToggleConfirmed(enable, fromLiveVoice = true)
+                    }
+                }
+                return
+            }
+
+            if (fromTapSpeechRecognizer) {
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LISTENING,
+                        statusBanner = strings.voiceLockVerifyingPrompt
+                    )
+                }
+                voiceController.speak(
+                    text = strings.voiceLockVerifyingPrompt,
+                    language = state.language,
+                    voice = state.selectedVoice,
+                    flushExisting = true
+                )
+                viewModelScope.launch {
+                    delay(2100L)
+                    voiceController.captureSampleAndVerifySpeaker(
+                        onVerifiedResult = { accepted, score, threshold ->
+                            if (accepted) {
+                                applyVoiceLockToggleConfirmed(enable, fromLiveVoice = false)
+                            } else {
+                                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE) }
+                                markStrangerRejected(score, threshold)
+                            }
+                        },
+                        onVerifyError = { err ->
+                            runtimeState.update {
+                                it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = err)
+                            }
+                        }
+                    )
+                }
+                return
+            }
+        }
+
+        applyVoiceLockToggleConfirmed(enable, fromLiveVoice)
+    }
+
+    private fun applyVoiceLockToggleConfirmed(enable: Boolean, fromLiveVoice: Boolean) {
+        val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        val confirmText = if (enable) strings.onlyMyVoiceEnabledVoice else strings.onlyMyVoiceDisabledVoice
+        viewModelScope.launch {
+            prefsRepo.setSpeakerVerificationEnabled(enable)
+        }
+        if (fromLiveVoice) {
+            liveVoiceController.interruptCurrentPlayback()
+        }
+        appendDiagnostic(confirmText)
+        runtimeState.update {
+            it.copy(
+                missingResourcePrompt = null,
+                isStrangerRejected = false,
+                errorMessage = null,
+                statusBanner = confirmText,
+                toastMessage = confirmText,
+                voiceState = if (fromLiveVoice) it.voiceState else VoiceSessionState.SPEAKING
+            )
+        }
+        voiceController.speak(
+            text = confirmText,
+            language = state.language,
+            voice = state.selectedVoice,
+            flushExisting = true
+        )
     }
 
     fun setOnlyMyVoiceEnabled(enabled: Boolean, onRequireEnrollment: () -> Unit) {

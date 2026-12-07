@@ -660,14 +660,14 @@ class AppResourceManager(
                 descriptionBn = "GitHub থেকে আপডেটযোগ্য বাংলা-ইংরেজি কমান্ড ও কাছাকাছি উচ্চারণ মেলানোর তালিকা।",
                 kind = ResourcePackKind.KNOWLEDGE_PACK,
                 featureKey = FEATURE_BENGALI_COMMANDS,
-                version = "1.2",
+                version = "1.3",
                 approxSizeMb = 0.01f,
                 fileName = "bengali_commands.json",
                 downloadUrls = listOf(
                     "https://raw.githubusercontent.com/$ownerRepo/main/resources/bengali_commands.json",
                     "https://raw.githubusercontent.com/$ownerRepo/master/resources/bengali_commands.json"
                 ),
-                sha256 = "24d4561cf2df648d1680dd857a81d8f579f80fde76e072d53581d3e71b8bbe02"
+                sha256 = "20dbaa0532f3c84eae79766dc4b94bf3da2c35cd170cf3a287010995e453d755"
             ),
             ResourcePackUiItem(
                 id = BILINGUAL_PACK_ID,

@@ -349,4 +349,74 @@ class ExampleUnitTest {
         assertTrue(raw.contains("\"sha256\""))
         assertTrue(raw.contains("d71b85d9b48058ef68004f04f1b78acebefb9dfcf542e19b976a12a5ad1f10b0"))
     }
+
+    @Test
+    fun serviceAndJarvisVariantsWorkWithoutFalsePositives() {
+        val dict = com.example.voice.BengaliCommandDictionary
+
+        val expectedWakePhrases = listOf(
+            "হেই সার্ভিস",
+            "হে সার্ভিস",
+            "হ্যালো সার্ভিস",
+            "হেই জারভিজ",
+            "হেই যারভিস",
+            "হেই জার্ভিজ",
+            "হেই চারভিস",
+            "হেই জারবিস",
+            "হেই জার্বিস",
+            "hey service",
+            "hey jarvis"
+        )
+        expectedWakePhrases.forEach { phrase ->
+            assertTrue("Expected wake match for '$phrase'", dict.isWakePhrase(phrase))
+            assertTrue("Should not match sleep for '$phrase'", !dict.isSleepPhrase(phrase))
+        }
+
+        val expectedSleepPhrases = listOf(
+            "বাই সার্ভিস",
+            "বায় সার্ভিস",
+            "বায় সার্ভিস",
+            "বাই জারভিজ",
+            "বাই যারভিস",
+            "বাই জারবিস",
+            "bye service",
+            "bye jarvis"
+        )
+        expectedSleepPhrases.forEach { phrase ->
+            assertTrue("Expected sleep match for '$phrase'", dict.isSleepPhrase(phrase))
+            assertTrue("Should not match wake for '$phrase'", !dict.isWakePhrase(phrase))
+        }
+
+        // Guard: plain "service" without wake/sleep prefix must NOT trigger
+        assertTrue(!dict.isWakePhrase("কাস্টমার সার্ভিস নম্বর দাও"))
+        assertTrue(!dict.isWakePhrase("customer service"))
+        assertTrue(!dict.isSleepPhrase("কাস্টমার সার্ভিস বন্ধ"))
+    }
+
+    @Test
+    fun voiceLockToggleCommandsAndJsonPackAreValid() {
+        val dict = com.example.voice.BengaliCommandDictionary
+
+        assertTrue(dict.isEnableOnlyMyVoiceCommand("শুধু আমার কথায় উত্তর দাও"))
+        assertTrue(dict.isEnableOnlyMyVoiceCommand("শুধু আমার ভয়েসে উত্তর দাও"))
+        assertTrue(dict.isEnableOnlyMyVoiceCommand("only respond to my voice"))
+        assertTrue(!dict.isDisableOnlyMyVoiceCommand("শুধু আমার কথায় উত্তর দাও"))
+
+        assertTrue(dict.isDisableOnlyMyVoiceCommand("সবার কথায় উত্তর দাও"))
+        assertTrue(dict.isDisableOnlyMyVoiceCommand("respond to everyone"))
+        assertTrue(dict.isDisableOnlyMyVoiceCommand("allow all voices"))
+        assertTrue(!dict.isEnableOnlyMyVoiceCommand("সবার কথায় উত্তর দাও"))
+
+        val jsonFile = listOf(
+            java.io.File("../resources/bengali_commands.json"),
+            java.io.File("resources/bengali_commands.json")
+        ).firstOrNull { it.isFile }
+        assertTrue("bengali_commands.json must exist in repo resources/", jsonFile != null)
+        assertTrue(dict.updateFromJson(jsonFile!!.readText(Charsets.UTF_8)))
+        assertTrue(dict.isWakePhrase("হেই সার্ভিস"))
+        assertTrue(dict.isSleepPhrase("বাই জারভিজ"))
+        assertTrue(dict.isEnableOnlyMyVoiceCommand("শুধু আমার কথায় উত্তর দাও"))
+        assertTrue(dict.isDisableOnlyMyVoiceCommand("সবার কথায় উত্তর দাও"))
+    }
 }
+

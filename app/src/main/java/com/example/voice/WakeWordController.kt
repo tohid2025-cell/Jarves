@@ -59,6 +59,14 @@ class WakeWordController(
     private val onStatusUpdate: (String) -> Unit = {},
     private val onAmplitudeChanged: (Float) -> Unit = {},
     private val onSpeechHeard: (String) -> Unit = {},
+    private val onHeardTranscript: ((transcript: String, verifiedAccepted: Boolean?, score: Float?) -> Unit)? = null,
+    private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
+    private val onVoiceLockCommandDetected: ((
+        kind: BengaliCommandDictionary.CommandKind,
+        phrase: String,
+        alreadyVerifiedAccepted: Boolean?,
+        score: Float?
+    ) -> Unit)? = null,
     private val onTranscribeFallbackWav: ((wavBytes: ByteArray, language: AppLanguage) -> String?)? = null,
     private val onError: (String) -> Unit = {}
 ) {
@@ -346,6 +354,8 @@ class WakeWordController(
                             // 1. Check on-device voiceprint FIRST on the SAME AudioRecord capture
                             val verifier = speakerVerifier
                             val svState = verifier?.state?.value
+                            var standbyVerifiedAccepted: Boolean? = null
+                            var standbyScore: Float? = null
                             if (svState != null && svState.enabled && !svState.isModelPresent) {
                                 postMain {
                                     onError("Only My Voice is ON but the voice model is missing.")
@@ -367,18 +377,22 @@ class WakeWordController(
                                 }
                                 val (score, accepted) = eval.getOrThrow()
                                 if (!accepted) {
+                                    val thresh = svState?.threshold ?: 0.54f
                                     postMain {
+                                        onStrangerRejected?.invoke(score, thresh)
                                         onSpeechHeard(
                                             String.format(
                                                 Locale.US,
                                                 "Standby ignored other voice (%.2f < %.2f)",
                                                 score,
-                                                svState?.threshold ?: 0.54f
+                                                thresh
                                             )
                                         )
                                     }
                                     continue
                                 }
+                                standbyVerifiedAccepted = true
+                                standbyScore = score
                             }
 
                             // 2. Transcribe that SAME capturedPcm cleanly without dual mic open
@@ -403,7 +417,63 @@ class WakeWordController(
 
                             if (!transcript.isNullOrBlank()) {
                                 val fixed = BengaliCommandDictionary.normalizeTranscriptForAssistant(transcript)
-                                if (WakePhraseMatcher.isWakePhrase(fixed)) {
+                                val cmdKind = BengaliCommandDictionary.classifyCommand(fixed)
+
+                                if (cmdKind == BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE ||
+                                    cmdKind == BengaliCommandDictionary.CommandKind.DISABLE_ONLY_MY_VOICE
+                                ) {
+                                    // Verify speaker voiceprint on this exact captured PCM even if Only My Voice was OFF
+                                    if (standbyVerifiedAccepted == null &&
+                                        verifier != null &&
+                                        svState != null &&
+                                        svState.isModelPresent &&
+                                        svState.hasVoiceprint
+                                    ) {
+                                        val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(capturedPcm)
+                                        val eval = try {
+                                            verifier.evaluateDetailed(floats)
+                                        } catch (t: Throwable) {
+                                            Result.failure(t)
+                                        }
+                                        val pair = eval.getOrNull()
+                                        if (pair != null) {
+                                            standbyScore = pair.first
+                                            standbyVerifiedAccepted = pair.second
+                                            if (!pair.second) {
+                                                val thresh = svState.threshold
+                                                postMain {
+                                                    onStrangerRejected?.invoke(pair.first, thresh)
+                                                    onSpeechHeard(
+                                                        String.format(
+                                                            Locale.US,
+                                                            "Lock command rejected other voice (%.2f < %.2f)",
+                                                            pair.first,
+                                                            thresh
+                                                        )
+                                                    )
+                                                }
+                                                continue
+                                            }
+                                        }
+                                    }
+
+                                    wakeSeq.incrementAndGet()
+                                    isStandbyActive.set(false)
+                                    releaseAudioRecordOnlySync(recorder)
+                                    MicOwnershipManager.release(MIC_OWNER_ID)
+                                    try {
+                                        Thread.sleep(60L)
+                                    } catch (_: InterruptedException) {
+                                    }
+                                    val finalAccepted = standbyVerifiedAccepted
+                                    val finalScore = standbyScore
+                                    postMain {
+                                        onAmplitudeChanged(0f)
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
+                                        onVoiceLockCommandDetected?.invoke(cmdKind, fixed, finalAccepted, finalScore)
+                                    }
+                                    return@thread
+                                } else if (cmdKind == BengaliCommandDictionary.CommandKind.WAKE_HEY_JARVIS) {
                                     wakeSeq.incrementAndGet()
                                     isStandbyActive.set(false)
                                     playWakeAckTone()
@@ -413,14 +483,20 @@ class WakeWordController(
                                         Thread.sleep(60L)
                                     } catch (_: InterruptedException) {
                                     }
+                                    val finalAccepted = standbyVerifiedAccepted
+                                    val finalScore = standbyScore
                                     postMain {
                                         onAmplitudeChanged(0f)
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
                                         onSpeechHeard("Wake word: \"$fixed\"")
                                         onWakeDetected(fixed)
                                     }
                                     return@thread
                                 } else {
+                                    val finalAccepted = standbyVerifiedAccepted
+                                    val finalScore = standbyScore
                                     postMain {
+                                        onHeardTranscript?.invoke(fixed, finalAccepted, finalScore)
                                         onSpeechHeard("Heard: \"$fixed\"")
                                     }
                                 }

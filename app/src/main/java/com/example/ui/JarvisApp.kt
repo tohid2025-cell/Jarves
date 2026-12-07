@@ -31,7 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +89,7 @@ fun JarvisApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
     val snackbarHostState = remember { SnackbarHostState() }
+    var scrollToSpeakerTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(uiState.statusBanner) {
         val banner = uiState.statusBanner
@@ -268,6 +271,10 @@ fun JarvisApp(
                                 onAddBookmarkNote = viewModel::addMemoryNote,
                                 onPinMessageToMemory = viewModel::pinMessageToMemory,
                                 onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
+                                onOpenOnlyMyVoiceSettings = {
+                                    scrollToSpeakerTrigger++
+                                    navigateTo(JarvisRoutes.SETTINGS)
+                                },
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
@@ -332,7 +339,8 @@ fun JarvisApp(
                                 onDeleteResourcePack = viewModel::deleteResourcePack,
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
-                                onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) }
+                                onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
+                                scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )
                         }
                         composable(JarvisRoutes.VOICE_ENROLLMENT) {

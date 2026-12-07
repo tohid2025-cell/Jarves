@@ -223,7 +223,15 @@ data class JarvisStrings(
     val resourceDataWarningContinue: String,
     val missingResourceTitle: String,
     val missingResourcePromptFormat: String,
-    val goToResourceManagerButton: String
+    val goToResourceManagerButton: String,
+    val heardPrefix: String,
+    val strangerRejectedWarning: String,
+    val voiceLockOnChip: String,
+    val voiceLockOffChip: String,
+    val onlyMyVoiceEnabledVoice: String,
+    val onlyMyVoiceDisabledVoice: String,
+    val voiceLockVerifyingPrompt: String,
+    val openOnlyMyVoiceSettingsHint: String
 )
 
 object AppStrings {
@@ -448,7 +456,15 @@ object AppStrings {
         resourceDataWarningContinue = "Start Download",
         missingResourceTitle = "Required Resource Missing",
         missingResourcePromptFormat = "This feature requires \"%s\". Please download it first.",
-        goToResourceManagerButton = "Go to Resource Manager"
+        goToResourceManagerButton = "Go to Resource Manager",
+        heardPrefix = "Heard: %s",
+        strangerRejectedWarning = "Not your voice — no reply will be given",
+        voiceLockOnChip = "Only My Voice: ON",
+        voiceLockOffChip = "Only My Voice: OFF",
+        onlyMyVoiceEnabledVoice = "Okay, from now on I will only respond to your voice.",
+        onlyMyVoiceDisabledVoice = "Okay, I will now respond to everyone's voice.",
+        voiceLockVerifyingPrompt = "Say that once more for voiceprint verification...",
+        openOnlyMyVoiceSettingsHint = "Tap card for Only My Voice settings"
     )
 
     private val bengali = JarvisStrings(
@@ -672,7 +688,15 @@ object AppStrings {
         resourceDataWarningContinue = "ডাউনলোড শুরু করুন",
         missingResourceTitle = "দরকারি রিসোর্স ডাউনলোড নেই",
         missingResourcePromptFormat = "এই কাজের জন্য \"%s\" রিসোর্স লাগবে, অনুগ্রহ করে ডাউনলোড করুন।",
-        goToResourceManagerButton = "Resource Manager-এ যান"
+        goToResourceManagerButton = "Resource Manager-এ যান",
+        heardPrefix = "শুনেছি: %s",
+        strangerRejectedWarning = "ভয়েস আপনার না, উত্তর দেওয়া হবে না",
+        voiceLockOnChip = "শুধু আমার ভয়েস: চালু",
+        voiceLockOffChip = "শুধু আমার ভয়েস: বন্ধ",
+        onlyMyVoiceEnabledVoice = "ঠিক আছে, এখন থেকে শুধু আপনার কথায় উত্তর দেব",
+        onlyMyVoiceDisabledVoice = "ঠিক আছে, এখন থেকে সবার কথায় উত্তর দেব",
+        voiceLockVerifyingPrompt = "নিরাপত্তার জন্য আবার বলুন — আপনার ভয়েস যাচাই হচ্ছে...",
+        openOnlyMyVoiceSettingsHint = "ভয়েস সেটিংসে যেতে কার্ডে ট্যাপ করুন"
     )
 
     fun forLanguage(language: AppLanguage): JarvisStrings {

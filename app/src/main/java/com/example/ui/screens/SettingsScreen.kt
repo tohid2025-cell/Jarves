@@ -99,7 +99,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     uiState: JarvisUiState,
@@ -131,11 +131,13 @@ fun SettingsScreen(
     onOpenResourceManager: () -> Unit = {},
     onDismissMissingResource: () -> Unit = {},
     onOpenGuide: () -> Unit,
+    scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val speakerSectionRequester = remember { BringIntoViewRequester() }
 
     val activeProvider = uiState.activeProvider
     val activePlatform = uiState.activePlatform
@@ -179,6 +181,13 @@ fun SettingsScreen(
         if (!url.isNullOrBlank()) {
             onConsumePendingUpdateDownload()
             openExternalUrl(context, url)
+        }
+    }
+
+    LaunchedEffect(scrollToSpeakerTrigger) {
+        if (scrollToSpeakerTrigger > 0) {
+            delay(160L)
+            speakerSectionRequester.bringIntoView()
         }
     }
 
@@ -859,6 +868,12 @@ fun SettingsScreen(
             }
 
             // 5b. Only My Voice (On-Device Speaker Verification)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(speakerSectionRequester)
+                    .testTag("settings_only_my_voice_section")
+            ) {
             SettingsSectionCard(title = strings.speakerVerificationSection) {
                 val verification = uiState.speakerVerification
                 Row(
@@ -1122,6 +1137,7 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
             }
 
             // 5c. Chat Cache & Memory (Separate Stores)

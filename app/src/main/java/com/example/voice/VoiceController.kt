@@ -41,6 +41,7 @@ class VoiceController(
     private val onFinalResult: (String) -> Unit,
     private val onVerifiedAudioCaptured: ((wavBytes: ByteArray, pcmBytes: ByteArray) -> Unit)? = null,
     private val onVerificationRejected: () -> Unit = {},
+    private val onStrangerRejected: ((score: Float?, threshold: Float?) -> Unit)? = null,
     private val onRmsChanged: (Float) -> Unit,
     private val onRecognitionError: (String) -> Unit,
     private val onSpeakingStateChanged: (Boolean) -> Unit,
@@ -279,6 +280,155 @@ class VoiceController(
                     } else {
                         MicOwnershipManager.release(MIC_OWNER_ID)
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Captures one short utterance via single-mic AudioRecord and evaluates voiceprint even when
+     * Only My Voice gate is currently OFF (used to verify lock-toggle voice commands).
+     */
+    fun captureSampleAndVerifySpeaker(
+        onVerifiedResult: (accepted: Boolean, score: Float?, threshold: Float?) -> Unit,
+        onVerifyError: (String) -> Unit
+    ) {
+        val verifier = speakerVerifier
+        if (verifier == null || !verifier.state.value.isModelPresent || !verifier.state.value.hasVoiceprint) {
+            onVerifyError("Voiceprint or model is missing.")
+            return
+        }
+        stopSpeaking()
+        cancelListeningWatchdog()
+        cancelReadyWatchdog()
+        val seq = captureSeq.incrementAndGet()
+        stopVerifiedCaptureOnly()
+        postMain { destroyRecognizer() }
+
+        verifyExecutor.execute {
+            if (captureSeq.get() != seq) return@execute
+            MicOwnershipManager.acquireExclusive(MIC_OWNER_ID, settleDelayMs = 95L)
+            if (captureSeq.get() != seq) {
+                MicOwnershipManager.release(MIC_OWNER_ID)
+                return@execute
+            }
+            captureAudioAndEvaluateOnce(seq, verifier, onVerifiedResult, onVerifyError)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun captureAudioAndEvaluateOnce(
+        seq: Int,
+        verifier: SpeakerVerificationCoordinator,
+        onVerifiedResult: (Boolean, Float?, Float?) -> Unit,
+        onVerifyError: (String) -> Unit
+    ) {
+        val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(1280)
+
+        var recorder: AudioRecord? = null
+        for (src in listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)) {
+            try {
+                val cand = AudioRecord(
+                    src, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf
+                )
+                if (cand.state == AudioRecord.STATE_INITIALIZED) {
+                    recorder = cand
+                    break
+                } else {
+                    cand.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (recorder == null) {
+            MicOwnershipManager.release(MIC_OWNER_ID)
+            postMain { onVerifyError("Microphone unavailable for voiceprint verification.") }
+            return
+        }
+
+        verifiedAudioRecord = recorder
+        forceFinishVerified.set(false)
+        isCapturingVerified.set(true)
+        try {
+            recorder.startRecording()
+        } catch (e: Exception) {
+            isCapturingVerified.set(false)
+            try { recorder.release() } catch (_: Exception) {}
+            verifiedAudioRecord = null
+            MicOwnershipManager.release(MIC_OWNER_ID)
+            postMain { onVerifyError("Mic start failed: ${e.message ?: "busy"}") }
+            return
+        }
+
+        verifiedRecordThread = thread(start = true, name = "QuickSpeakerVerifyMic") {
+            val buf = ByteArray(640)
+            val pcmOut = ByteArrayOutputStream()
+            var speechStarted = false
+            var quietChunks = 0
+            var totalChunks = 0
+            try {
+                while (isCapturingVerified.get() && captureSeq.get() == seq &&
+                    recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                ) {
+                    val read = recorder.read(buf, 0, buf.size)
+                    if (read <= 0) {
+                        totalChunks++
+                        if (totalChunks >= 250) break
+                        continue
+                    }
+                    totalChunks++
+                    val chunk = buf.copyOf(read)
+                    val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
+                    postMain {
+                        if (captureSeq.get() == seq) onRmsChanged((rms / 0.16f).coerceIn(0f, 1f))
+                    }
+                    if (!speechStarted) {
+                        if (rms >= 0.0085f) {
+                            speechStarted = true
+                            pcmOut.write(chunk)
+                        } else if (totalChunks >= 250) { // 5s max wait
+                            break
+                        }
+                    } else {
+                        pcmOut.write(chunk)
+                        quietChunks = if (rms >= 0.0052f) 0 else quietChunks + 1
+                        if (quietChunks >= 35 || pcmOut.size() >= 128_000) break
+                    }
+                }
+            } finally {
+                isCapturingVerified.set(false)
+                try {
+                    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                } catch (_: Exception) {}
+                try { recorder.release() } catch (_: Exception) {}
+                if (verifiedAudioRecord === recorder) verifiedAudioRecord = null
+                MicOwnershipManager.release(MIC_OWNER_ID)
+                postMain { onRmsChanged(0f) }
+            }
+
+            if (captureSeq.get() != seq) return@thread
+            val bytes = pcmOut.toByteArray()
+            if (bytes.size < 8_000) {
+                postMain { onVerifyError("No voice heard during verification check.") }
+                return@thread
+            }
+            val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(bytes)
+            val eval = try {
+                verifier.evaluateDetailed(floats)
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            postMain {
+                if (eval.isSuccess) {
+                    val (score, accepted) = eval.getOrThrow()
+                    onVerifiedResult(accepted, score, verifier.state.value.threshold)
+                } else {
+                    onVerifyError(eval.exceptionOrNull()?.message ?: "Verification error")
                 }
             }
         }
@@ -595,12 +745,14 @@ class VoiceController(
                             onStatusEvent("Voice check error: $errMsg")
                             onRecognitionError("Speaker verification error: $errMsg")
                         } else {
+                            val thresh = activeVerifier.state.value.threshold
                             val rejectNote = if (score != null) {
                                 String.format(Locale.US, "Voice ignored (%.2f)", score)
                             } else {
                                 "Voice not recognized"
                             }
                             onStatusEvent(rejectNote)
+                            onStrangerRejected?.invoke(score, thresh)
                             onVerificationRejected()
                         }
                     }
