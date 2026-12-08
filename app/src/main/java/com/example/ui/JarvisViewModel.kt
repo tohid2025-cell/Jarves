@@ -431,6 +431,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             runtime.voiceState == VoiceSessionState.IDLE &&
                             !runtime.isHandsFreeSession &&
                             !resumeWakeAfterGoodbye &&
+                            activeSendJob?.isActive != true &&
+                            !voiceController.isSpeaking() &&
                             !wakeWordController.isRunning()
                         ) {
                             startWakeWordStandbyIfAllowed(
@@ -685,42 +687,59 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             },
             onSpeakingStateChanged = { speaking ->
                 viewModelScope.launch(Dispatchers.Main) {
+                    val streamActive = activeSendJob?.isActive == true
                     runtimeState.update { state ->
                         val nextVoiceState = when {
                             speaking -> VoiceSessionState.SPEAKING
-                            state.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
+                            !streamActive && (state.voiceState == VoiceSessionState.SPEAKING || state.voiceState == VoiceSessionState.THINKING) -> VoiceSessionState.IDLE
                             else -> state.voiceState
                         }
                         state.copy(voiceState = nextVoiceState)
                     }
-                    if (!speaking && resumeWakeAfterGoodbye) {
-                        resumeWakeAfterGoodbye = false
-                        delay(300)
-                        startWakeWordStandbyIfAllowed()
-                    } else if (!speaking &&
-                        runtimeState.value.isHandsFreeSession &&
-                        runtimeState.value.voiceState == VoiceSessionState.IDLE
-                    ) {
-                        // Continue hands-free conversation turn-by-turn until "Bye Jarvis"
-                        delay(320)
-                        if (runtimeState.value.isHandsFreeSession &&
+                    if (!speaking && !streamActive) {
+                        if (resumeWakeAfterGoodbye) {
+                            resumeWakeAfterGoodbye = false
+                            delay(300)
+                            startWakeWordStandbyIfAllowed()
+                        } else if (runtimeState.value.isHandsFreeSession &&
                             runtimeState.value.voiceState == VoiceSessionState.IDLE
                         ) {
-                            startVoiceCapture()
+                            // Continue hands-free conversation turn-by-turn until "Bye Jarvis"
+                            delay(320)
+                            if (runtimeState.value.isHandsFreeSession &&
+                                runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                                activeSendJob?.isActive != true &&
+                                !voiceController.isSpeaking()
+                            ) {
+                                startVoiceCapture()
+                            }
+                        } else if (uiState.value.wakeWordEnabled &&
+                            runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                            !runtimeState.value.isHandsFreeSession &&
+                            activeSendJob?.isActive != true &&
+                            !voiceController.isSpeaking()
+                        ) {
+                            delay(250)
+                            startWakeWordStandbyIfAllowed()
                         }
-                    } else if (!speaking &&
-                        uiState.value.wakeWordEnabled &&
-                        runtimeState.value.voiceState == VoiceSessionState.IDLE &&
-                        !runtimeState.value.isHandsFreeSession
-                    ) {
-                        delay(250)
-                        startWakeWordStandbyIfAllowed()
                     }
                 }
             },
             onStatusEvent = { status ->
                 viewModelScope.launch(Dispatchers.Main) {
                     appendDiagnostic(status)
+                    if (status.contains("TTS unavailable", ignoreCase = true) ||
+                        status.contains("TTS init failed", ignoreCase = true) ||
+                        status.contains("TTS speak failed", ignoreCase = true) ||
+                        status.contains("Device TTS error", ignoreCase = true)
+                    ) {
+                        runtimeState.update { it.copy(errorMessage = status) }
+                    }
+                }
+            },
+            onListeningReady = {
+                viewModelScope.launch(Dispatchers.Main) {
+                    voiceStartupWatchdogJob?.cancel()
                 }
             }
         )
@@ -1321,7 +1340,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         voiceStartupWatchdogJob?.cancel()
         micSignalObservedInTurn = false
         voiceStartupWatchdogJob = viewModelScope.launch(Dispatchers.Main) {
-            delay(10_000L)
+            delay(16_000L)
             val st = runtimeState.value
             val timedOutWaitingConnect = st.voiceState == VoiceSessionState.LIVE_CONNECTING
             val timedOutSilentMic = st.voiceState == VoiceSessionState.LISTENING && !micSignalObservedInTurn
@@ -1583,14 +1602,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                 !sentence.startsWith("[REMEMBER:")
                             ) {
                                 spokeStreamingSentence.set(true)
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    voiceController.speak(
-                                        text = sentence,
-                                        language = state.language,
-                                        voice = state.selectedVoice,
-                                        flushExisting = isFirst
-                                    )
-                                }
+                                voiceController.speak(
+                                    text = sentence,
+                                    language = state.language,
+                                    voice = state.selectedVoice,
+                                    flushExisting = isFirst
+                                )
                             }
                         }
                     )
@@ -1668,9 +1685,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                 languageCode = state.language.code
                             )
                         }
-                        runtimeState.update { it.copy(streamingReply = "", voiceState = VoiceSessionState.IDLE) }
-                        if (state.autoSpeakReplies && !spokeStreamingSentence.get() && cleanReply.isNotEmpty()) {
+                        val shouldSpeakFull = state.autoSpeakReplies && !spokeStreamingSentence.get() && cleanReply.isNotEmpty()
+                        if (shouldSpeakFull) {
                             voiceController.speak(cleanReply, state.language, state.selectedVoice)
+                        }
+                        val keepSpeakingState = shouldSpeakFull || voiceController.isSpeaking()
+                        runtimeState.update {
+                            it.copy(
+                                streamingReply = "",
+                                voiceState = if (keepSpeakingState) VoiceSessionState.SPEAKING else VoiceSessionState.IDLE
+                            )
+                        }
+                        if (!keepSpeakingState) {
+                            if (runtimeState.value.isHandsFreeSession) {
+                                delay(320)
+                                if (runtimeState.value.isHandsFreeSession &&
+                                    runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                                    !voiceController.isSpeaking()
+                                ) {
+                                    startVoiceCapture()
+                                }
+                            } else if (uiState.value.wakeWordEnabled &&
+                                !isEnrollmentActive &&
+                                !voiceController.isSpeaking()
+                            ) {
+                                delay(250)
+                                startWakeWordStandbyIfAllowed()
+                            }
                         }
                     },
                     onFailure = { err ->
@@ -1832,14 +1873,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         onSentenceReady = { sentence, isFirst ->
                             if (state.autoSpeakReplies) {
                                 spokeStreamingSentence.set(true)
-                                viewModelScope.launch(Dispatchers.Main) {
-                                    voiceController.speak(
-                                        text = sentence,
-                                        language = state.language,
-                                        voice = state.selectedVoice,
-                                        flushExisting = isFirst
-                                    )
-                                }
+                                voiceController.speak(
+                                    text = sentence,
+                                    language = state.language,
+                                    voice = state.selectedVoice,
+                                    flushExisting = isFirst
+                                )
                             }
                         }
                     )
@@ -1847,12 +1886,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
                 result.fold(
                     onSuccess = { reply ->
-                        runtimeState.update {
-                            it.copy(
-                                streamingReply = "",
-                                voiceState = VoiceSessionState.IDLE
-                            )
-                        }
                         repository.addMessage(
                             role = "assistant",
                             content = reply,
@@ -1860,8 +1893,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             modelName = model,
                             languageCode = state.language.code
                         )
-                        if (state.autoSpeakReplies && !spokeStreamingSentence.get()) {
+                        val shouldSpeakFull = state.autoSpeakReplies && !spokeStreamingSentence.get() && reply.isNotBlank()
+                        if (shouldSpeakFull) {
                             voiceController.speak(reply, state.language, state.selectedVoice)
+                        }
+                        val keepSpeakingState = shouldSpeakFull || voiceController.isSpeaking()
+                        runtimeState.update {
+                            it.copy(
+                                streamingReply = "",
+                                voiceState = if (keepSpeakingState) VoiceSessionState.SPEAKING else VoiceSessionState.IDLE
+                            )
+                        }
+                        if (!keepSpeakingState) {
+                            if (runtimeState.value.isHandsFreeSession) {
+                                delay(320)
+                                if (runtimeState.value.isHandsFreeSession &&
+                                    runtimeState.value.voiceState == VoiceSessionState.IDLE &&
+                                    !voiceController.isSpeaking()
+                                ) {
+                                    startVoiceCapture()
+                                }
+                            } else if (uiState.value.wakeWordEnabled &&
+                                !isEnrollmentActive &&
+                                !voiceController.isSpeaking()
+                            ) {
+                                delay(250)
+                                startWakeWordStandbyIfAllowed()
+                            }
                         }
                     },
                     onFailure = { error ->

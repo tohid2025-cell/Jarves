@@ -85,9 +85,8 @@ class SpeechBeepMuter(context: Context) {
     }
 
     companion object {
-        private val TARGET_STREAMS = intArrayOf(
+        internal val TARGET_STREAMS = intArrayOf(
             AudioManager.STREAM_NOTIFICATION,
-            AudioManager.STREAM_MUSIC,
             AudioManager.STREAM_SYSTEM
         )
     }

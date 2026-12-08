@@ -288,7 +288,7 @@ class WakeWordController(
                     }
                     if (read == 0) {
                         initialCheckChunks++
-                        if (initialCheckChunks >= 45 && maxInitialRms == 0f) {
+                        if (initialCheckChunks >= 100 && maxInitialRms == 0f) {
                             deadSignalReported = true
                             break
                         }
@@ -298,10 +298,10 @@ class WakeWordController(
 
                     val chunk = buf.copyOf(read)
                     val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
-                    if (initialCheckChunks < 45) {
+                    if (initialCheckChunks < 100) {
                         initialCheckChunks++
                         if (rms > maxInitialRms) maxInitialRms = rms
-                        if (initialCheckChunks == 45 && maxInitialRms == 0f) {
+                        if (initialCheckChunks == 100 && maxInitialRms == 0f) {
                             // HAL delivered pure digital zeros -> try fallback source or surface error
                             deadSignalReported = true
                             break

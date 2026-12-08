@@ -233,9 +233,19 @@ class LiveVoiceController(
         }
 
         val currentSessionId = sessionSeq.incrementAndGet()
-        val liveModel = resolveLiveModel(preferredModel)
-        val wsUrl =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${apiKey.trim()}"
+        val primaryModel = resolveLiveModel(preferredModel)
+        val retryModels = buildList {
+            add(primaryModel)
+            FALLBACK_LIVE_MODELS.forEach { if (it != primaryModel) add(it) }
+        }
+        // Plan sequence: (model, minimalSetup) -> max 4 quick pre-setup retries
+        val attemptPlans = buildList {
+            add(primaryModel to false)
+            add(primaryModel to true)
+            retryModels.drop(1).take(2).forEach { alt ->
+                add(alt to false)
+            }
+        }
 
         isRunning = true
         setupCompleted = false
@@ -254,14 +264,9 @@ class LiveVoiceController(
             }
         }
 
-        val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
-        postToMain {
-            onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, voice=$voiceName) via $netName")
-        }
-
         watchdogThread = thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog") {
             try {
-                Thread.sleep(10_000)
+                Thread.sleep(15_000)
                 if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
                     isRunning = false
                     synchronized(socketLock) {
@@ -273,27 +278,119 @@ class LiveVoiceController(
                     }
                     audioLifecycleExecutor.execute { cleanupAudio() }
                     postToMain {
-                        onDiagnosticEvent("Live setup timed out (10s) -> VoiceController fallback")
-                        onFallbackToOffline("Gemini Live timed out (10s) — switched to VoiceController.")
+                        onDiagnosticEvent("Live setup timed out (15s) -> VoiceController fallback")
+                        onFallbackToOffline("Gemini Live timed out (15s) — switched to VoiceController.")
                     }
                 }
             } catch (_: InterruptedException) {
             }
         }
 
+        openSocketAttempt(
+            sessionId = currentSessionId,
+            apiKey = apiKey.trim(),
+            systemInstruction = systemInstruction,
+            voiceName = voiceName,
+            attemptPlans = attemptPlans,
+            attemptIndex = 0
+        )
+    }
+
+    private fun isFatalAuthOrKeyError(message: String): Boolean {
+        return message.contains("API key", ignoreCase = true) ||
+            message.contains("401", ignoreCase = true) ||
+            message.contains("403", ignoreCase = true) ||
+            message.contains("UNAUTHENTICATED", ignoreCase = true) ||
+            message.contains("PERMISSION_DENIED", ignoreCase = true) ||
+            message.contains("invalid key", ignoreCase = true)
+    }
+
+    private fun openSocketAttempt(
+        sessionId: Int,
+        apiKey: String,
+        systemInstruction: String,
+        voiceName: String,
+        attemptPlans: List<Pair<String, Boolean>>,
+        attemptIndex: Int
+    ) {
+        if (sessionSeq.get() != sessionId || !isRunning) return
+        val (liveModel, useMinimalSetup) = attemptPlans[attemptIndex]
+        val wsUrl =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
+        postToMain {
+            val modeTag = if (useMinimalSetup) "minimal-setup" else "full-setup"
+            onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, $modeTag, voice=$voiceName) via $netName")
+        }
+
+        fun tryNextAttemptOrFallback(errorReason: String) {
+            if (sessionSeq.get() != sessionId) return
+            val nextIdx = attemptIndex + 1
+            if (!setupCompleted &&
+                !isFatalAuthOrKeyError(errorReason) &&
+                nextIdx < attemptPlans.size &&
+                isRunning
+            ) {
+                synchronized(socketLock) {
+                    try {
+                        webSocket?.cancel()
+                    } catch (_: Exception) {
+                    }
+                    webSocket = null
+                }
+                postToMain {
+                    val (nextModel, nextMinimal) = attemptPlans[nextIdx]
+                    onDiagnosticEvent("Retrying Live WS ($nextModel, minimal=$nextMinimal) after: $errorReason")
+                }
+                openSocketAttempt(
+                    sessionId = sessionId,
+                    apiKey = apiKey,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName,
+                    attemptPlans = attemptPlans,
+                    attemptIndex = nextIdx
+                )
+                return
+            }
+
+            val wasSetup = setupCompleted
+            isRunning = false
+            setupCompleted = false
+            synchronized(socketLock) { webSocket = null }
+            flushRemainingUserTranscript()
+            audioLifecycleExecutor.execute { cleanupAudio() }
+            postToMain {
+                onDiagnosticEvent("Live WS stopped: $errorReason")
+                onAmplitudeChanged(0f)
+                if (!wasSetup) {
+                    onFallbackToOffline(errorReason)
+                } else {
+                    onSessionEnded()
+                }
+            }
+        }
+
         val request = Request.Builder().url(wsUrl).build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (sessionSeq.get() != currentSessionId || !isRunning) return
+                if (sessionSeq.get() != sessionId || !isRunning) return
                 postToMain {
                     onDiagnosticEvent("Live WS connected (HTTP ${response.code}), sending setup...")
                 }
 
-                val setupPayload = buildSetupPayload(
-                    liveModel = liveModel,
-                    systemInstruction = systemInstruction,
-                    voiceName = voiceName
-                )
+                val setupPayload = if (useMinimalSetup) {
+                    buildMinimalSetupPayload(
+                        liveModel = liveModel,
+                        systemInstruction = systemInstruction,
+                        voiceName = voiceName
+                    )
+                } else {
+                    buildSetupPayload(
+                        liveModel = liveModel,
+                        systemInstruction = systemInstruction,
+                        voiceName = voiceName
+                    )
+                }
                 try {
                     webSocket.send(setupPayload.toString())
                 } catch (_: Exception) {
@@ -301,66 +398,59 @@ class LiveVoiceController(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (sessionSeq.get() != currentSessionId || !isRunning) return
-                handleServerMessage(currentSessionId, text)
+                if (sessionSeq.get() != sessionId || !isRunning) return
+                val errorBeforeSetup = parsePreSetupError(text)
+                if (!setupCompleted && errorBeforeSetup != null) {
+                    try {
+                        webSocket.close(1000, "Retry setup")
+                    } catch (_: Exception) {
+                    }
+                    tryNextAttemptOrFallback(errorBeforeSetup)
+                    return
+                }
+                handleServerMessage(sessionId, text)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (sessionSeq.get() != currentSessionId || !isRunning) return
-                handleServerMessage(currentSessionId, bytes.utf8())
+                if (sessionSeq.get() != sessionId || !isRunning) return
+                val text = bytes.utf8()
+                val errorBeforeSetup = parsePreSetupError(text)
+                if (!setupCompleted && errorBeforeSetup != null) {
+                    try {
+                        webSocket.close(1000, "Retry setup")
+                    } catch (_: Exception) {
+                    }
+                    tryNextAttemptOrFallback(errorBeforeSetup)
+                    return
+                }
+                handleServerMessage(sessionId, text)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (sessionSeq.get() != currentSessionId) return
-                val wasSetup = setupCompleted
-                isRunning = false
-                setupCompleted = false
+                if (sessionSeq.get() != sessionId) return
                 synchronized(socketLock) {
-                    if (this@LiveVoiceController.webSocket === webSocket) {
-                        this@LiveVoiceController.webSocket = null
+                    if (this@LiveVoiceController.webSocket !== webSocket) {
+                        return
                     }
                 }
-                flushRemainingUserTranscript()
-                audioLifecycleExecutor.execute { cleanupAudio() }
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
-                postToMain {
-                    onDiagnosticEvent("Live WS closed$detail")
-                    onAmplitudeChanged(0f)
-                    if (!wasSetup) {
-                        onFallbackToOffline("Live closed$detail — using VoiceController.")
-                    } else {
-                        onSessionEnded()
-                    }
-                }
+                tryNextAttemptOrFallback("Live closed$detail — using VoiceController.")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (sessionSeq.get() != currentSessionId) return
-                val wasSetup = setupCompleted
-                isRunning = false
-                setupCompleted = false
+                if (sessionSeq.get() != sessionId) return
                 synchronized(socketLock) {
-                    if (this@LiveVoiceController.webSocket === webSocket) {
-                        this@LiveVoiceController.webSocket = null
+                    if (this@LiveVoiceController.webSocket !== webSocket) {
+                        return
                     }
                 }
-                flushRemainingUserTranscript()
-                audioLifecycleExecutor.execute { cleanupAudio() }
                 val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
                 val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
-                postToMain {
-                    onDiagnosticEvent("Live WS failure: $errMsg")
-                    onAmplitudeChanged(0f)
-                    if (!wasSetup) {
-                        onFallbackToOffline("Live failed ($errMsg) — using VoiceController.")
-                    } else {
-                        onSessionEnded()
-                    }
-                }
+                tryNextAttemptOrFallback("Live failed ($errMsg) — using VoiceController.")
             }
         })
         synchronized(socketLock) {
-            if (sessionSeq.get() == currentSessionId && isRunning) {
+            if (sessionSeq.get() == sessionId && isRunning) {
                 webSocket = socket
             } else {
                 try {
@@ -368,6 +458,18 @@ class LiveVoiceController(
                 } catch (_: Exception) {
                 }
             }
+        }
+    }
+
+    private fun parsePreSetupError(raw: String): String? {
+        return try {
+            val json = JSONObject(raw)
+            val errObj = json.optJSONObject("error") ?: return null
+            val errCode = errObj.optInt("code", -1)
+            val errMsg = errObj.optString("message", "Unknown Gemini Live error")
+            "Gemini Live error ($errCode): $errMsg"
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -669,10 +771,10 @@ class LiveVoiceController(
                     if (read > 0) {
                         val now = System.currentTimeMillis()
                         val amplitude = computeNormalizedRms(buffer, read)
-                        if (startupChunks < 35) {
+                        if (startupChunks < 100) {
                             startupChunks++
                             if (amplitude > maxStartupAmp) maxStartupAmp = amplitude
-                            if (startupChunks == 35 && maxStartupAmp == 0f) {
+                            if (startupChunks == 100 && maxStartupAmp == 0f) {
                                 deadMicDetected = true
                                 break
                             }
@@ -708,7 +810,7 @@ class LiveVoiceController(
                         break
                     } else {
                         startupChunks++
-                        if (startupChunks >= 35 && maxStartupAmp == 0f) {
+                        if (startupChunks >= 100 && maxStartupAmp == 0f) {
                             deadMicDetected = true
                             break
                         }
@@ -980,31 +1082,38 @@ class LiveVoiceController(
         )
         val bufferBytes = (minBuf * 2).coerceAtLeast(4800)
 
-        val builder = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(bufferBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        fun createAudioTrack(lowLatency: Boolean): AudioTrack {
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (lowLatency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            return builder.build().also { it.play() }
         }
 
         val track = try {
-            builder.build().also { it.play() }
+            createAudioTrack(lowLatency = true)
         } catch (_: Exception) {
-            null
+            try {
+                createAudioTrack(lowLatency = false)
+            } catch (e: Exception) {
+                postToMain { onDiagnosticEvent("AudioTrack init failed: ${e.message ?: "error"}") }
+                null
+            }
         } ?: return
 
         if (!isRunning || sessionSeq.get() != sessionId) {
@@ -1029,6 +1138,7 @@ class LiveVoiceController(
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             } catch (_: Exception) {
             }
+            var writeErrorLogged = false
             try {
                 while (isRunning && sessionSeq.get() == sessionId) {
                     val chunk = playbackQueue.poll(80, TimeUnit.MILLISECONDS)
@@ -1061,6 +1171,10 @@ class LiveVoiceController(
                             } else {
                                 track.write(chunk, offset, chunk.size - offset)
                             }
+                        }
+                        if (written < 0 && !writeErrorLogged && isRunning && sessionSeq.get() == sessionId) {
+                            writeErrorLogged = true
+                            postToMain { onDiagnosticEvent("AudioTrack write returned $written") }
                         }
                         if (written <= 0) break
                         offset += written
@@ -1283,6 +1397,11 @@ class LiveVoiceController(
         const val OUTPUT_SAMPLE_RATE_HZ = 24000
         const val CHUNK_BYTES = 640 // 20ms at 16kHz PCM16 mono
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        val FALLBACK_LIVE_MODELS = listOf(
+            DEFAULT_LIVE_MODEL,
+            "gemini-2.5-flash-native-audio-latest",
+            "gemini-2.5-flash-native-audio-preview-09-2025"
+        )
         private const val SPEECH_ONSET_RMS = 0.0085f
         private const val SPEECH_CONTINUE_RMS = 0.0055f
         private const val PRE_ROLL_CHUNKS = 12 // 240ms pre-roll before onset
@@ -1310,6 +1429,39 @@ class LiveVoiceController(
             }
         }
 
+        fun buildMinimalSetupPayload(
+            liveModel: String,
+            systemInstruction: String,
+            voiceName: String = "Puck"
+        ): JSONObject {
+            val generationConfig = JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put(
+                    "speechConfig",
+                    JSONObject().put(
+                        "voiceConfig",
+                        JSONObject().put(
+                            "prebuiltVoiceConfig",
+                            JSONObject().put("voiceName", voiceName)
+                        )
+                    )
+                )
+
+            return JSONObject().put(
+                "setup",
+                JSONObject()
+                    .put("model", "models/$liveModel")
+                    .put("generationConfig", generationConfig)
+                    .put(
+                        "systemInstruction",
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", systemInstruction))
+                        )
+                    )
+            )
+        }
+
         fun buildSetupPayload(
             liveModel: String,
             systemInstruction: String,
@@ -1332,8 +1484,8 @@ class LiveVoiceController(
                 .put("disabled", false)
                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                .put("prefixPaddingMs", 60)
-                .put("silenceDurationMs", 200)
+                .put("prefixPaddingMs", 100)
+                .put("silenceDurationMs", 350)
 
             return JSONObject().put(
                 "setup",

@@ -46,14 +46,18 @@ class VoiceController(
     private val onRmsChanged: (Float) -> Unit,
     private val onRecognitionError: (String) -> Unit,
     private val onSpeakingStateChanged: (Boolean) -> Unit,
-    private val onStatusEvent: (String) -> Unit = {}
+    private val onStatusEvent: (String) -> Unit = {},
+    private val onListeningReady: () -> Unit = {}
 ) {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    private val ttsLock = Any()
     private val pendingSpeakQueue = ArrayDeque<Triple<String, AppLanguage, JarvisVoice>>()
+    private val activeUtteranceIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val pendingRetryByUtterance = java.util.concurrent.ConcurrentHashMap<String, Triple<String, AppLanguage, JarvisVoice>>()
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -141,42 +145,47 @@ class VoiceController(
                             }
 
                             override fun onDone(utteranceId: String?) {
-                                isTtsSpeaking.set(false)
-                                postMain {
-                                    cancelTtsWatchdog()
-                                    onSpeakingStateChanged(false)
+                                if (utteranceId != null) {
+                                    activeUtteranceIds.remove(utteranceId)
+                                    pendingRetryByUtterance.remove(utteranceId)
+                                }
+                                val queueEmpty = synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }
+                                if (activeUtteranceIds.isEmpty() && queueEmpty) {
+                                    isTtsSpeaking.set(false)
+                                    postMain {
+                                        cancelTtsWatchdog()
+                                        onSpeakingStateChanged(false)
+                                    }
                                 }
                             }
 
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) {
-                                isTtsSpeaking.set(false)
-                                postMain {
-                                    cancelTtsWatchdog()
-                                    onSpeakingStateChanged(false)
-                                }
+                                handleUtteranceError(utteranceId, TextToSpeech.ERROR)
                             }
 
                             override fun onError(utteranceId: String?, errorCode: Int) {
-                                isTtsSpeaking.set(false)
-                                postMain {
-                                    cancelTtsWatchdog()
-                                    onSpeakingStateChanged(false)
-                                }
+                                handleUtteranceError(utteranceId, errorCode)
                             }
                         })
                     } catch (_: Exception) {
                     }
                     postMain {
-                        while (pendingSpeakQueue.isNotEmpty()) {
-                            val (txt, lang, voice) = pendingSpeakQueue.removeFirst()
-                            speak(txt, lang, voice, flushExisting = false)
+                        var first = true
+                        while (true) {
+                            val next = synchronized(pendingSpeakQueue) {
+                                if (pendingSpeakQueue.isEmpty()) null else pendingSpeakQueue.removeFirst()
+                            } ?: break
+                            speak(next.first, next.second, next.third, flushExisting = first)
+                            first = false
                         }
                     }
                 } else {
                     ttsReady = false
                     isTtsSpeaking.set(false)
-                    pendingSpeakQueue.clear()
+                    activeUtteranceIds.clear()
+                    pendingRetryByUtterance.clear()
+                    synchronized(pendingSpeakQueue) { pendingSpeakQueue.clear() }
                     postMain {
                         onStatusEvent("Device TTS unavailable (code $status)")
                         onSpeakingStateChanged(false)
@@ -186,7 +195,46 @@ class VoiceController(
         } catch (e: Exception) {
             ttsReady = false
             isTtsSpeaking.set(false)
-            postMain { onStatusEvent("TTS init failed: ${e.message ?: "error"}") }
+            activeUtteranceIds.clear()
+            pendingRetryByUtterance.clear()
+            synchronized(pendingSpeakQueue) { pendingSpeakQueue.clear() }
+            postMain {
+                onStatusEvent("TTS init failed: ${e.message ?: "error"}")
+                onSpeakingStateChanged(false)
+            }
+        }
+    }
+
+    private fun handleUtteranceError(utteranceId: String?, errorCode: Int) {
+        val retrySpec = utteranceId?.let { pendingRetryByUtterance.remove(it) }
+        if (utteranceId != null) {
+            activeUtteranceIds.remove(utteranceId)
+        }
+        if (retrySpec != null && ttsReady && textToSpeech != null) {
+            postMain {
+                val retried = speakSafeFallbackRetry(
+                    text = retrySpec.first,
+                    language = retrySpec.second,
+                    voice = retrySpec.third,
+                    flushExisting = activeUtteranceIds.isEmpty()
+                )
+                if (!retried && activeUtteranceIds.isEmpty() && synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }) {
+                    isTtsSpeaking.set(false)
+                    cancelTtsWatchdog()
+                    onStatusEvent("Device TTS error (code $errorCode)")
+                    onSpeakingStateChanged(false)
+                }
+            }
+            return
+        }
+        val queueEmpty = synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }
+        if (activeUtteranceIds.isEmpty() && queueEmpty) {
+            isTtsSpeaking.set(false)
+            postMain {
+                cancelTtsWatchdog()
+                onStatusEvent("Device TTS error (code $errorCode)")
+                onSpeakingStateChanged(false)
+            }
         }
     }
 
@@ -576,7 +624,10 @@ class VoiceController(
             return
         }
 
-        postMain { onStatusEvent("Listening (voiceprint lock ON)...") }
+        postMain {
+            onListeningReady()
+            onStatusEvent("Listening (voiceprint lock ON)...")
+        }
 
         verifiedRecordThread = thread(start = true, name = "VerifiedTurnMic") {
             val buf = ByteArray(640) // 20ms @ 16kHz PCM16 mono
@@ -611,7 +662,7 @@ class VoiceController(
                     }
                     if (read == 0) {
                         totalChunks++
-                        if (totalChunks >= 40 && maxStartupRms == 0f) {
+                        if (totalChunks >= 100 && maxStartupRms == 0f) {
                             deadSignalDetected = true
                             break
                         }
@@ -622,9 +673,9 @@ class VoiceController(
                     totalChunks++
                     val chunk = buf.copyOf(read)
                     val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
-                    if (totalChunks <= 40) {
+                    if (totalChunks <= 100) {
                         if (rms > maxStartupRms) maxStartupRms = rms
-                        if (totalChunks == 40 && maxStartupRms == 0f) {
+                        if (totalChunks == 100 && maxStartupRms == 0f) {
                             deadSignalDetected = true
                             break
                         }
@@ -852,6 +903,7 @@ class VoiceController(
                     postMain {
                         if (captureSeq.get() != seq) return@postMain
                         cancelReadyWatchdog()
+                        onListeningReady()
                         if (muteBeeps) {
                             beepMuter.restoreAfterReady(220L)
                         }
@@ -1063,113 +1115,224 @@ class VoiceController(
         flushExisting: Boolean = true
     ) {
         val cleaned = text.replace("*", "").replace("#", "").trim()
-        if (cleaned.isEmpty()) {
-            postMain { onSpeakingStateChanged(false) }
-            return
-        }
-
-        if (!ttsReady || textToSpeech == null) {
-            if (flushExisting) pendingSpeakQueue.clear()
-            pendingSpeakQueue.addLast(Triple(cleaned, language, voice))
-            postMain { onSpeakingStateChanged(false) }
-            return
-        }
-
-        try {
-            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (am != null) {
-                if (am.mode != AudioManager.MODE_NORMAL) {
-                    am.mode = AudioManager.MODE_NORMAL
+        synchronized(ttsLock) {
+            if (cleaned.isEmpty()) {
+                if (activeUtteranceIds.isEmpty() && synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }) {
+                    isTtsSpeaking.set(false)
+                    postMain { onSpeakingStateChanged(false) }
                 }
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(
-                    null,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-                )
+                return
             }
-        } catch (_: Exception) {
-        }
 
-        val targetLocale = when (language) {
-            AppLanguage.ENGLISH -> Locale.US
-            AppLanguage.BENGALI -> Locale.Builder().setLanguage("bn").setRegion("BD").build()
+            if (!ttsReady || textToSpeech == null) {
+                synchronized(pendingSpeakQueue) {
+                    if (flushExisting) {
+                        pendingSpeakQueue.clear()
+                        activeUtteranceIds.clear()
+                        pendingRetryByUtterance.clear()
+                    }
+                    pendingSpeakQueue.addLast(Triple(cleaned, language, voice))
+                }
+                isTtsSpeaking.set(true)
+                postMain { onSpeakingStateChanged(true) }
+                return
+            }
+
+            requestMediaAudioFocus()
+
+            var resolvedLocale = when (language) {
+                AppLanguage.ENGLISH -> Locale.US
+                AppLanguage.BENGALI -> Locale.Builder().setLanguage("bn").setRegion("BD").build()
+            }
+            var langResult = try {
+                textToSpeech?.setLanguage(resolvedLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+            } catch (_: Exception) {
+                TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            if (language == AppLanguage.BENGALI &&
+                (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED)
+            ) {
+                val bnIn = Locale.Builder().setLanguage("bn").setRegion("IN").build()
+                langResult = try {
+                    textToSpeech?.setLanguage(bnIn) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                } catch (_: Exception) {
+                    TextToSpeech.LANG_NOT_SUPPORTED
+                }
+                if (langResult >= 0) {
+                    resolvedLocale = bnIn
+                } else {
+                    val bnGeneric = Locale.Builder().setLanguage("bn").build()
+                    langResult = try {
+                        textToSpeech?.setLanguage(bnGeneric) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    } catch (_: Exception) {
+                        TextToSpeech.LANG_NOT_SUPPORTED
+                    }
+                    if (langResult >= 0) {
+                        resolvedLocale = bnGeneric
+                    } else {
+                        resolvedLocale = Locale.US
+                        try {
+                            textToSpeech?.setLanguage(resolvedLocale)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+
+            textToSpeech?.let { tts ->
+                try {
+                    tts.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    if (langResult >= 0) {
+                        applyMatchingTtsVoice(tts, resolvedLocale, voice)
+                    }
+                    tts.setPitch(voice.ttsPitch)
+                    tts.setSpeechRate(voice.ttsRate)
+                } catch (_: Exception) {
+                }
+            }
+
+            if (flushExisting) {
+                activeUtteranceIds.clear()
+                pendingRetryByUtterance.clear()
+            }
+
+            val utteranceId = UUID.randomUUID().toString()
+            activeUtteranceIds.add(utteranceId)
+            pendingRetryByUtterance[utteranceId] = Triple(cleaned, language, voice)
+            val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = try {
+                textToSpeech?.speak(cleaned, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
+            } catch (_: Exception) {
+                TextToSpeech.ERROR
+            }
+            if (result == TextToSpeech.ERROR) {
+                activeUtteranceIds.remove(utteranceId)
+                pendingRetryByUtterance.remove(utteranceId)
+                val fallbackStarted = speakSafeFallbackRetry(
+                    text = cleaned,
+                    language = language,
+                    voice = voice,
+                    flushExisting = flushExisting
+                )
+                if (!fallbackStarted && activeUtteranceIds.isEmpty()) {
+                    isTtsSpeaking.set(false)
+                    cancelTtsWatchdog()
+                    postMain {
+                        onStatusEvent("Device TTS speak failed — check Android Speech output")
+                        onSpeakingStateChanged(false)
+                    }
+                }
+            } else {
+                isTtsSpeaking.set(true)
+                postMain {
+                    scheduleTtsWatchdog()
+                    onSpeakingStateChanged(true)
+                }
+            }
         }
-        val langResult = try {
-            textToSpeech?.setLanguage(targetLocale)
+    }
+
+    private fun requestMediaAudioFocus() {
+        try {
+            val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (am.mode != AudioManager.MODE_NORMAL) {
+                am.mode = AudioManager.MODE_NORMAL
+            }
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                null,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            )
         } catch (_: Exception) {
-            TextToSpeech.LANG_NOT_SUPPORTED
         }
-        if (language == AppLanguage.BENGALI &&
-            (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED)
-        ) {
+    }
+
+    private fun speakSafeFallbackRetry(
+        text: String,
+        language: AppLanguage,
+        voice: JarvisVoice,
+        flushExisting: Boolean
+    ): Boolean {
+        val tts = textToSpeech ?: return false
+        return try {
+            requestMediaAudioFocus()
+            tts.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            // Reset voice override so the default engine handles synthesis cleanly
             try {
-                textToSpeech?.setLanguage(Locale.Builder().setLanguage("bn").setRegion("IN").build())
+                tts.defaultVoice?.let { tts.voice = it }
             } catch (_: Exception) {
             }
-        }
-
-        textToSpeech?.let { tts ->
+            val fallbackLocale = if (language == AppLanguage.BENGALI) {
+                val bnBd = Locale.Builder().setLanguage("bn").setRegion("BD").build()
+                val res = try { tts.setLanguage(bnBd) } catch (_: Exception) { TextToSpeech.LANG_NOT_SUPPORTED }
+                if (res >= 0) bnBd else Locale.US
+            } else {
+                Locale.US
+            }
             try {
-                tts.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                applyMatchingTtsVoice(tts, language, voice)
-                tts.setPitch(voice.ttsPitch)
-                tts.setSpeechRate(voice.ttsRate)
+                tts.setLanguage(fallbackLocale)
             } catch (_: Exception) {
             }
-        }
-
-        val utteranceId = UUID.randomUUID().toString()
-        val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        val result = try {
-            textToSpeech?.speak(cleaned, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
-        } catch (_: Exception) {
-            TextToSpeech.ERROR
-        }
-        if (result == TextToSpeech.ERROR) {
-            cancelTtsWatchdog()
-            postMain {
-                onStatusEvent("Device TTS speak failed — check Android Speech output")
-                onSpeakingStateChanged(false)
+            tts.setPitch(voice.ttsPitch)
+            tts.setSpeechRate(voice.ttsRate)
+            val retryId = UUID.randomUUID().toString()
+            activeUtteranceIds.add(retryId)
+            val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val res = tts.speak(text, queueMode, null, retryId)
+            if (res == TextToSpeech.ERROR) {
+                activeUtteranceIds.remove(retryId)
+                false
+            } else {
+                isTtsSpeaking.set(true)
+                postMain {
+                    scheduleTtsWatchdog()
+                    onSpeakingStateChanged(true)
+                }
+                true
             }
-        } else {
-            postMain { scheduleTtsWatchdog() }
+        } catch (_: Exception) {
+            false
         }
     }
 
     private fun applyMatchingTtsVoice(
         tts: TextToSpeech,
-        language: AppLanguage,
+        targetLocale: Locale,
         desired: JarvisVoice
     ) {
         try {
             val voices = tts.voices ?: return
-            val langPrefix = if (language == AppLanguage.BENGALI) "bn" else "en"
+            val langPrefix = targetLocale.language
             val installedCandidates = voices.filter { v ->
                 v.locale.language.equals(langPrefix, ignoreCase = true) &&
                     !v.isNetworkConnectionRequired &&
                     !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true)
-            }.ifEmpty {
-                voices.filter { v ->
-                    v.locale.language.equals(langPrefix, ignoreCase = true) &&
-                        !(v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true)
-                }
             }
             if (installedCandidates.isEmpty()) return
 
-            val matched = installedCandidates.firstOrNull { candidate ->
+            val countryMatches = installedCandidates.filter {
+                targetLocale.country.isBlank() || it.locale.country.equals(targetLocale.country, ignoreCase = true)
+            }.ifEmpty { installedCandidates }
+
+            val matched = countryMatches.firstOrNull { candidate ->
                 val lower = candidate.name.lowercase()
                 if (desired.isFemale) {
                     "female" in lower || "-f-" in lower || "sfg" in lower || "sfb" in lower
                 } else {
                     "male" in lower || "-m-" in lower || "iom" in lower || "iol" in lower
                 }
-            } ?: installedCandidates.firstOrNull()
+            } ?: countryMatches.firstOrNull()
 
             if (matched != null) {
                 tts.voice = matched
@@ -1179,12 +1342,16 @@ class VoiceController(
     }
 
     fun stopSpeaking() {
-        isTtsSpeaking.set(false)
-        pendingSpeakQueue.clear()
-        cancelTtsWatchdog()
-        try {
-            textToSpeech?.stop()
-        } catch (_: Exception) {
+        synchronized(ttsLock) {
+            isTtsSpeaking.set(false)
+            activeUtteranceIds.clear()
+            pendingRetryByUtterance.clear()
+            synchronized(pendingSpeakQueue) { pendingSpeakQueue.clear() }
+            cancelTtsWatchdog()
+            try {
+                textToSpeech?.stop()
+            } catch (_: Exception) {
+            }
         }
         postMain { onSpeakingStateChanged(false) }
     }

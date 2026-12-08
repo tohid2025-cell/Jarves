@@ -681,7 +681,30 @@ class ExampleUnitTest {
         assertEquals(1f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(10f), 1e-6f)
         assertEquals(0.5f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(4f), 1e-6f)
     }
+
+    @Test
+    fun speechBeepMuterNeverMutesMediaStream() {
+        val streams = com.example.voice.SpeechBeepMuter.TARGET_STREAMS.toList()
+        assertTrue(streams.isNotEmpty())
+        assertTrue(
+            "STREAM_MUSIC must never be muted so AI TTS & Live audio stay audible",
+            android.media.AudioManager.STREAM_MUSIC !in streams
+        )
+    }
+
+    @Test
+    fun liveVoiceSetupPayloadsAndFallbackModelsAreValid() {
+        val fallbacks = com.example.voice.LiveVoiceController.FALLBACK_LIVE_MODELS
+        assertTrue(fallbacks.size >= 2)
+        assertTrue(fallbacks.contains(com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL))
+        assertTrue(fallbacks.all { it.contains("native-audio", ignoreCase = true) })
+        assertEquals(
+            "gemini-2.5-flash-native-audio-latest",
+            com.example.voice.LiveVoiceController.resolveLiveModel("gemini-2.5-flash-native-audio-latest")
+        )
+    }
 }
+
 
 
 
