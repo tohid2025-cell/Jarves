@@ -620,6 +620,51 @@ class ExampleUnitTest {
         assertEquals(candidates[0], parser.parseDisambiguationChoice("প্রথম", candidates))
         assertEquals(candidates[1], parser.parseDisambiguationChoice("২ নম্বর", candidates))
     }
+
+    @Test
+    fun appStringsFormatTemplatesDoNotThrow() {
+        listOf(AppLanguage.ENGLISH, AppLanguage.BENGALI).forEach { lang ->
+            val s = com.example.i18n.AppStrings.forLanguage(lang)
+            assertTrue(String.format(s.getOfficialApiKey, "Gemini").isNotBlank())
+            assertTrue(String.format(s.currentVersionLabel, "2.17", 28).isNotBlank())
+            assertTrue(String.format(s.updateAvailableTitle, "2.18").isNotBlank())
+            assertTrue(String.format(s.upToDateTitle, "2.17").isNotBlank())
+            assertTrue(String.format(s.chatCacheCountLabel, 5).isNotBlank())
+            assertTrue(String.format(s.memoryCountLabel, 3).isNotBlank())
+            assertTrue(String.format(s.voiceprintEnrolledBadge, 10).isNotBlank())
+            assertTrue(String.format(s.debugScoreLabel, 0.75f, "OK").isNotBlank())
+            assertTrue(String.format(s.enrollmentProgressLabel, 1, 10).isNotBlank())
+            assertTrue(String.format(s.modelSavedInsideAppBadge, "ECAPA", 24.5f).isNotBlank())
+            assertTrue(String.format(s.resourcesSummaryLabel, 2, 30.2f).isNotBlank())
+            assertTrue(String.format(s.resourceInstalledBadge, 24.5f).isNotBlank())
+            assertTrue(String.format(s.resourceAvailableBadge, 24.5f).isNotBlank())
+            assertTrue(String.format(s.testVoiceResultMatched, 0.81f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.testVoiceResultRejected, 0.41f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.enrollmentModelErrorPrefix, "err").isNotBlank())
+            assertTrue(String.format(s.enrollmentMicErrorPrefix, "err").isNotBlank())
+            assertTrue(String.format(s.recognitionMatchedLabel, 0.72f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.recognitionRejectedLabel, 0.35f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.recognitionWaitingLabel, 0.54f).isNotBlank())
+            assertTrue(String.format(s.enrollmentStyleCuePrefix, "Normal").isNotBlank())
+            assertTrue(String.format(s.enrollmentSpeechTimerLabel, 3.2f, 4).isNotBlank())
+            assertTrue(String.format(s.enrollmentSpeakAgainShort, 1.4f).isNotBlank())
+            assertTrue(String.format(s.enrollmentSavedCountBanner, 10).isNotBlank())
+            assertTrue(String.format(s.testVoiceResultDetailedMatched, 0.75f, 0.54f, 0.21f).isNotBlank())
+            assertTrue(String.format(s.testVoiceResultDetailedRejected, 0.40f, 0.54f, 0.14f).isNotBlank())
+            assertTrue(String.format(s.resourceFreeStorageLabel, 4.5f, 4608f).isNotBlank())
+            assertTrue(String.format(s.resourceStatusPartialResume, 10.0f, 24.5f).isNotBlank())
+            assertTrue(String.format(s.resourceEtaSeconds, 12).isNotBlank())
+            assertTrue(String.format(s.resourceEtaMinutes, 1, 20).isNotBlank())
+            assertTrue(String.format(s.resourceLowStorageError, 50.0f, 20.0f).isNotBlank())
+            assertTrue(String.format(s.resourceDataWarningCellular, "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.resourceDataWarningEthernet, "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.resourceDataWarningWifi, "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.missingResourcePromptFormat, "Model").isNotBlank())
+            assertTrue(String.format(s.heardPrefix, "হেই জারভিস").isNotBlank())
+            assertTrue(String.format(s.adaptationCountLabel, 2).isNotBlank())
+        }
+    }
 }
+
 
 

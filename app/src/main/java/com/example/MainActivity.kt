@@ -26,16 +26,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        LiveVoiceServiceBus.startIfPermitted(this)
+        if (LiveVoiceServiceBus.isLiveSessionActive.value || LiveVoiceServiceBus.isWakeWordStandby.value) {
+            LiveVoiceServiceBus.startIfPermitted(this)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        LiveVoiceServiceBus.startIfPermitted(this)
+        if (LiveVoiceServiceBus.isLiveSessionActive.value || LiveVoiceServiceBus.isWakeWordStandby.value) {
+            LiveVoiceServiceBus.startIfPermitted(this)
+        }
     }
 
     override fun onDestroy() {
-        if (isFinishing && !isChangingConfigurations && !LiveVoiceServiceBus.isLiveSessionActive.value) {
+        if (isFinishing &&
+            !isChangingConfigurations &&
+            !LiveVoiceServiceBus.isLiveSessionActive.value &&
+            !LiveVoiceServiceBus.isWakeWordStandby.value
+        ) {
             LiveVoiceServiceBus.stop(this)
         }
         super.onDestroy()

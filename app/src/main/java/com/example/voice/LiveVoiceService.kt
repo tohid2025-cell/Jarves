@@ -57,7 +57,7 @@ object LiveVoiceServiceBus {
         }
         try {
             ContextCompat.startForegroundService(context, intent)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -92,7 +92,7 @@ object LiveVoiceServiceBus {
         }
         try {
             ContextCompat.startForegroundService(context, intent)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -173,7 +173,7 @@ class LiveVoiceService : Service() {
                     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
                     LiveVoiceServiceBus.activeService = this
                     LiveVoiceServiceBus.setServiceRunning(true)
-                } catch (_: SecurityException) {
+                } catch (_: Throwable) {
                     stopForegroundAndSelf()
                 }
             }

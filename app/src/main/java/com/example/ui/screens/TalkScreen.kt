@@ -250,6 +250,53 @@ fun TalkScreen(
         }
     }
 
+    var hasPromptedStartupPermissions by rememberSaveable { mutableStateOf(false) }
+
+    val startupPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            if (uiState.errorMessage == strings.micPermissionNeeded) {
+                onDismissError()
+            }
+            onResumeEnsureWakeWord()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (hasPromptedStartupPermissions) return@LaunchedEffect
+        val missing = buildList {
+            if (ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        hasPromptedStartupPermissions = true
+        if (missing.isNotEmpty()) {
+            kotlinx.coroutines.delay(250)
+            try {
+                startupPermissionLauncher.launch(missing.toTypedArray())
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     LaunchedEffect(uiState.statusBanner) {
         if (uiState.statusBanner != null) {
             kotlinx.coroutines.delay(3500)

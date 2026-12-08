@@ -401,8 +401,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         // Preload speaker ONNX model early in background so first verification is instantaneous
         viewModelScope.launch(Dispatchers.Default) {
-            if (speakerVerifier.state.value.isModelPresent) {
-                speakerVerifier.preloadModel()
+            try {
+                if (speakerVerifier.state.value.isModelPresent) {
+                    speakerVerifier.preloadModel()
+                }
+            } catch (_: Throwable) {
             }
         }
         refreshAccessibilityLockStatus()
@@ -417,38 +420,50 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
-            prefsRepo.preferencesFlow.collect { prefs ->
-                latestPrefsSnapshot = prefs
-                if (prefs.wakeWordEnabled) {
-                    val runtime = runtimeState.value
-                    if (!isEnrollmentActive &&
-                        LiveVoiceServiceBus.hasMicrophonePermission(getApplication()) &&
-                        runtime.voiceState == VoiceSessionState.IDLE &&
-                        !runtime.isHandsFreeSession &&
-                        !resumeWakeAfterGoodbye &&
-                        !wakeWordController.isRunning()
-                    ) {
-                        startWakeWordStandbyIfAllowed(
-                            language = prefs.language,
-                            wakeEnabledOverride = true
-                        )
-                    }
-                } else if (wakeWordController.isRunning() || runtimeState.value.isWakeWordStandby) {
-                    wakeWordController.stopStandbyAndWait()
-                    LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
-                    runtimeState.update {
-                        it.copy(isWakeWordStandby = false, isHandsFreeSession = false)
+            try {
+                prefsRepo.preferencesFlow.collect { prefs ->
+                    latestPrefsSnapshot = prefs
+                    if (prefs.wakeWordEnabled) {
+                        val runtime = runtimeState.value
+                        if (!isEnrollmentActive &&
+                            LiveVoiceServiceBus.hasMicrophonePermission(getApplication()) &&
+                            runtime.voiceState == VoiceSessionState.IDLE &&
+                            !runtime.isHandsFreeSession &&
+                            !resumeWakeAfterGoodbye &&
+                            !wakeWordController.isRunning()
+                        ) {
+                            startWakeWordStandbyIfAllowed(
+                                language = prefs.language,
+                                wakeEnabledOverride = true
+                            )
+                        }
+                    } else if (wakeWordController.isRunning() || runtimeState.value.isWakeWordStandby) {
+                        wakeWordController.stopStandbyAndWait()
+                        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+                        runtimeState.update {
+                            it.copy(isWakeWordStandby = false, isHandsFreeSession = false)
+                        }
                     }
                 }
+            } catch (_: Throwable) {
             }
         }
         registerNetworkMonitor()
-        appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
-        checkForUpdates(autoDownloadIfAvailable = false)
+        try {
+            appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
+        } catch (_: Throwable) {
+        }
+        try {
+            checkForUpdates(autoDownloadIfAvailable = false)
+        } catch (_: Throwable) {
+        }
         viewModelScope.launch {
-            if (EthernetAwareHttpFactory.isInternetAvailable(getApplication())) {
-                resourceManager.syncCatalogFromGithub(uiState.value.githubRepo)
-                resourceManager.syncBengaliDictionaryFromGithub(uiState.value.githubRepo)
+            try {
+                if (EthernetAwareHttpFactory.isInternetAvailable(getApplication())) {
+                    resourceManager.syncCatalogFromGithub(uiState.value.githubRepo)
+                    resourceManager.syncBengaliDictionaryFromGithub(uiState.value.githubRepo)
+                }
+            } catch (_: Throwable) {
             }
         }
     }
@@ -912,16 +927,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private fun loadInitialKeyMetadata(): RuntimeState {
-        val app = getApplication<Application>()
-        return RuntimeState(
-            hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
-            maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
-            hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.hasApiKeyForSlot(it) },
-            maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.getSavedKeyMaskForSlot(it) },
-            githubTokenMask = keyVault.getGithubTokenMask(),
-            networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app),
-            isOnline = EthernetAwareHttpFactory.isInternetAvailable(app)
-        )
+        return try {
+            val app = getApplication<Application>()
+            RuntimeState(
+                hasKeyByProvider = AiProvider.entries.associateWith { keyVault.hasApiKey(it) },
+                maskedKeysByProvider = AiProvider.entries.associateWith { keyVault.getSavedKeyMask(it) },
+                hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.hasApiKeyForSlot(it) },
+                maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.getSavedKeyMaskForSlot(it) },
+                githubTokenMask = keyVault.getGithubTokenMask(),
+                networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app),
+                isOnline = EthernetAwareHttpFactory.isInternetAvailable(app)
+            )
+        } catch (_: Throwable) {
+            RuntimeState()
+        }
     }
 
     private fun refreshKeyMetadata() {
@@ -2895,8 +2914,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshAccessibilityLockStatus() {
-        val enabled = JarvisLockAccessibilityService.isEnabled(getApplication())
-        runtimeState.update { it.copy(isAccessibilityLockEnabled = enabled) }
+        try {
+            val enabled = JarvisLockAccessibilityService.isEnabled(getApplication())
+            runtimeState.update { it.copy(isAccessibilityLockEnabled = enabled) }
+        } catch (_: Throwable) {
+        }
     }
 
     fun openAccessibilityLockSettings() {

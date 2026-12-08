@@ -114,15 +114,18 @@ private fun rememberHologramMotionState(
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(receiver, filter)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+        } catch (_: Throwable) {
         }
         onDispose {
             try {
                 context.unregisterReceiver(receiver)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }
@@ -258,10 +261,13 @@ fun JarvisFullScreenHologramBackdrop(
     val isSpeaking = voiceState == VoiceSessionState.SPEAKING || isLiveSpeaking
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        if (size.minDimension <= 1f || size.width <= 1f || size.height <= 1f) return@Canvas
         val cx = size.width * 0.5f
         val cy = size.height * 0.44f
         val center = Offset(cx, cy)
-        val diagRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.55f
+        val diagRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
+            .times(0.55f)
+            .coerceAtLeast(2f)
         val t = motion.animSeconds.floatValue
         val amp = motion.smoothAmplitude.floatValue
         val redMix = motion.crimsonBlend.value.coerceIn(0f, 1f)
@@ -276,6 +282,7 @@ fun JarvisFullScreenHologramBackdrop(
         val accentGlow = lerp(SkyAccent, RoseAlert, redMix * 0.85f)
 
         // Subtle wide cosmic vignette aura that stays transparent so cards remain high-contrast
+        val auraRadius = (diagRadius * (0.72f + amp * 0.15f)).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -284,9 +291,9 @@ fun JarvisFullScreenHologramBackdrop(
                     Color.Transparent
                 ),
                 center = center,
-                radius = diagRadius * (0.72f + amp * 0.15f)
+                radius = auraRadius
             ),
-            radius = diagRadius * (0.72f + amp * 0.15f),
+            radius = auraRadius,
             center = center
         )
 
@@ -418,10 +425,11 @@ fun JarvisHologramOrb(
             .testTag("mic_button")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.minDimension <= 1f || size.width <= 1f || size.height <= 1f) return@Canvas
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val center = Offset(cx, cy)
-            val maxR = size.minDimension * 0.5f
+            val maxR = (size.minDimension * 0.5f).coerceAtLeast(2f)
             val t = motion.animSeconds.floatValue
             val amp = motion.smoothAmplitude.floatValue
             val redMix = motion.crimsonBlend.value.coerceIn(0f, 1f)
@@ -443,7 +451,7 @@ fun JarvisHologramOrb(
             }
 
             // 1. Soft atmospheric radial aura
-            val haloRadius = (maxR * 0.96f * voicePulse).coerceAtMost(maxR)
+            val haloRadius = (maxR * 0.96f * voicePulse).coerceAtMost(maxR).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -513,7 +521,8 @@ fun JarvisHologramOrb(
             }
 
             // 4. Inner energy ring modulated when speaking or listening
-            val innerRingR = maxR * (0.43f + amp * 0.06f + if (isSpeaking) 0.025f * sin(t * 8f) else 0f)
+            val innerRingR = (maxR * (0.43f + amp * 0.06f + if (isSpeaking) 0.025f * sin(t * 8f) else 0f))
+                .coerceAtLeast(1f)
             drawCircle(
                 color = primaryGlow.copy(alpha = 0.88f),
                 radius = innerRingR,
@@ -522,7 +531,7 @@ fun JarvisHologramOrb(
             )
 
             // 5. Glowing Arc-Reactor Core
-            val coreR = maxR * (0.37f + amp * 0.04f)
+            val coreR = (maxR * (0.37f + amp * 0.04f)).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
