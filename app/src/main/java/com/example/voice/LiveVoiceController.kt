@@ -1044,6 +1044,16 @@ class LiveVoiceController(
                     if (chunk.isEmpty() || !isRunning || sessionSeq.get() != sessionId) break
 
                     var offset = 0
+                    val playAmp = computeNormalizedRms(chunk, chunk.size)
+                    val nowPlay = System.currentTimeMillis()
+                    if (playAmp > 0.01f && nowPlay - lastAmplitudePostedAtMs >= 45L) {
+                        lastAmplitudePostedAtMs = nowPlay
+                        postToMain {
+                            if (isRunning && sessionSeq.get() == sessionId) {
+                                onAmplitudeChanged(playAmp)
+                            }
+                        }
+                    }
                     while (offset < chunk.size && isRunning && sessionSeq.get() == sessionId) {
                         val written = synchronized(audioTrackLock) {
                             if (!isRunning || audioTrack !== track) {
@@ -1101,7 +1111,8 @@ class LiveVoiceController(
         }
         if (samples == 0) return 0f
         val rms = sqrt(sum / samples)
-        return (rms / 8000.0).toFloat().coerceIn(0f, 1f)
+        val norm = (rms / 8000.0).toFloat()
+        return if (norm.isFinite()) norm.coerceIn(0f, 1f) else 0f
     }
 
     fun stopSession(notifyEnded: Boolean = true) {

@@ -318,9 +318,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             onAmplitudeChanged = { amp ->
+                val safeAmp = VoiceController.sanitizeAmplitude(amp)
                 runtimeState.update { state ->
                     if (state.isWakeWordStandby && state.voiceState == VoiceSessionState.IDLE) {
-                        state.copy(audioAmplitude = amp)
+                        state.copy(audioAmplitude = safeAmp)
                     } else {
                         state
                     }
@@ -649,12 +650,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             onRmsChanged = { amp ->
-                if (amp > 0.005f) {
+                val safeAmp = VoiceController.sanitizeAmplitude(amp)
+                if (safeAmp > 0.005f) {
                     micSignalObservedInTurn = true
                 }
-                viewModelScope.launch(Dispatchers.Main) {
-                    runtimeState.update { it.copy(audioAmplitude = amp) }
-                }
+                runtimeState.update { it.copy(audioAmplitude = safeAmp) }
             },
             onRecognitionError = { message ->
                 viewModelScope.launch(Dispatchers.Main) {
@@ -848,10 +848,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         },
         onAmplitudeChanged = { amp ->
-            if (amp > 0.005f) {
+            val safeAmp = VoiceController.sanitizeAmplitude(amp)
+            if (safeAmp > 0.005f) {
                 micSignalObservedInTurn = true
             }
-            runtimeState.update { it.copy(audioAmplitude = amp) }
+            runtimeState.update { it.copy(audioAmplitude = safeAmp) }
         },
         onSessionEnded = {
             viewModelScope.launch(Dispatchers.Main) {
@@ -881,6 +882,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
                 ScreenFrameBus.stopSharing(getApplication())
                 appendDiagnostic("Fallback to VoiceController: $reason")
+                val isAuthOrKeyError = reason.contains("API key", ignoreCase = true) ||
+                    reason.contains("401", ignoreCase = true) ||
+                    reason.contains("403", ignoreCase = true) ||
+                    reason.contains("invalid key", ignoreCase = true) ||
+                    reason.contains("UNAUTHENTICATED", ignoreCase = true) ||
+                    reason.contains("PERMISSION_DENIED", ignoreCase = true)
+                val canUseFallbackVoice = voiceController.isSpeechRecognitionAvailable() ||
+                    speakerVerifier.shouldGateSpeech()
+                if (isAuthOrKeyError || !canUseFallbackVoice) {
+                    runtimeState.update {
+                        it.copy(
+                            voiceState = VoiceSessionState.IDLE,
+                            partialTranscript = "",
+                            statusBanner = null,
+                            errorMessage = reason,
+                            audioAmplitude = 0f,
+                            isCameraLiveActive = false,
+                            isLiveSpeaking = false,
+                            isHandsFreeSession = false
+                        )
+                    }
+                    return@launch
+                }
                 val showRedMicError = reason.contains("0 audio signal", ignoreCase = true) ||
                     reason.contains("unavailable", ignoreCase = true) ||
                     reason.contains("read error", ignoreCase = true)

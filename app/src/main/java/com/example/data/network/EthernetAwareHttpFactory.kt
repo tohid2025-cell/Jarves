@@ -139,26 +139,66 @@ object EthernetAwareHttpFactory {
     private fun findBestNetwork(cm: ConnectivityManager): Network? {
         return try {
             val active = cm.activeNetwork
-            if (active != null) {
-                val caps = cm.getNetworkCapabilities(active)
-                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                    return active
-                }
+            val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+            if (active != null &&
+                activeCaps != null &&
+                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            ) {
+                return active
             }
+
             val networks = cm.allNetworks
-            // Prefer USB Ethernet first when Airplane mode disables Wi-Fi/Cellular
+            // Prefer validated USB Ethernet when Airplane Mode disables Wi-Fi/Cellular
             networks.firstOrNull { net ->
                 val caps = cm.getNetworkCapabilities(net)
                 caps != null &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             } ?: networks.firstOrNull { net ->
                 val caps = cm.getNetworkCapabilities(net)
-                caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } ?: if (active != null &&
+                activeCaps != null &&
+                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            ) {
+                active
+            } else {
+                networks.firstOrNull { net ->
+                    val caps = cm.getNetworkCapabilities(net)
+                    caps != null &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                } ?: networks.firstOrNull { net ->
+                    val caps = cm.getNetworkCapabilities(net)
+                    caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
+    }
+
+    private fun shouldBindExplicitNetwork(cm: ConnectivityManager, best: Network?): Boolean {
+        if (best == null) return false
+        val active = try {
+            cm.activeNetwork
+        } catch (_: Throwable) {
+            null
+        }
+        // Only bind explicit network sockets when bypassing offline/Airplane active route (e.g., USB Ethernet)
+        if (active != null && best == active) {
+            return false
+        }
+        val caps = try {
+            cm.getNetworkCapabilities(best)
+        } catch (_: Throwable) {
+            null
+        }
+        return caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true || active == null
     }
 
     private class EthernetFirstDns(
@@ -166,14 +206,23 @@ object EthernetAwareHttpFactory {
     ) : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             val network = findBestNetwork(cm)
+            val preferExplicit = shouldBindExplicitNetwork(cm, network)
             val rawAddresses = try {
-                if (network != null) {
+                if (preferExplicit && network != null) {
                     network.getAllByName(hostname).toList()
                 } else {
                     Dns.SYSTEM.lookup(hostname)
                 }
-            } catch (_: Exception) {
-                Dns.SYSTEM.lookup(hostname)
+            } catch (_: Throwable) {
+                try {
+                    if (network != null && !preferExplicit) {
+                        network.getAllByName(hostname).toList()
+                    } else {
+                        Dns.SYSTEM.lookup(hostname)
+                    }
+                } catch (_: Throwable) {
+                    emptyList()
+                }
             }
 
             if (rawAddresses.isEmpty()) {
@@ -181,7 +230,7 @@ object EthernetAwareHttpFactory {
             }
 
             // Sort IPv4 first so USB-Ethernet routers without IPv6 routing connect immediately
-            return rawAddresses.sortedBy { if (it is Inet4Address) 0 else 1 }
+            return rawAddresses.distinct().sortedBy { if (it is Inet4Address) 0 else 1 }
         }
     }
 
@@ -190,29 +239,56 @@ object EthernetAwareHttpFactory {
     ) : SocketFactory() {
 
         private fun delegate(): SocketFactory {
-            return findBestNetwork(cm)?.socketFactory ?: getDefault()
+            val best = findBestNetwork(cm)
+            return if (shouldBindExplicitNetwork(cm, best)) {
+                try {
+                    best?.socketFactory ?: getDefault()
+                } catch (_: Throwable) {
+                    getDefault()
+                }
+            } else {
+                getDefault()
+            }
         }
 
-        override fun createSocket(): Socket = delegate().createSocket()
+        override fun createSocket(): Socket = try {
+            delegate().createSocket()
+        } catch (_: Throwable) {
+            getDefault().createSocket()
+        }
 
-        override fun createSocket(host: String?, port: Int): Socket =
+        override fun createSocket(host: String?, port: Int): Socket = try {
             delegate().createSocket(host, port)
+        } catch (_: Throwable) {
+            getDefault().createSocket(host, port)
+        }
 
         override fun createSocket(
             host: String?,
             port: Int,
             localHost: InetAddress?,
             localPort: Int
-        ): Socket = delegate().createSocket(host, port, localHost, localPort)
+        ): Socket = try {
+            delegate().createSocket(host, port, localHost, localPort)
+        } catch (_: Throwable) {
+            getDefault().createSocket(host, port, localHost, localPort)
+        }
 
-        override fun createSocket(host: InetAddress?, port: Int): Socket =
+        override fun createSocket(host: InetAddress?, port: Int): Socket = try {
             delegate().createSocket(host, port)
+        } catch (_: Throwable) {
+            getDefault().createSocket(host, port)
+        }
 
         override fun createSocket(
             address: InetAddress?,
             port: Int,
             localAddress: InetAddress?,
             localPort: Int
-        ): Socket = delegate().createSocket(address, port, localAddress, localPort)
+        ): Socket = try {
+            delegate().createSocket(address, port, localAddress, localPort)
+        } catch (_: Throwable) {
+            getDefault().createSocket(address, port, localAddress, localPort)
+        }
     }
 }

@@ -309,7 +309,7 @@ fun TalkScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(BgObsidian, SurfaceNavy.copy(alpha = 0.7f), BgObsidian)
+                    colors = listOf(BgObsidian, SurfaceNavy.copy(alpha = 0.45f), BgObsidian)
                 )
             ),
         contentAlignment = Alignment.TopCenter
@@ -431,7 +431,7 @@ fun TalkScreen(
                     Surface(
                         onClick = onOpenMemory,
                         shape = RoundedCornerShape(50),
-                        color = SurfaceCard,
+                        color = SurfaceCard.copy(alpha = 0.62f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -458,7 +458,7 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = SurfaceCard,
+                        color = SurfaceCard.copy(alpha = 0.62f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -513,7 +513,7 @@ fun TalkScreen(
                 Surface(
                     onClick = { showVoicePicker = true },
                     shape = RoundedCornerShape(14.dp),
-                    color = SurfaceCard,
+                    color = SurfaceCard.copy(alpha = 0.62f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -548,7 +548,7 @@ fun TalkScreen(
                     Surface(
                         onClick = { onSelectProvider(provider) },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) CyanPulse.copy(alpha = 0.18f) else SurfaceCard,
+                        color = if (isSelected) CyanPulse.copy(alpha = 0.16f) else SurfaceCard.copy(alpha = 0.60f),
                         border = androidx.compose.foundation.BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) CyanPulse else BorderSubtle
@@ -594,7 +594,7 @@ fun TalkScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isLiveEffective) CyanPulse.copy(alpha = 0.12f) else SurfaceCard.copy(alpha = 0.80f),
+                        color = if (isLiveEffective) CyanPulse.copy(alpha = 0.12f) else SurfaceCard.copy(alpha = 0.60f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             if (isLiveEffective) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
@@ -659,7 +659,7 @@ fun TalkScreen(
                     // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.80f),
+                        color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.60f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else BorderSubtle
@@ -1064,7 +1064,7 @@ fun TalkScreen(
             // Missing API key setup prompt (hidden while typing so keyboard never covers input)
             if (!uiState.hasActiveKey && !isImeVisible) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard.copy(alpha = 0.64f)),
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
@@ -1238,7 +1238,7 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.80f),
+                        color = SurfaceCard.copy(alpha = 0.60f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.2.dp,
                             verdictColor.copy(alpha = 0.55f)
@@ -1409,13 +1409,18 @@ fun TalkScreen(
                                         .clip(RoundedCornerShape(50))
                                         .background(SurfaceElevated)
                                 ) {
+                                    val safeAmp = if (uiState.audioAmplitude.isFinite()) {
+                                        uiState.audioAmplitude.coerceIn(0.03f, 1f)
+                                    } else {
+                                        0.03f
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(uiState.audioAmplitude.coerceIn(0.03f, 1f))
+                                            .fillMaxWidth(safeAmp)
                                             .height(6.dp)
                                             .clip(RoundedCornerShape(50))
                                             .background(
-                                                if (uiState.audioAmplitude > 0.08f) EmeraldOk else CyanPulse.copy(alpha = 0.45f)
+                                                if (safeAmp > 0.08f) EmeraldOk else CyanPulse.copy(alpha = 0.45f)
                                             )
                                     )
                                 }
@@ -1488,7 +1493,7 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.78f),
+                        color = SurfaceCard.copy(alpha = 0.58f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1548,7 +1553,7 @@ fun TalkScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(16.dp),
-                                color = SurfaceCard.copy(alpha = 0.78f),
+                                color = SurfaceCard.copy(alpha = 0.58f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1600,7 +1605,7 @@ fun TalkScreen(
                                 }
                             },
                             shape = RoundedCornerShape(50),
-                            color = if (uiState.isCameraLiveActive) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            color = if (uiState.isCameraLiveActive) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (uiState.isCameraLiveActive) CyanPulse else BorderSubtle
@@ -1654,7 +1659,7 @@ fun TalkScreen(
                                 }
                             },
                             shape = RoundedCornerShape(50),
-                            color = if (uiState.isScreenSharing) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            color = if (uiState.isScreenSharing) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (uiState.isScreenSharing) CyanPulse else BorderSubtle
@@ -1695,7 +1700,7 @@ fun TalkScreen(
                                 )
                             },
                             shape = CircleShape,
-                            color = if (attachedImageBase64 != null) CyanPulse.copy(alpha = 0.22f) else SurfaceCard,
+                            color = if (attachedImageBase64 != null) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (attachedImageBase64 != null) CyanPulse else BorderSubtle
@@ -1826,7 +1831,7 @@ fun TalkScreen(
                         Surface(
                             onClick = { showTextInput = !showTextInput },
                             shape = CircleShape,
-                            color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard,
+                            color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard.copy(alpha = 0.62f),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (showTextInput) CyanPulse else BorderSubtle
@@ -1867,7 +1872,7 @@ fun TalkScreen(
                             Surface(
                                 onClick = onOpenSettings,
                                 shape = CircleShape,
-                                color = SurfaceCard,
+                                color = SurfaceCard.copy(alpha = 0.62f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
                                     .size(50.dp)

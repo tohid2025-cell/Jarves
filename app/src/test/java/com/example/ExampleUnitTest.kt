@@ -664,6 +664,23 @@ class ExampleUnitTest {
             assertTrue(String.format(s.adaptationCountLabel, 2).isNotBlank())
         }
     }
+
+    @Test
+    fun voiceAmplitudeSanitizationHandlesNaNAndBounds() {
+        assertEquals(0f, com.example.voice.VoiceController.sanitizeAmplitude(Float.NaN), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.sanitizeAmplitude(Float.POSITIVE_INFINITY), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.sanitizeAmplitude(Float.NEGATIVE_INFINITY), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.sanitizeAmplitude(-0.5f), 1e-6f)
+        assertEquals(1f, com.example.voice.VoiceController.sanitizeAmplitude(1.8f), 1e-6f)
+        assertEquals(0.45f, com.example.voice.VoiceController.sanitizeAmplitude(0.45f), 1e-6f)
+
+        assertEquals(0f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(Float.NaN), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(Float.POSITIVE_INFINITY), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(Float.NEGATIVE_INFINITY), 1e-6f)
+        assertEquals(0f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(-2f), 1e-6f)
+        assertEquals(1f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(10f), 1e-6f)
+        assertEquals(0.5f, com.example.voice.VoiceController.normalizeSpeechRecognizerRms(4f), 1e-6f)
+    }
 }
 
 

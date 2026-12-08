@@ -67,9 +67,12 @@ object SpeakerFeatureExtractor {
         if (samples.isEmpty()) return 0f
         var sum = 0.0
         for (v in samples) {
-            sum += v * v
+            if (v.isFinite()) {
+                sum += v * v
+            }
         }
-        return sqrt(sum / samples.size).toFloat()
+        val rms = sqrt(sum / samples.size).toFloat()
+        return if (rms.isFinite()) rms else 0f
     }
 
     fun computeRmsPcm16(pcm: ByteArray, length: Int = pcm.size): Float {
@@ -86,7 +89,8 @@ object SpeakerFeatureExtractor {
             i += 2
             s++
         }
-        return sqrt(sum / count).toFloat()
+        val rms = sqrt(sum / count).toFloat()
+        return if (rms.isFinite()) rms else 0f
     }
 
     /**

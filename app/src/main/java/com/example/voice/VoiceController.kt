@@ -401,8 +401,9 @@ class VoiceController(
                     totalChunks++
                     val chunk = buf.copyOf(read)
                     val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
+                    val safeAmp = sanitizeAmplitude(rms / 0.16f)
                     postMain {
-                        if (captureSeq.get() == seq) onRmsChanged((rms / 0.16f).coerceIn(0f, 1f))
+                        if (captureSeq.get() == seq) onRmsChanged(safeAmp)
                     }
                     if (!speechStarted) {
                         if (rms >= 0.0085f) {
@@ -632,7 +633,7 @@ class VoiceController(
                     val now = System.currentTimeMillis()
                     if (now - lastUiAmpMs >= 45L) {
                         lastUiAmpMs = now
-                        val normAmp = (rms / 0.16f).coerceIn(0f, 1f)
+                        val normAmp = sanitizeAmplitude(rms / 0.16f)
                         postMain {
                             if (captureSeq.get() == seq && isCapturingVerified.get()) {
                                 onRmsChanged(normAmp)
@@ -799,7 +800,12 @@ class VoiceController(
         pipeSourcePcm: ByteArray?,
         muteBeeps: Boolean
     ) {
-        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+        val available = try {
+            SpeechRecognizer.isRecognitionAvailable(appContext)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!available) {
             MicOwnershipManager.release(MIC_OWNER_ID)
             onRecognitionError("Speech recognition service is not available on this device.")
             return
@@ -808,9 +814,9 @@ class VoiceController(
         destroyRecognizer()
         val recognizer = try {
             SpeechRecognizer.createSpeechRecognizer(appContext)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             MicOwnershipManager.release(MIC_OWNER_ID)
-            onRecognitionError("Unable to create SpeechRecognizer: ${e.message ?: "error"}")
+            onRecognitionError("Unable to create SpeechRecognizer: ${t.message ?: "error"}")
             return
         }
         speechRecognizer = recognizer
@@ -834,96 +840,129 @@ class VoiceController(
                         out.write(ByteArray(9000))
                         out.flush()
                     }
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
             }
         }
 
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                if (captureSeq.get() != seq) return
-                cancelReadyWatchdog()
-                if (muteBeeps) {
-                    beepMuter.restoreAfterReady(220L)
-                }
-                startPipeWriteOnce()
-            }
-
-            override fun onBeginningOfSpeech() {
-                cancelReadyWatchdog()
-            }
-
-            override fun onRmsChanged(rmsdB: Float) {
-                if (captureSeq.get() != seq) return
-                cancelReadyWatchdog()
-                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                postMain { onRmsChanged(normalized) }
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) {}
-
-            override fun onEndOfSpeech() {
-                beepMuter.restoreNow()
-                postMain { onRmsChanged(0f) }
-            }
-
-            override fun onError(error: Int) {
-                if (captureSeq.get() != seq) return
-                cancelReadyWatchdog()
-                cancelListeningWatchdog()
-                beepMuter.restoreNow()
-                try {
-                    writeFdRef.getAndSet(null)?.close()
-                } catch (_: Exception) {
-                }
-                destroyRecognizer()
-                MicOwnershipManager.release(MIC_OWNER_ID)
-                postMain {
-                    onRmsChanged(0f)
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try again."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to speak."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
-                        SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error (mic may be held by another app)."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy — retrying shortly."
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs network connectivity."
-                        else -> "Voice capture stopped (code $error)."
-                    }
-                    onRecognitionError(msg)
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                if (captureSeq.get() != seq) return
-                cancelReadyWatchdog()
-                cancelListeningWatchdog()
-                beepMuter.restoreNow()
-                destroyRecognizer()
-                MicOwnershipManager.release(MIC_OWNER_ID)
-                val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val transcript = list?.firstOrNull()?.trim().orEmpty()
-                postMain {
-                    onRmsChanged(0f)
-                    if (transcript.isEmpty()) {
-                        onRecognitionError("No speech recognized.")
-                    } else {
-                        onFinalResult(transcript)
+        try {
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (captureSeq.get() != seq) return
+                    postMain {
+                        if (captureSeq.get() != seq) return@postMain
+                        cancelReadyWatchdog()
+                        if (muteBeeps) {
+                            beepMuter.restoreAfterReady(220L)
+                        }
+                        startPipeWriteOnce()
                     }
                 }
-            }
 
-            override fun onPartialResults(partialResults: Bundle?) {
-                if (captureSeq.get() != seq) return
-                val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val partial = list?.firstOrNull()?.trim().orEmpty()
-                if (partial.isNotEmpty()) {
-                    postMain { onPartialResult(partial) }
+                override fun onBeginningOfSpeech() {
+                    postMain { cancelReadyWatchdog() }
                 }
-            }
 
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
+                override fun onRmsChanged(rmsdB: Float) {
+                    if (captureSeq.get() != seq) return
+                    val normalized = normalizeSpeechRecognizerRms(rmsdB)
+                    postMain {
+                        if (captureSeq.get() != seq) return@postMain
+                        cancelReadyWatchdog()
+                        onRmsChanged(normalized)
+                    }
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    postMain {
+                        beepMuter.restoreNow()
+                        onRmsChanged(0f)
+                    }
+                }
+
+                override fun onError(error: Int) {
+                    if (captureSeq.get() != seq) return
+                    try {
+                        writeFdRef.getAndSet(null)?.close()
+                    } catch (_: Throwable) {
+                    }
+                    postMain {
+                        if (captureSeq.get() != seq) return@postMain
+                        cancelReadyWatchdog()
+                        cancelListeningWatchdog()
+                        beepMuter.restoreNow()
+                        destroyRecognizer()
+                        MicOwnershipManager.release(MIC_OWNER_ID)
+                        onRmsChanged(0f)
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try again."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to speak."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                            SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error (mic may be held by another app)."
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy — retrying shortly."
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs network connectivity."
+                            else -> "Voice capture stopped (code $error)."
+                        }
+                        onRecognitionError(msg)
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    if (captureSeq.get() != seq) return
+                    val transcript = try {
+                        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    postMain {
+                        if (captureSeq.get() != seq) return@postMain
+                        cancelReadyWatchdog()
+                        cancelListeningWatchdog()
+                        beepMuter.restoreNow()
+                        destroyRecognizer()
+                        MicOwnershipManager.release(MIC_OWNER_ID)
+                        onRmsChanged(0f)
+                        if (transcript.isEmpty()) {
+                            onRecognitionError("No speech recognized.")
+                        } else {
+                            onFinalResult(transcript)
+                        }
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (captureSeq.get() != seq) return
+                    val partial = try {
+                        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    if (partial.isNotEmpty()) {
+                        postMain {
+                            if (captureSeq.get() == seq) {
+                                onPartialResult(partial)
+                            }
+                        }
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        } catch (t: Throwable) {
+            destroyRecognizer()
+            MicOwnershipManager.release(MIC_OWNER_ID)
+            onRecognitionError("Unable to initialize speech listener: ${t.message ?: "error"}")
+            return
+        }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -947,7 +986,7 @@ class VoiceController(
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SpeakerFeatureExtractor.SAMPLE_RATE_HZ)
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
 
@@ -961,17 +1000,17 @@ class VoiceController(
             if (pipeSourcePcm != null) {
                 mainHandler.postDelayed({ startPipeWriteOnce() }, 220L)
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             cancelReadyWatchdog()
             cancelListeningWatchdog()
             beepMuter.restoreNow()
             try {
                 writeFdRef.getAndSet(null)?.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             destroyRecognizer()
             MicOwnershipManager.release(MIC_OWNER_ID)
-            onRecognitionError("Unable to start speech recognizer: ${e.message ?: "error"}")
+            onRecognitionError("Unable to start speech recognizer: ${t.message ?: "error"}")
         }
     }
 
@@ -1188,6 +1227,15 @@ class VoiceController(
 
     companion object {
         const val MIC_OWNER_ID = "voice_controller"
+
+        fun sanitizeAmplitude(value: Float): Float {
+            return if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+        }
+
+        fun normalizeSpeechRecognizerRms(rmsdB: Float): Float {
+            if (!rmsdB.isFinite()) return 0f
+            return sanitizeAmplitude((rmsdB + 2f) / 12f)
+        }
 
         fun encodePcm16ToWav(pcm16: ByteArray, sampleRate: Int = 16000): ByteArray {
             val dataLen = pcm16.size

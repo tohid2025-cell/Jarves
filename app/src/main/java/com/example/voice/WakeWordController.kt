@@ -311,7 +311,7 @@ class WakeWordController(
                     val now = System.currentTimeMillis()
                     if (now - lastUiAmpMs >= 65L) {
                         lastUiAmpMs = now
-                        val normAmp = (rms / 0.16f).coerceIn(0f, 1f)
+                        val normAmp = VoiceController.sanitizeAmplitude(rms / 0.16f)
                         postMain {
                             if (isStandbyActive.get() && wakeSeq.get() == seq) {
                                 onAmplitudeChanged(normAmp)
@@ -610,40 +610,54 @@ class WakeWordController(
                 }
 
                 override fun onError(error: Int) {
-                    beepMuter.restoreNow()
                     try {
                         writeFdRef.getAndSet(null)?.close()
-                    } catch (_: Exception) {
+                    } catch (_: Throwable) {
                     }
-                    destroyRecognizerOnMain()
-                    latch.countDown()
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (WakePhraseMatcher.isWakePhrase(partial)) {
-                        resultRef.compareAndSet(null, partial)
+                    postMain {
                         beepMuter.restoreNow()
                         destroyRecognizerOnMain()
                         latch.countDown()
                     }
                 }
 
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = try {
+                        partialResults
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    if (WakePhraseMatcher.isWakePhrase(partial)) {
+                        resultRef.compareAndSet(null, partial)
+                        postMain {
+                            beepMuter.restoreNow()
+                            destroyRecognizerOnMain()
+                            latch.countDown()
+                        }
+                    }
+                }
+
                 override fun onResults(results: Bundle?) {
-                    beepMuter.restoreNow()
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
+                    val text = try {
+                        results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                    } catch (_: Throwable) {
+                        null
+                    }
                     if (!text.isNullOrBlank()) {
                         resultRef.compareAndSet(null, text)
                     }
-                    destroyRecognizerOnMain()
-                    latch.countDown()
+                    postMain {
+                        beepMuter.restoreNow()
+                        destroyRecognizerOnMain()
+                        latch.countDown()
+                    }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}

@@ -1297,12 +1297,13 @@ fun VoiceEnrollmentScreen(
                                     .clip(RoundedCornerShape(50))
                                     .background(SurfaceElevated)
                             ) {
+                                val safeMicAmp = if (micAmplitude.isFinite()) micAmplitude.coerceIn(0.03f, 1f) else 0.03f
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(micAmplitude.coerceIn(0.03f, 1f))
+                                        .fillMaxWidth(safeMicAmp)
                                         .height(6.dp)
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (micAmplitude > 0.08f) EmeraldOk else CyanPulse.copy(alpha = 0.45f))
+                                        .background(if (safeMicAmp > 0.08f) EmeraldOk else CyanPulse.copy(alpha = 0.45f))
                                 )
                             }
                         }
