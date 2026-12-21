@@ -135,6 +135,8 @@ data class SpeakerVerificationSnapshot(
     val hasVoiceprint: Boolean = false,
     val enrolledPhraseCount: Int = 0,
     val enrolledAtMs: Long? = null,
+    val enrolledMinScore: Float? = null,
+    val enrolledMaxScore: Float? = null,
     val adaptationCount: Int = 0,
     val isDriftLocked: Boolean = false,
     val baselineSimilarity: Float = 1f,
@@ -187,6 +189,8 @@ class SpeakerVerificationCoordinator(context: Context) {
             hasVoiceprint = rec != null,
             enrolledPhraseCount = rec?.phraseCount ?: 0,
             enrolledAtMs = rec?.enrolledAtMs,
+            enrolledMinScore = rec?.enrolledMinScore,
+            enrolledMaxScore = rec?.enrolledMaxScore,
             adaptationCount = rec?.adaptationCount ?: 0,
             isDriftLocked = rec?.driftLocked ?: false,
             baselineSimilarity = rec?.baselineSimilarity ?: 1f,
@@ -209,6 +213,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                 hasVoiceprint = rec != null,
                 enrolledPhraseCount = rec?.phraseCount ?: 0,
                 enrolledAtMs = rec?.enrolledAtMs,
+                enrolledMinScore = rec?.enrolledMinScore,
+                enrolledMaxScore = rec?.enrolledMaxScore,
                 adaptationCount = rec?.adaptationCount ?: 0,
                 isDriftLocked = rec?.driftLocked ?: false,
                 baselineSimilarity = rec?.baselineSimilarity ?: 1f
@@ -410,12 +416,15 @@ class SpeakerVerificationCoordinator(context: Context) {
         if (avg.isEmpty()) {
             return Result.failure(IllegalStateException("Could not compute voiceprint from recorded phrases."))
         }
+        val scoreRange = SpeakerFeatureExtractor.computeScoreRange(embeddings, avg)
         val resolved = verifier.resolveModel()
         val assetName = resolved?.displayName ?: OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME
         val saved = store.saveVoiceprint(
             embedding = avg,
             phraseCount = embeddings.size,
-            modelAssetName = assetName
+            modelAssetName = assetName,
+            enrolledMinScore = scoreRange?.first,
+            enrolledMaxScore = scoreRange?.second
         )
         cachedRecord = saved
         _state.update {
@@ -423,6 +432,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                 hasVoiceprint = true,
                 enrolledPhraseCount = saved.phraseCount,
                 enrolledAtMs = saved.enrolledAtMs,
+                enrolledMinScore = saved.enrolledMinScore,
+                enrolledMaxScore = saved.enrolledMaxScore,
                 adaptationCount = 0,
                 isDriftLocked = false,
                 baselineSimilarity = 1f,
@@ -466,6 +477,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                 hasVoiceprint = false,
                 enrolledPhraseCount = 0,
                 enrolledAtMs = null,
+                enrolledMinScore = null,
+                enrolledMaxScore = null,
                 adaptationCount = 0,
                 isDriftLocked = false,
                 baselineSimilarity = 1f,

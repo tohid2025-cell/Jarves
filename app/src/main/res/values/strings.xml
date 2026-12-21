@@ -436,4 +436,13 @@
     <string name="str_external_api_off_or_missing">External API (%1$s) is off or not configured in Settings. I will not guess.</string>
     <string name="str_pack_date_label">Pack date: %1$s</string>
     <string name="str_back_button_desc">Back</string>
+    <string name="str_barge_in_title">Interrupt when I speak</string>
+    <string name="str_barge_in_desc">While Jarvis speaks, keep listening with AcousticEchoCanceler &amp; NoiseSuppressor. Stops immediately when your voiceprint matches (default ON).</string>
+    <string name="str_stop_speech_button">Stop</string>
+    <string name="str_stop_speech_desc">Stop Jarvis speech only</string>
+    <string name="str_enrollment_phone_mic_only_note">Use phone microphone only — remove wired, USB, or Bluetooth earphones before enrolling.</string>
+    <string name="str_enrollment_earphones_connected_error">Earphones/headset detected. Please disconnect earphones and use the phone microphone only. Voiceprint was not saved.</string>
+    <string name="str_enrollment_score_range_saved">New voiceprint saved! Score range: %1$.2f – %2$.2f</string>
+    <string name="str_enrollment_score_range_label">Enrolled score range: %1$.2f – %2$.2f</string>
+    <string name="str_barge_in_triggered_note">Interrupted by your voice (score %1$.2f)</string>
 </resources>

@@ -436,4 +436,13 @@
     <string name="str_external_api_off_or_missing">এক্সটার্নাল API (%1$s) বন্ধ অথবা সেটিংসে সেট করা নেই। আমি অনুমান করব না।</string>
     <string name="str_pack_date_label">প্যাকের তারিখ: %1$s</string>
     <string name="str_back_button_desc">পিছনে</string>
+    <string name="str_barge_in_title">কথার সময় আমার কথায় থামুক</string>
+    <string name="str_barge_in_desc">জারভিস বলার সময়ও AcousticEchoCanceler ও NoiseSuppressor চালু রেখে শুনবে। শুধু আপনার ভয়েসপ্রিন্ট মিললে সাথে সাথে থেমে আপনাকে শুনবে (ডিফল্ট চালু)।</string>
+    <string name="str_stop_speech_button">থামো</string>
+    <string name="str_stop_speech_desc">শুধু জারভিসের কথা থামান</string>
+    <string name="str_enrollment_phone_mic_only_note">শুধু ফোনের মাইক্রোফোন ব্যবহার করুন — এনরোল করার আগে তারযুক্ত, USB বা ব্লুটুথ ইয়ারফোন খুলে নিন।</string>
+    <string name="str_enrollment_earphones_connected_error">ইয়ারফোন বা হেডসেট সংযুক্ত আছে। অনুগ্রহ করে ইয়ারফোন খুলে শুধু ফোনের মাইক্রোফোন ব্যবহার করুন। ভয়েসপ্রিন্ট সেভ করা হয়নি।</string>
+    <string name="str_enrollment_score_range_saved">নতুন ভয়েসপ্রিন্ট সেভ হয়েছে! স্কোর রেঞ্জ: %1$.2f – %2$.2f</string>
+    <string name="str_enrollment_score_range_label">সেভ করা স্কোর রেঞ্জ: %1$.2f – %2$.2f</string>
+    <string name="str_barge_in_triggered_note">আপনার কথায় থেমেছে (স্কোর %1$.2f)</string>
 </resources>

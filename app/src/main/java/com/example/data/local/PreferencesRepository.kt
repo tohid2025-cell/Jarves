@@ -46,6 +46,7 @@ data class JarvisPreferencesSnapshot(
     val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD,
     val wakeWordEnabled: Boolean = false,
     val noiseSuppressionEnabled: Boolean = true,
+    val bargeInEnabled: Boolean = true,
     val lastEnrolledVersionCode: Int = 0,
     val customModelUrl: String = "",
     val customModelSha256: String = "",
@@ -77,6 +78,7 @@ class PreferencesRepository(private val context: Context) {
     private val speakerSimilarityThresholdKey = floatPreferencesKey("speaker_similarity_threshold")
     private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
     private val noiseSuppressionEnabledKey = booleanPreferencesKey("noise_suppression_enabled")
+    private val bargeInEnabledKey = booleanPreferencesKey("barge_in_enabled")
     private val lastEnrolledVersionCodeKey = intPreferencesKey("last_enrolled_version_code")
     private val customModelUrlKey = stringPreferencesKey("custom_model_url")
     private val customModelSha256Key = stringPreferencesKey("custom_model_sha256")
@@ -120,6 +122,7 @@ class PreferencesRepository(private val context: Context) {
                     .coerceIn(0.30f, 0.90f),
                 wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false,
                 noiseSuppressionEnabled = prefs[noiseSuppressionEnabledKey] ?: true,
+                bargeInEnabled = prefs[bargeInEnabledKey] ?: true,
                 lastEnrolledVersionCode = prefs[lastEnrolledVersionCodeKey] ?: 0,
                 customModelUrl = prefs[customModelUrlKey].orEmpty(),
                 customModelSha256 = prefs[customModelSha256Key].orEmpty(),
@@ -199,6 +202,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setNoiseSuppressionEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[noiseSuppressionEnabledKey] = enabled }
+    }
+
+    suspend fun setBargeInEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[bargeInEnabledKey] = enabled }
     }
 
     suspend fun setLastEnrolledVersionCode(versionCode: Int) {

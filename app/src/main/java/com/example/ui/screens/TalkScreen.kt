@@ -145,6 +145,7 @@ fun TalkScreen(
     onPermissionGranted: () -> Unit,
     onPermissionDenied: () -> Unit,
     onStopSpeaking: () -> Unit,
+    onStopSpeechOnly: () -> Unit = onStopSpeaking,
     onSendText: (String, String?) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit = {},
@@ -1786,7 +1787,8 @@ fun TalkScreen(
 
                                     val displayScore = uiState.lastHeardScore ?: scoreVal
                                     val isRejectedState = uiState.isStrangerRejected ||
-                                        (sv.enabled && sv.lastAccepted == false && scoreVal != null)
+                                        (sv.enabled && sv.lastAccepted == false && scoreVal != null) ||
+                                        (displayScore != null && displayScore < 0.35f && sv.enabled)
                                     val isMatchedState = !isRejectedState &&
                                         (uiState.lastHeardMatched == true ||
                                             (displayScore != null && displayScore >= 0.35f && sv.lastAccepted != false))
@@ -2385,23 +2387,54 @@ fun TalkScreen(
                             }
                         }
 
-                        // Stop Speaking or Quick Settings button
+                        // Stop Speaking (mute/stop) + clear "থামো" / "Stop" button (stops Jarvis speech only)
                         if (uiState.voiceState == VoiceSessionState.SPEAKING || uiState.isLiveSpeaking) {
-                            Surface(
-                                onClick = onStopSpeaking,
-                                shape = CircleShape,
-                                color = RoseAlert.copy(alpha = 0.2f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .testTag("stop_speaking_button")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = JarvisIcons.VolumeOff,
-                                        contentDescription = strings.stopSpeaking,
-                                        tint = RoseAlert
-                                    )
+                                Surface(
+                                    onClick = onStopSpeechOnly,
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = AmberWarn.copy(alpha = 0.22f),
+                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("stop_speech_only_button")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_stop_speech_button
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AmberWarn,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = onStopSpeaking,
+                                    shape = CircleShape,
+                                    color = RoseAlert.copy(alpha = 0.2f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .testTag("stop_speaking_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = JarvisIcons.VolumeOff,
+                                            contentDescription = strings.stopSpeaking,
+                                            tint = RoseAlert
+                                        )
+                                    }
                                 }
                             }
                         } else {

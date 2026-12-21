@@ -154,6 +154,7 @@ data class JarvisUiState(
     val strangerRejectedSeq: Int = 0,
     val isLiveSpeaking: Boolean = false,
     val noiseSuppressionEnabled: Boolean = true,
+    val bargeInEnabled: Boolean = true,
     val lastEnrolledVersionCode: Int = 0,
     val customModelUrl: String = "",
     val customModelSha256: String = "",
@@ -208,6 +209,51 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val updateChecker = AppUpdateChecker(application)
     private val apkUpdater = InAppApkUpdater(application)
     private val speakerVerifier = SpeakerVerificationCoordinator(application)
+    private val bargeInListener by lazy {
+        com.example.voice.BargeInListener(
+            speakerVerifier = speakerVerifier,
+            onVerifiedBargeIn = { score ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    if (isEnrollmentActive) return@launch
+                    val lang = uiState.value.language
+                    if (score != null) {
+                        val note = AppStrings.get(lang, com.example.R.string.str_barge_in_triggered_note, score)
+                        appendDiagnostic(note)
+                        runtimeState.update {
+                            it.copy(
+                                isStrangerRejected = false,
+                                lastHeardMatched = true,
+                                lastHeardScore = score,
+                                lastRecognitionEvent = note
+                            )
+                        }
+                    }
+                    // Cut TTS immediately and transition straight to listening
+                    voiceController.stopSpeaking()
+                    runtimeState.update {
+                        it.copy(
+                            voiceState = VoiceSessionState.IDLE,
+                            isHandsFreeSession = true
+                        )
+                    }
+                    if (LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) {
+                        startVoiceCapture()
+                    }
+                }
+            },
+            onStrangerRejected = { score, threshold ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    // Do NOT stop Jarvis speech and do NOT reply; show red rejected box
+                    markStrangerRejected(score, threshold)
+                }
+            },
+            onDiagnosticEvent = { event ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic(event)
+                }
+            }
+        )
+    }
     private val resourceManager = AppResourceManager(application, speakerVerifier)
     private val customModelDownloader = CustomModelDownloader(application)
     private val offlinePackManager = OfflineTextPackManager(application)
@@ -352,6 +398,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             strangerRejectedSeq = runtime.strangerRejectedSeq,
             isLiveSpeaking = runtime.isLiveSpeaking,
             noiseSuppressionEnabled = prefs.noiseSuppressionEnabled,
+            bargeInEnabled = prefs.bargeInEnabled,
             lastEnrolledVersionCode = prefs.lastEnrolledVersionCode,
             customModelUrl = prefs.customModelUrl,
             customModelSha256 = prefs.customModelSha256,
@@ -515,6 +562,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     latestPrefsSnapshot = prefs
                     wakeWordController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
+                    liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
                     if (prefs.wakeWordEnabled) {
                         val runtime = runtimeState.value
                         if (!isEnrollmentActive &&
@@ -786,6 +834,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             else -> state.voiceState
                         }
                         state.copy(voiceState = nextVoiceState)
+                    }
+                    if (speaking) {
+                        val canBargeIn = (latestPrefsSnapshot?.bargeInEnabled ?: true) &&
+                            !isEnrollmentActive &&
+                            !liveVoiceController.isLiveActive() &&
+                            LiveVoiceServiceBus.hasMicrophonePermission(getApplication())
+                        if (canBargeIn) {
+                            wakeWordController.stopStandbyAndWait()
+                            bargeInListener.start()
+                        }
+                    } else {
+                        bargeInListener.stop()
                     }
                     if (!speaking && !streamActive) {
                         if (resumeWakeAfterGoodbye) {
@@ -1527,6 +1587,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stopSpeaking() {
+        bargeInListener.stop()
         voiceController.stopSpeaking()
         runtimeState.update {
             if (it.voiceState == VoiceSessionState.SPEAKING) {
@@ -1534,6 +1595,24 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 it
             }
+        }
+    }
+
+    /**
+     * Stops Jarvis's current speech output ONLY (both TTS and Live AudioTrack playback),
+     * without closing the Live session or disabling hands-free/wake standby.
+     */
+    fun stopSpeechOnly() {
+        bargeInListener.stop()
+        voiceController.stopSpeaking()
+        if (liveVoiceController.isLiveActive()) {
+            liveVoiceController.interruptCurrentPlayback()
+        }
+        runtimeState.update {
+            it.copy(
+                voiceState = if (it.voiceState == VoiceSessionState.SPEAKING) VoiceSessionState.IDLE else it.voiceState,
+                isLiveSpeaking = false
+            )
         }
     }
 
@@ -2795,6 +2874,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setBargeInEnabled(enabled: Boolean) {
+        liveVoiceController.bargeInEnabled = enabled
+        if (!enabled) {
+            bargeInListener.stop()
+        }
+        viewModelScope.launch {
+            prefsRepo.setBargeInEnabled(enabled)
+        }
+    }
+
     fun startInAppUpdate(downloadUrl: String) {
         viewModelScope.launch {
             apkUpdater.downloadAndInstall(downloadUrl)
@@ -3362,6 +3451,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Exception) {
         }
         try {
+            bargeInListener.stop()
+        } catch (_: Exception) {
+        }
+        try {
             voiceController.stopSpeaking()
         } catch (_: Exception) {
         }
@@ -3400,7 +3493,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch {
                     prefsRepo.setLastEnrolledVersionCode(BuildConfig.VERSION_CODE)
                 }
-                val banner = String.format(strings.enrollmentSavedCountBanner, saved.phraseCount)
+                val minSc = saved.enrolledMinScore
+                val maxSc = saved.enrolledMaxScore
+                val banner = if (minSc != null && maxSc != null) {
+                    AppStrings.get(
+                        uiState.value.language,
+                        com.example.R.string.str_enrollment_score_range_saved,
+                        minSc,
+                        maxSc
+                    )
+                } else {
+                    String.format(strings.enrollmentSavedCountBanner, saved.phraseCount)
+                }
                 runtimeState.update {
                     it.copy(
                         missingResourcePrompt = null,
@@ -3635,6 +3739,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         LiveVoiceServiceBus.onStopLiveRequested = null
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
+        bargeInListener.release()
         wakeWordController.release()
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())

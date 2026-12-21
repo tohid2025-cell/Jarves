@@ -81,6 +81,8 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.R
+import com.example.voice.AudioDeviceHelper
 import com.example.voice.verification.EnrollmentRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -325,6 +327,14 @@ fun VoiceEnrollmentScreen(
                                 enrollmentError = null
                                 retryWarningText = null
                                 if (currentPhraseIdx + 1 >= phrases.size) {
+                                    // Final safety check: do NOT save if earphones were plugged in during enrollment
+                                    if (AudioDeviceHelper.areEarphonesConnected(context)) {
+                                        enrollmentError = AppStrings.get(
+                                            uiState.language,
+                                            R.string.str_enrollment_earphones_connected_error
+                                        )
+                                        return@fold
+                                    }
                                     // Replaces any old voiceprint completely with this 10-phrase set
                                     onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
                                     collectedEmbeddings.clear()
@@ -382,6 +392,13 @@ fun VoiceEnrollmentScreen(
         }
         if (isRecording) {
             finishPhraseCapture(noSpeechTimeout = false)
+            return
+        }
+        if (AudioDeviceHelper.areEarphonesConnected(context)) {
+            enrollmentError = AppStrings.get(
+                uiState.language,
+                R.string.str_enrollment_earphones_connected_error
+            )
             return
         }
 
@@ -660,6 +677,12 @@ fun VoiceEnrollmentScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = EmeraldOk
                         )
+                        Text(
+                            text = AppStrings.get(uiState.language, R.string.str_enrollment_phone_mic_only_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            modifier = Modifier.testTag("enrollment_phone_mic_note")
+                        )
                     }
                 }
             }
@@ -924,6 +947,20 @@ fun VoiceEnrollmentScreen(
                                 text = "Saved: $enrolledDate (${verification.modelAssetName ?: "speaker_embedding.onnx"})",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary
+                            )
+                        }
+                        if (verification.enrolledMinScore != null && verification.enrolledMaxScore != null) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    R.string.str_enrollment_score_range_label,
+                                    verification.enrolledMinScore,
+                                    verification.enrolledMaxScore
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyanPulse,
+                                modifier = Modifier.testTag("enrollment_score_range_text")
                             )
                         }
                         Text(

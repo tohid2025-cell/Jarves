@@ -248,6 +248,29 @@ object SpeakerFeatureExtractor {
         return l2Normalize(sum)
     }
 
+    /**
+     * Computes the (min, max) cosine similarity of each enrolled sample against [centroid].
+     * Returns null when [embeddings] or [centroid] is empty or has mismatched dimensions.
+     */
+    fun computeScoreRange(
+        embeddings: List<FloatArray>,
+        centroid: FloatArray
+    ): Pair<Float, Float>? {
+        if (embeddings.isEmpty() || centroid.isEmpty()) return null
+        val normCentroid = l2Normalize(centroid)
+        var minScore = Float.MAX_VALUE
+        var maxScore = -Float.MAX_VALUE
+        var count = 0
+        for (emb in embeddings) {
+            if (emb.size != normCentroid.size) continue
+            val score = cosineSimilarity(l2Normalize(emb), normCentroid).coerceIn(0f, 1f)
+            if (score < minScore) minScore = score
+            if (score > maxScore) maxScore = score
+            count++
+        }
+        return if (count > 0) minScore to maxScore else null
+    }
+
     data class SpeechActivityAnalysis(
         val hasClearSpeech: Boolean,
         val activeFrameCount: Int,

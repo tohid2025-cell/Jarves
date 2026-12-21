@@ -715,6 +715,9 @@ class ExampleUnitTest {
             assertTrue(String.format(s.getValue("str_pack_meta_format"), 5, "2026-01-01", "CC BY-SA 4.0").isNotBlank())
             assertTrue(String.format(s.getValue("str_wiki_progress_format"), 1, 3, "Rajbari").isNotBlank())
             assertTrue(String.format(s.getValue("str_external_api_off_or_missing"), "Weather API").isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_score_range_saved"), 0.72f, 0.91f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_score_range_label"), 0.72f, 0.91f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_barge_in_triggered_note"), 0.68f).isNotBlank())
         }
     }
 
@@ -838,6 +841,31 @@ class ExampleUnitTest {
             "gemini-2.5-flash-native-audio-latest",
             com.example.voice.LiveVoiceController.resolveLiveModel("gemini-2.5-flash-native-audio-latest")
         )
+    }
+
+    @Test
+    fun scoreRangeEarphoneDetectionAndBargeInDefaultWork() {
+        val ext = com.example.voice.verification.SpeakerFeatureExtractor
+        assertNull(ext.computeScoreRange(emptyList(), floatArrayOf(1f, 0f)))
+        val e1 = floatArrayOf(1f, 0f)
+        val e2 = floatArrayOf(0.8f, 0.6f)
+        val centroid = ext.averageEmbeddings(listOf(e1, e2))
+        val range = ext.computeScoreRange(listOf(e1, e2), centroid)
+        org.junit.Assert.assertNotNull(range)
+        assertTrue(range!!.first in 0.9f..1.0f)
+        assertTrue(range.second >= range.first)
+        assertTrue(range.second <= 1.0f)
+
+        val dev = com.example.voice.AudioDeviceHelper
+        assertTrue(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertTrue(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+        assertTrue(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_USB_HEADSET))
+        assertTrue(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertTrue(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertFalse(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertFalse(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC))
+
+        assertTrue(com.example.data.local.JarvisPreferencesSnapshot().bargeInEnabled)
     }
 }
 

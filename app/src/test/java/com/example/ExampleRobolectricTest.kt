@@ -57,4 +57,26 @@ class ExampleRobolectricTest {
         assertEquals(1, decoded.size)
         assertFalse(decoded[0].enabled)
     }
+
+    @Test
+    fun `barge in and enrollment strings resolve in English and Bangla`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        assertEquals(
+            "Interrupt when I speak",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.ENGLISH, R.string.str_barge_in_title)
+        )
+        assertEquals(
+            "কথার সময় আমার কথায় থামুক",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_barge_in_title)
+        )
+        assertEquals(
+            "Stop",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.ENGLISH, R.string.str_stop_speech_button)
+        )
+        assertEquals(
+            "থামো",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_stop_speech_button)
+        )
+    }
 }

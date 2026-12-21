@@ -104,6 +104,8 @@ class LiveVoiceController(
     private var audioRecord: AudioRecord? = null
     @Volatile
     var noiseSuppressionEnabled: Boolean = true
+    @Volatile
+    var bargeInEnabled: Boolean = true
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
@@ -632,18 +634,18 @@ class LiveVoiceController(
             return
         }
 
-        val isGated = speakerVerifier?.shouldGateSpeech() == true
-        val preferredSources = if (isGated) {
-            listOf(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            )
-        } else {
+        val wantEchoAndNoise = noiseSuppressionEnabled || bargeInEnabled
+        val preferredSources = if (wantEchoAndNoise) {
             listOf(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
             )
         }
         openAndStartCapture(sessionId, preferredSources, allowFallbackRetry = true)
@@ -701,14 +703,17 @@ class LiveVoiceController(
             return
         }
 
-        // Only attach hardware AEC/NS when user keeps Noise Handling ON and source is VOICE_COMMUNICATION
-        if (noiseSuppressionEnabled && chosenSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+        // Attach hardware AEC/NS when Noise Handling or Barge-In is ON so Jarvis ignores its own voice
+        if (noiseSuppressionEnabled || bargeInEnabled) {
             try {
                 if (AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
                         enabled = true
                     }
                 }
+            } catch (_: Exception) {
+            }
+            try {
                 if (NoiseSuppressor.isAvailable()) {
                     noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
                         enabled = true
@@ -793,7 +798,17 @@ class LiveVoiceController(
 
                         val chunk = buffer.copyOf(read)
                         val verifier = speakerVerifier
-                        if (verifier?.shouldGateSpeech() == true) {
+                        val aiSpeakingNow = isModelSpeaking.get() ||
+                            (System.currentTimeMillis() - lastAudioEnqueuedAtMs < 400L)
+                        if (aiSpeakingNow && !bargeInEnabled) {
+                            // Barge-in turned OFF: ignore mic input while Jarvis speaks so it won't stop
+                            synchronized(gateLock) {
+                                preRollFrames.clear()
+                                pendingTurnFrames.clear()
+                                verifyPcmStream.reset()
+                                gateState = GateState.IDLE_SILENCE
+                            }
+                        } else if (verifier?.shouldGateSpeech() == true) {
                             handleGatedAudioChunk(sessionId, verifier, chunk)
                         } else {
                             if (verifier != null) {
@@ -931,7 +946,12 @@ class LiveVoiceController(
                     pendingTurnFrames.add(chunk)
                     verifyPcmStream.write(chunk)
                     quietChunkStreak = if (isContinuation) 0 else quietChunkStreak + 1
-                    if (verifyPcmStream.size() >= VERIFY_WINDOW_BYTES) {
+                    val targetVerifyBytes = if (isAiAudible && bargeInEnabled) {
+                        BARGE_IN_VERIFY_WINDOW_BYTES
+                    } else {
+                        VERIFY_WINDOW_BYTES
+                    }
+                    if (verifyPcmStream.size() >= targetVerifyBytes) {
                         gateState = GateState.VERIFYING_IN_FLIGHT
                         bytesToVerify = verifyPcmStream.toByteArray()
                         verifyPcmStream.reset()
@@ -1006,6 +1026,13 @@ class LiveVoiceController(
                             lastVerifiedEvalScore = eval.score
                             gateState = GateState.VERIFIED_STREAMING
                             quietChunkStreak = 0
+                            // Voiceprint matched while Jarvis is speaking -> cut playback immediately (~<100ms)
+                            if (bargeInEnabled && isModelSpeaking.get()) {
+                                flushAudioPlayback()
+                                synchronized(transcriptLock) {
+                                    pendingOutputTranscript.clear()
+                                }
+                            }
                             pendingTurnFrames.toList().also { pendingTurnFrames.clear() }
                         }
                         SpeakerEvalStatus.SILENCE_NO_SPEECH,
@@ -1411,6 +1438,7 @@ class LiveVoiceController(
         private const val SPEECH_CONTINUE_RMS = 0.0055f
         private const val PRE_ROLL_CHUNKS = 12 // 240ms pre-roll before onset
         private const val VERIFY_WINDOW_BYTES = 24_000 // ~0.75s (240ms pre-roll + ~510ms speech) @ 16kHz PCM16
+        private const val BARGE_IN_VERIFY_WINDOW_BYTES = 16_000 // ~0.50s for fast barge-in interruption
         private const val MIN_SHORT_VERIFY_BYTES = 9_600 // 0.30s minimum for short words
         private const val SILENCE_RESET_CHUNKS = 12 // 240ms so rejected odd sounds clear fast
         private const val SILENCE_END_TURN_CHUNKS = 60 // 1.2s faster speech-end handoff

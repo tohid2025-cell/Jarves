@@ -13,7 +13,9 @@ data class VoiceprintRecord(
     val modelAssetName: String,
     val adaptationCount: Int = 0,
     val lastAdaptedAtMs: Long? = null,
-    val driftLocked: Boolean = false
+    val driftLocked: Boolean = false,
+    val enrolledMinScore: Float? = null,
+    val enrolledMaxScore: Float? = null
 ) {
     /** Active embedding used for runtime speaker matching. */
     val embedding: FloatArray
@@ -64,6 +66,17 @@ class VoiceprintStore(context: Context) {
                     null
                 }
 
+                val minSc = if (json.has("enrolledMinScore") && !json.isNull("enrolledMinScore")) {
+                    json.optDouble("enrolledMinScore").toFloat().takeIf { it.isFinite() }
+                } else {
+                    null
+                }
+                val maxSc = if (json.has("enrolledMaxScore") && !json.isNull("enrolledMaxScore")) {
+                    json.optDouble("enrolledMaxScore").toFloat().takeIf { it.isFinite() }
+                } else {
+                    null
+                }
+
                 VoiceprintRecord(
                     originalEmbedding = origVec,
                     learnedEmbedding = learnedVec,
@@ -72,7 +85,9 @@ class VoiceprintStore(context: Context) {
                     modelAssetName = json.optString("modelAssetName", OnnxSpeakerVerifier.CANONICAL_MODEL_FILENAME),
                     adaptationCount = json.optInt("adaptationCount", 0).coerceAtLeast(0),
                     lastAdaptedAtMs = lastAdapted,
-                    driftLocked = json.optBoolean("driftLocked", false)
+                    driftLocked = json.optBoolean("driftLocked", false),
+                    enrolledMinScore = minSc,
+                    enrolledMaxScore = maxSc
                 )
             } catch (_: Exception) {
                 null
@@ -83,7 +98,9 @@ class VoiceprintStore(context: Context) {
     fun saveVoiceprint(
         embedding: FloatArray,
         phraseCount: Int,
-        modelAssetName: String
+        modelAssetName: String,
+        enrolledMinScore: Float? = null,
+        enrolledMaxScore: Float? = null
     ): VoiceprintRecord {
         synchronized(lock) {
             val normalized = SpeakerFeatureExtractor.l2Normalize(embedding)
@@ -96,7 +113,9 @@ class VoiceprintStore(context: Context) {
                 modelAssetName = modelAssetName,
                 adaptationCount = 0,
                 lastAdaptedAtMs = null,
-                driftLocked = false
+                driftLocked = false,
+                enrolledMinScore = enrolledMinScore,
+                enrolledMaxScore = enrolledMaxScore
             )
             writeRecordLocked(record)
             return record
@@ -163,6 +182,12 @@ class VoiceprintStore(context: Context) {
             .put("driftLocked", record.driftLocked)
         if (record.lastAdaptedAtMs != null) {
             obj.put("lastAdaptedAtMs", record.lastAdaptedAtMs)
+        }
+        if (record.enrolledMinScore != null) {
+            obj.put("enrolledMinScore", record.enrolledMinScore.toDouble())
+        }
+        if (record.enrolledMaxScore != null) {
+            obj.put("enrolledMaxScore", record.enrolledMaxScore.toDouble())
         }
         val tmpFile = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
         tmpFile.writeText(obj.toString())

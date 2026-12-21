@@ -139,6 +139,7 @@ fun SettingsScreen(
     onOpenPhoneControl: () -> Unit = {},
     onResetLearnedVoiceprint: () -> Unit = {},
     onToggleNoiseSuppression: (Boolean) -> Unit = {},
+    onToggleBargeIn: (Boolean) -> Unit = {},
     onStartInAppUpdate: (String) -> Unit = {},
     onOpenInstallPermissionSettings: () -> Unit = {},
     onRetryInAppInstall: () -> Unit = {},
@@ -1248,6 +1249,36 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = AmberWarn
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_barge_in_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_barge_in_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = uiState.bargeInEnabled,
+                                onCheckedChange = onToggleBargeIn,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = CyanPulse
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("barge_in_switch")
+                            )
+                        }
                     }
                 }
 

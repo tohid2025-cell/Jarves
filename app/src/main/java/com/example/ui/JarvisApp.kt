@@ -302,6 +302,7 @@ fun JarvisApp(
                                 onPermissionGranted = viewModel::onPermissionGrantedStartVoice,
                                 onPermissionDenied = viewModel::onPermissionDenied,
                                 onStopSpeaking = viewModel::stopSpeaking,
+                                onStopSpeechOnly = viewModel::stopSpeechOnly,
                                 onSendText = { txt, imgB64 ->
                                     viewModel.sendMessage(txt, fromVoice = false, imageBase64 = imgB64)
                                 },
@@ -430,6 +431,7 @@ fun JarvisApp(
                                 },
                                 onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
                                 onToggleNoiseSuppression = viewModel::setNoiseSuppressionEnabled,
+                                onToggleBargeIn = viewModel::setBargeInEnabled,
                                 onStartInAppUpdate = viewModel::startInAppUpdate,
                                 onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                                 onRetryInAppInstall = viewModel::retryInAppInstall,
