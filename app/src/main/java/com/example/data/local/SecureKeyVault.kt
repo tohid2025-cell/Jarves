@@ -153,6 +153,28 @@ class SecureKeyVault(context: Context) {
         prefs.edit().remove(GITHUB_TOKEN_PREF).apply()
     }
 
+    fun saveExternalApiKey(apiId: String, rawKey: String) {
+        saveApiKeyForSlot(externalSlot(apiId), rawKey)
+    }
+
+    fun getExternalApiKey(apiId: String): String {
+        return getApiKeyForSlot(externalSlot(apiId))
+    }
+
+    fun hasExternalApiKey(apiId: String): Boolean {
+        return hasApiKeyForSlot(externalSlot(apiId))
+    }
+
+    fun getExternalApiKeyMask(apiId: String): String {
+        return getSavedKeyMaskForSlot(externalSlot(apiId))
+    }
+
+    fun removeExternalApiKey(apiId: String) {
+        removeApiKeyForSlot(externalSlot(apiId))
+    }
+
+    private fun externalSlot(apiId: String): String = "ext_api_${apiId.trim().lowercase()}"
+
     private fun getOrCreateSecretKey(): SecretKey? {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

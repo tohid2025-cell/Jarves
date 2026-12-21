@@ -67,6 +67,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import com.example.R
+import com.example.data.local.PersonalMemoryListType
+import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.glassPanel
+import androidx.compose.ui.graphics.Color
+
 @Composable
 fun MemoryScreen(
     uiState: JarvisUiState,
@@ -74,6 +82,7 @@ fun MemoryScreen(
     onUpdateNote: (MemoryNoteEntity, String) -> Unit,
     onDeleteNote: (Long) -> Unit,
     onClearChatHistory: () -> Unit,
+    onOpenPersonalList: (PersonalMemoryListType) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
@@ -138,6 +147,67 @@ fun MemoryScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // v2.22 Personal Memory Lists quick launcher cards
+            val likesCount = remember(uiState.personalMemoryItems) {
+                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.LIKES_DISLIKES.storageKey }
+            }
+            val knowledgeCount = remember(uiState.personalMemoryItems) {
+                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.KNOWLEDGE.storageKey }
+            }
+            val learnCount = remember(uiState.personalMemoryItems) {
+                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.LEARN_MODE.storageKey }
+            }
+            Text(
+                text = AppStrings.get(uiState.language, R.string.str_personal_lists_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = CyanPulse
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple(PersonalMemoryListType.LIKES_DISLIKES, R.string.str_list_likes_dislikes, likesCount to EmeraldOk),
+                    Triple(PersonalMemoryListType.KNOWLEDGE, R.string.str_list_knowledge, knowledgeCount to CyanPulse),
+                    Triple(PersonalMemoryListType.LEARN_MODE, R.string.str_list_learn_mode, learnCount to AmberWarn)
+                ).forEach { (type, titleRes, countColor) ->
+                    Surface(
+                        onClick = { onOpenPersonalList(type) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassPanel(
+                                shape = RoundedCornerShape(14.dp),
+                                borderColor = countColor.second.copy(alpha = 0.45f),
+                                tint = countColor.second.copy(alpha = 0.10f),
+                                elevation = 6.dp
+                            )
+                            .testTag("open_list_${type.storageKey}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = AppStrings.get(uiState.language, titleRes),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${countColor.first}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = countColor.second
+                            )
+                        }
+                    }
                 }
             }
 

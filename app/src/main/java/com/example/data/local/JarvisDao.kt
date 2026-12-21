@@ -35,4 +35,22 @@ interface JarvisDao {
 
     @Query("DELETE FROM chat_messages")
     suspend fun clearAllMessages()
+
+    @Query("SELECT * FROM personal_memory_items ORDER BY dateAdded DESC, id DESC")
+    fun observeAllPersonalMemoryItems(): Flow<List<PersonalMemoryEntity>>
+
+    @Query("SELECT * FROM personal_memory_items WHERE listName = :listName ORDER BY dateAdded DESC, id DESC")
+    suspend fun getPersonalMemoryByList(listName: String): List<PersonalMemoryEntity>
+
+    @Query("SELECT * FROM personal_memory_items ORDER BY dateAdded DESC, id DESC")
+    suspend fun getAllPersonalMemorySnapshot(): List<PersonalMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalMemoryItem(item: PersonalMemoryEntity): Long
+
+    @Update
+    suspend fun updatePersonalMemoryItem(item: PersonalMemoryEntity)
+
+    @Query("DELETE FROM personal_memory_items WHERE id = :id")
+    suspend fun deletePersonalMemoryItemById(id: Long)
 }

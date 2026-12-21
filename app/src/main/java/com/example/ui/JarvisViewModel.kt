@@ -9,12 +9,16 @@ import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.local.ChatCacheCommands
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.ExternalApiConfig
 import com.example.data.local.JarvisDatabase
 import com.example.data.local.JarvisPreferencesSnapshot
 import com.example.data.local.JarvisRepository
 import com.example.data.local.MemoryNoteEntity
+import com.example.data.local.PersonalMemoryEntity
+import com.example.data.local.PersonalMemoryListType
 import com.example.data.local.PhoneControlPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SecureKeyVault
@@ -29,9 +33,14 @@ import com.example.data.resources.ChecksumMismatchException
 import com.example.data.resources.CustomModelDownloadState
 import com.example.data.resources.CustomModelDownloader
 import com.example.data.resources.InsufficientStorageException
+import com.example.data.resources.OfflineTextPack
+import com.example.data.resources.OfflineTextPackManager
 import com.example.data.resources.ResourceCenterSnapshot
 import com.example.data.resources.ResourcePackUiItem
 import com.example.data.resources.SavedCustomModel
+import com.example.data.resources.WikiPackBuildState
+import com.example.domain.JarvisRecallAndHints
+import com.example.domain.RecallQueryKind
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -39,6 +48,7 @@ import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
+import java.util.UUID
 import com.example.phone.ContactEntry
 import com.example.phone.JarvisLockAccessibilityService
 import com.example.phone.PhoneAction
@@ -75,6 +85,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class PendingListSaveRequest(
+    val text: String,
+    val listType: PersonalMemoryListType?,
+    val polarity: String = "",
+    val source: String = "typed",
+    val language: String = "bn"
+)
+
+data class PendingEmotionHintPrompt(
+    val text: String,
+    val keyword: String,
+    val fromVoice: Boolean
+)
+
+private data class PersistedBundle(
+    val prefs: JarvisPreferencesSnapshot,
+    val notes: List<MemoryNoteEntity>,
+    val messages: List<ChatMessageEntity>,
+    val personalItems: List<PersonalMemoryEntity>
+)
 
 data class JarvisUiState(
     val activeProvider: AiProvider = AiProvider.GEMINI,
@@ -128,7 +159,18 @@ data class JarvisUiState(
     val customModelSha256: String = "",
     val phoneControl: PhoneControlPreferences = PhoneControlPreferences(),
     val isAccessibilityLockEnabled: Boolean = false,
-    val pendingDisambiguationContacts: List<ContactEntry> = emptyList()
+    val pendingDisambiguationContacts: List<ContactEntry> = emptyList(),
+    val personalMemoryItems: List<PersonalMemoryEntity> = emptyList(),
+    val onlineSearchPastEventsEnabled: Boolean = false,
+    val onlineSearchPersonNewsEnabled: Boolean = false,
+    val onlineSearchGeneralEnabled: Boolean = false,
+    val confirmedMemoryCategories: Set<String> = emptySet(),
+    val externalApis: List<ExternalApiConfig> = emptyList(),
+    val externalApiKeyMasks: Map<String, String> = emptyMap(),
+    val pendingListPicker: PendingListSaveRequest? = null,
+    val pendingFirstTimeConfirm: PendingListSaveRequest? = null,
+    val pendingEmotionHint: PendingEmotionHintPrompt? = null,
+    val pendingOnlineNewsConfirm: String? = null
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -168,11 +210,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val speakerVerifier = SpeakerVerificationCoordinator(application)
     private val resourceManager = AppResourceManager(application, speakerVerifier)
     private val customModelDownloader = CustomModelDownloader(application)
+    private val offlinePackManager = OfflineTextPackManager(application)
     private val phoneActionExecutor = PhoneActionExecutor(application)
+    private var wikiBuildJob: Job? = null
 
     val apkUpdateState: StateFlow<ApkUpdateUiState> = apkUpdater.state
     val customModelDownloadState: StateFlow<CustomModelDownloadState> = customModelDownloader.downloadState
     val savedCustomModels: StateFlow<List<SavedCustomModel>> = customModelDownloader.savedModels
+    val offlinePacks: StateFlow<List<OfflineTextPack>> = offlinePackManager.packs
+    val wikiBuildState: StateFlow<WikiPackBuildState> = offlinePackManager.wikiBuildState
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeSendJob: Job? = null
     private var voiceStartupWatchdogJob: Job? = null
@@ -222,7 +268,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isLiveSpeaking: Boolean = false,
         val missingResourcePrompt: ResourcePackUiItem? = null,
         val isAccessibilityLockEnabled: Boolean = false,
-        val pendingDisambiguationContacts: List<ContactEntry> = emptyList()
+        val pendingDisambiguationContacts: List<ContactEntry> = emptyList(),
+        val pendingListPicker: PendingListSaveRequest? = null,
+        val pendingFirstTimeConfirm: PendingListSaveRequest? = null,
+        val pendingEmotionHint: PendingEmotionHintPrompt? = null,
+        val pendingOnlineNewsConfirm: String? = null,
+        val externalApiKeyMasks: Map<String, String> = emptyMap()
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -233,13 +284,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val persistedDataFlow = combine(
         prefsRepo.preferencesFlow,
         repository.allNotesFlow,
-        repository.allMessagesFlow
-    ) { prefs, notes, messages ->
+        repository.allMessagesFlow,
+        repository.allPersonalMemoryFlow
+    ) { prefs, notes, messages, personalItems ->
         speakerVerifier.syncPreferences(
             enabled = prefs.speakerVerificationEnabled,
             threshold = prefs.speakerSimilarityThreshold
         )
-        Triple(prefs, notes, messages)
+        PersistedBundle(prefs, notes, messages, personalItems)
     }
 
     val uiState: StateFlow<JarvisUiState> = combine(
@@ -249,7 +301,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speakerVerifier.state,
         resourceManager.state
     ) { persisted, runtime, screenSharing, verification, resources ->
-        val (prefs, notes, messages) = persisted
+        val prefs = persisted.prefs
+        val notes = persisted.notes
+        val messages = persisted.messages
+        val personalItems = persisted.personalItems
         JarvisUiState(
             activeProvider = prefs.activeProvider,
             language = prefs.language,
@@ -302,7 +357,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             customModelSha256 = prefs.customModelSha256,
             phoneControl = prefs.phoneControl,
             isAccessibilityLockEnabled = runtime.isAccessibilityLockEnabled,
-            pendingDisambiguationContacts = runtime.pendingDisambiguationContacts
+            pendingDisambiguationContacts = runtime.pendingDisambiguationContacts,
+            personalMemoryItems = personalItems,
+            onlineSearchPastEventsEnabled = prefs.onlineSearchPastEventsEnabled,
+            onlineSearchPersonNewsEnabled = prefs.onlineSearchPersonNewsEnabled,
+            onlineSearchGeneralEnabled = prefs.onlineSearchGeneralEnabled,
+            confirmedMemoryCategories = prefs.confirmedMemoryCategories,
+            externalApis = prefs.externalApis,
+            externalApiKeyMasks = prefs.externalApis.associate { it.id to keyVault.getExternalApiKeyMask(it.id) },
+            pendingListPicker = runtime.pendingListPicker,
+            pendingFirstTimeConfirm = runtime.pendingFirstTimeConfirm,
+            pendingEmotionHint = runtime.pendingEmotionHint,
+            pendingOnlineNewsConfirm = runtime.pendingOnlineNewsConfirm
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1822,12 +1888,125 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
+
+        // v2.22 local intent, emotion hint, external API guard, and offline-first recall
+        if (imageBase64.isNullOrBlank() && text.isNotBlank()) {
+            // 1. Emotion keyword hint: NEVER auto-classify or auto-save; always ask "এটা কি ধরে রাখবেন?"
+            val emotionHint = JarvisRecallAndHints.detectEmotionHint(text)
+            if (emotionHint != null) {
+                runtimeState.update {
+                    it.copy(
+                        pendingEmotionHint = PendingEmotionHintPrompt(
+                            text = text,
+                            keyword = emotionHint.keyword,
+                            fromVoice = fromVoice
+                        )
+                    )
+                }
+            }
+
+            // 2. Personal memory list intent ("এটা পছন্দ", "এটা শেখো", etc.): ask with 4 buttons if unclear
+            val listIntent = JarvisRecallAndHints.detectMemoryListIntent(text)
+            if (listIntent != null) {
+                val request = PendingListSaveRequest(
+                    text = listIntent.textToSave,
+                    listType = listIntent.suggestedList,
+                    polarity = listIntent.suggestedPolarity,
+                    source = if (fromVoice) "spoken" else "typed",
+                    language = state.language.code
+                )
+                if (listIntent.suggestedList == null) {
+                    runtimeState.update { it.copy(pendingListPicker = request) }
+                } else {
+                    requestSaveToPersonalList(request)
+                }
+                return
+            }
+
+            // 3. Optional external API check (default OFF; never guess if off or missing)
+            val matchedApi = JarvisRecallAndHints.matchExternalApiByPurpose(text, state.externalApis)
+            if (matchedApi != null && (!matchedApi.enabled || !keyVault.hasExternalApiKey(matchedApi.id))) {
+                val msg = AppStrings.get(state.language, R.string.str_external_api_off_or_missing, matchedApi.name)
+                postLocalAssistantReply(msg, state, fromVoice)
+                return
+            }
+
+            // 4. Recall routing: offline packs first, then Knowledge list, never fabricate
+            when (JarvisRecallAndHints.classifyRecallQuery(text)) {
+                RecallQueryKind.PAST_EVENT -> {
+                    val packHit = offlinePackManager.searchPacks(text, newsOnly = false).firstOrNull()
+                    if (packHit != null) {
+                        val answer = JarvisRecallAndHints.formatOfflinePackAnswer(packHit, state.language)
+                        postLocalAssistantReply(answer, state, fromVoice)
+                        return
+                    }
+                    val knowledgeHit = JarvisRecallAndHints.searchKnowledgeList(text, state.personalMemoryItems)
+                    if (knowledgeHit != null) {
+                        val (item, score) = knowledgeHit
+                        val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(item.dateAdded))
+                        val conf = AppStrings.get(
+                            state.language,
+                            when {
+                                score >= 0.72f -> R.string.str_confidence_high
+                                score >= 0.48f -> R.string.str_confidence_medium
+                                else -> R.string.str_confidence_low
+                            }
+                        )
+                        val sourceLabel = AppStrings.get(state.language, R.string.str_list_knowledge)
+                        val reply = "${item.text}\n${AppStrings.get(state.language, R.string.str_recall_source_line, sourceLabel, dateStr, conf)}"
+                        postLocalAssistantReply(reply, state, fromVoice)
+                        return
+                    }
+                    if (!state.onlineSearchPastEventsEnabled || !state.isOnline) {
+                        val noMatch = AppStrings.get(state.language, R.string.str_recall_nothing_found)
+                        postLocalAssistantReply(noMatch, state, fromVoice)
+                        return
+                    }
+                }
+                RecallQueryKind.PERSON_NEWS -> {
+                    val newsHit = offlinePackManager.searchPacks(text, newsOnly = true).firstOrNull()
+                    if (newsHit != null) {
+                        val answer = JarvisRecallAndHints.formatOfflinePackAnswer(newsHit, state.language)
+                        postLocalAssistantReply(answer, state, fromVoice)
+                        return
+                    }
+                    val knowledgeHit = JarvisRecallAndHints.searchKnowledgeList(text, state.personalMemoryItems)
+                    if (knowledgeHit != null) {
+                        val (item, score) = knowledgeHit
+                        val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(item.dateAdded))
+                        val conf = AppStrings.get(
+                            state.language,
+                            when {
+                                score >= 0.72f -> R.string.str_confidence_high
+                                score >= 0.48f -> R.string.str_confidence_medium
+                                else -> R.string.str_confidence_low
+                            }
+                        )
+                        val sourceLabel = AppStrings.get(state.language, R.string.str_list_knowledge)
+                        val reply = "${item.text}\n${AppStrings.get(state.language, R.string.str_recall_source_line, sourceLabel, dateStr, conf)}"
+                        postLocalAssistantReply(reply, state, fromVoice)
+                        return
+                    }
+                    if (state.isOnline && state.onlineSearchPersonNewsEnabled) {
+                        runtimeState.update { it.copy(pendingOnlineNewsConfirm = text) }
+                        return
+                    } else {
+                        val reply = AppStrings.get(state.language, R.string.str_news_online_disabled_reply)
+                        postLocalAssistantReply(reply, state, fromVoice)
+                        return
+                    }
+                }
+                RecallQueryKind.NONE -> Unit
+            }
+        }
+
         val provider = state.activeProvider
         val model = state.activeModel
         val apiKey = resolveApiKeyForState(state)
 
         if (apiKey.isBlank()) {
-            runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = strings.noKeySubtitle) }
+            val honest = JarvisRecallAndHints.formatCantDoReply(state.language, strings.noKeySubtitle)
+            runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, errorMessage = honest) }
             return
         }
 
@@ -1854,8 +2033,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
-                // 2. Snapshot all saved notes + recent cross-provider chat history BEFORE adding current turn
+                // 2. Snapshot all saved notes + personal memory lists + recent cross-provider chat history
                 val allNotes = repository.getAllNotesSnapshot()
+                val allPersonalItems = repository.getAllPersonalMemorySnapshot()
                 val recentHistory = repository.getRecentMessages(limit = 18)
 
                 // 3. Persist user turn locally
@@ -1872,10 +2052,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     languageCode = state.language.code
                 )
 
-                // 4. Build system prompt containing ALL saved memory notes + installed resource packs
+                // 4. Build system prompt containing ALL saved memory notes + personal lists + installed resource packs
                 val basePrompt = repository.buildSystemPrompt(
                     language = state.language,
-                    notes = allNotes
+                    notes = allNotes,
+                    personalItems = allPersonalItems
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt)
 
@@ -2207,6 +2388,331 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             repository.addNote(message.content, source = "pinned")
             val strings = AppStrings.forLanguage(uiState.value.language)
             runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
+        }
+    }
+
+    // === v2.22 Personal Memory Lists, Emotion Hints, Offline Packs & External APIs ===
+
+    fun addPersonalMemoryItem(
+        text: String,
+        listType: PersonalMemoryListType,
+        polarity: String = "",
+        optionalLink: String = "",
+        source: String = "typed"
+    ) {
+        viewModelScope.launch {
+            val lang = uiState.value.language
+            repository.addPersonalMemoryItem(
+                text = text,
+                listType = listType,
+                polarity = polarity,
+                source = source,
+                language = lang.code,
+                optionalLink = optionalLink
+            )
+            val label = localizedListLabel(lang, listType, polarity)
+            runtimeState.update {
+                it.copy(statusBanner = AppStrings.get(lang, R.string.str_list_saved_confirmation, label))
+            }
+        }
+    }
+
+    fun updatePersonalMemoryItem(
+        item: PersonalMemoryEntity,
+        newText: String,
+        newPolarity: String,
+        newLink: String
+    ) {
+        viewModelScope.launch {
+            repository.updatePersonalMemoryItem(item, newText, newPolarity, newLink)
+        }
+    }
+
+    fun deletePersonalMemoryItem(id: Long) {
+        viewModelScope.launch {
+            repository.deletePersonalMemoryItemById(id)
+        }
+    }
+
+    fun chooseListFromPicker(listType: PersonalMemoryListType, polarity: String = "") {
+        val pending = runtimeState.value.pendingListPicker ?: return
+        val updated = pending.copy(listType = listType, polarity = polarity)
+        runtimeState.update { it.copy(pendingListPicker = null) }
+        requestSaveToPersonalList(updated)
+    }
+
+    fun dismissListPicker() {
+        runtimeState.update { it.copy(pendingListPicker = null) }
+    }
+
+    private fun requestSaveToPersonalList(request: PendingListSaveRequest) {
+        val listType = request.listType ?: run {
+            runtimeState.update { it.copy(pendingListPicker = request) }
+            return
+        }
+        val categoryKey = if (listType == PersonalMemoryListType.LIKES_DISLIKES && request.polarity.isNotBlank()) {
+            "${listType.storageKey}_${request.polarity}"
+        } else listType.storageKey
+
+        if (!uiState.value.confirmedMemoryCategories.contains(categoryKey.lowercase())) {
+            runtimeState.update { it.copy(pendingFirstTimeConfirm = request) }
+        } else {
+            addPersonalMemoryItem(
+                text = request.text,
+                listType = listType,
+                polarity = request.polarity,
+                source = request.source
+            )
+        }
+    }
+
+    fun confirmFirstTimeListSave() {
+        val pending = runtimeState.value.pendingFirstTimeConfirm ?: return
+        val listType = pending.listType ?: return
+        val categoryKey = if (listType == PersonalMemoryListType.LIKES_DISLIKES && pending.polarity.isNotBlank()) {
+            "${listType.storageKey}_${pending.polarity}"
+        } else listType.storageKey
+        runtimeState.update { it.copy(pendingFirstTimeConfirm = null) }
+        viewModelScope.launch {
+            prefsRepo.markMemoryCategoryConfirmed(categoryKey)
+            addPersonalMemoryItem(
+                text = pending.text,
+                listType = listType,
+                polarity = pending.polarity,
+                source = pending.source
+            )
+        }
+    }
+
+    fun dismissFirstTimeConfirm() {
+        runtimeState.update { it.copy(pendingFirstTimeConfirm = null) }
+    }
+
+    fun acceptEmotionHintAndPickList() {
+        val hint = runtimeState.value.pendingEmotionHint ?: return
+        runtimeState.update {
+            it.copy(
+                pendingEmotionHint = null,
+                pendingListPicker = PendingListSaveRequest(
+                    text = hint.text,
+                    listType = null,
+                    polarity = "",
+                    source = if (hint.fromVoice) "spoken" else "typed",
+                    language = uiState.value.language.code
+                )
+            )
+        }
+    }
+
+    fun dismissEmotionHint() {
+        runtimeState.update { it.copy(pendingEmotionHint = null) }
+    }
+
+    fun confirmOnlineNewsSearch() {
+        val query = runtimeState.value.pendingOnlineNewsConfirm ?: return
+        runtimeState.update { it.copy(pendingOnlineNewsConfirm = null) }
+        val state = uiState.value
+        val apiKey = resolveApiKeyForState(state)
+        if (apiKey.isBlank()) {
+            postLocalAssistantReply(
+                JarvisRecallAndHints.formatCantDoReply(state.language, AppStrings.forLanguage(state.language).noKeySubtitle),
+                state,
+                fromVoice = false
+            )
+            return
+        }
+        viewModelScope.launch {
+            repository.addMessage("user", query, state.activeProvider.id, state.activeModel, state.language.code)
+            val basePrompt = repository.buildSystemPrompt(
+                language = state.language,
+                notes = repository.getAllNotesSnapshot(),
+                personalItems = repository.getAllPersonalMemorySnapshot()
+            )
+            val result = aiClient.sendMessage(
+                provider = state.activeProvider,
+                apiKey = apiKey,
+                model = state.activeModel,
+                customBaseUrl = state.customBaseUrl,
+                systemPrompt = basePrompt + "\nThe user explicitly allowed an online news check. If you are not certain of verified facts, state that honestly and do not fabricate headlines.",
+                recentHistory = emptyList(),
+                userMessage = query,
+                onPartialText = { partial -> runtimeState.update { it.copy(streamingReply = partial) } },
+                onSentenceReady = { _, _ -> }
+            )
+            result.fold(
+                onSuccess = { reply -> postLocalAssistantReply(reply, state, fromVoice = false) },
+                onFailure = { err ->
+                    postLocalAssistantReply(
+                        JarvisRecallAndHints.formatCantDoReply(state.language, err.message ?: "Request failed"),
+                        state,
+                        fromVoice = false
+                    )
+                }
+            )
+        }
+    }
+
+    fun dismissOnlineNewsConfirm() {
+        runtimeState.update { it.copy(pendingOnlineNewsConfirm = null) }
+    }
+
+    fun setOnlineSearchPastEventsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOnlineSearchPastEventsEnabled(enabled) }
+    }
+
+    fun setOnlineSearchPersonNewsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOnlineSearchPersonNewsEnabled(enabled) }
+    }
+
+    fun setOnlineSearchGeneralEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOnlineSearchGeneralEnabled(enabled) }
+    }
+
+    fun importOfflinePackUri(uri: Uri, fallbackName: String) {
+        viewModelScope.launch {
+            val lang = uiState.value.language
+            offlinePackManager.importFromUri(uri, fallbackName).fold(
+                onSuccess = { pack ->
+                    runtimeState.update {
+                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_import_success, pack.fileName, pack.items.size))
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(errorMessage = JarvisRecallAndHints.formatCantDoReply(lang, err.message ?: "Invalid pack"))
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadOfflinePackUrl(url: String) {
+        viewModelScope.launch {
+            val lang = uiState.value.language
+            offlinePackManager.downloadPackFromUrl(url).fold(
+                onSuccess = { pack ->
+                    runtimeState.update {
+                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_import_success, pack.fileName, pack.items.size))
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(errorMessage = JarvisRecallAndHints.formatCantDoReply(lang, err.message ?: "Download failed"))
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteOfflinePack(fileName: String) {
+        offlinePackManager.deletePack(fileName)
+        val lang = uiState.value.language
+        runtimeState.update {
+            it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_deleted_toast, fileName))
+        }
+    }
+
+    fun buildWikipediaPack(packName: String, pageTitles: List<String>, wikiLang: String) {
+        wikiBuildJob?.cancel()
+        wikiBuildJob = viewModelScope.launch {
+            offlinePackManager.buildPackFromWikipedia(packName, pageTitles, wikiLang)
+        }
+    }
+
+    fun cancelWikipediaPackBuild() {
+        wikiBuildJob?.cancel()
+        wikiBuildJob = null
+    }
+
+    fun addApprovedNewsSummary(
+        title: String,
+        date: String,
+        sourceName: String,
+        link: String,
+        approvedSummary: String
+    ) {
+        viewModelScope.launch {
+            val lang = uiState.value.language
+            offlinePackManager.addApprovedNewsItem(title, date, sourceName, link, approvedSummary, lang.code).fold(
+                onSuccess = { pack ->
+                    runtimeState.update {
+                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_import_success, pack.fileName, pack.items.size))
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(errorMessage = JarvisRecallAndHints.formatCantDoReply(lang, err.message ?: "Invalid news summary"))
+                    }
+                }
+            )
+        }
+    }
+
+    fun addExternalApi(name: String, purpose: String, baseUrl: String, apiKey: String) {
+        viewModelScope.launch {
+            val id = "ext_${UUID.randomUUID().toString().take(8)}"
+            val newApi = ExternalApiConfig(
+                id = id,
+                name = name.trim(),
+                purpose = purpose.trim(),
+                baseUrl = baseUrl.trim(),
+                enabled = false // Always off by default
+            )
+            if (apiKey.isNotBlank()) {
+                keyVault.saveExternalApiKey(id, apiKey)
+            }
+            val updated = uiState.value.externalApis + newApi
+            prefsRepo.saveExternalApis(updated)
+        }
+    }
+
+    fun toggleExternalApiEnabled(apiId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = uiState.value.externalApis.map { api ->
+                if (api.id == apiId) api.copy(enabled = enabled) else api
+            }
+            prefsRepo.saveExternalApis(updated)
+        }
+    }
+
+    fun deleteExternalApi(apiId: String) {
+        viewModelScope.launch {
+            keyVault.removeExternalApiKey(apiId)
+            val updated = uiState.value.externalApis.filterNot { it.id == apiId }
+            prefsRepo.saveExternalApis(updated)
+        }
+    }
+
+    private fun postLocalAssistantReply(reply: String, state: JarvisUiState, fromVoice: Boolean) {
+        viewModelScope.launch {
+            repository.addMessage(
+                role = "assistant",
+                content = reply,
+                providerId = state.activeProvider.id,
+                modelName = "Jarvis",
+                languageCode = state.language.code
+            )
+            if (state.autoSpeakReplies && reply.isNotBlank()) {
+                voiceController.speak(reply, state.language, state.selectedVoice)
+            }
+            runtimeState.update {
+                it.copy(
+                    streamingReply = "",
+                    voiceState = if (state.autoSpeakReplies) VoiceSessionState.SPEAKING else VoiceSessionState.IDLE
+                )
+            }
+        }
+    }
+
+    private fun localizedListLabel(lang: AppLanguage, listType: PersonalMemoryListType, polarity: String): String {
+        return when (listType) {
+            PersonalMemoryListType.LIKES_DISLIKES -> when (polarity) {
+                "like" -> AppStrings.get(lang, R.string.str_list_like_only)
+                "dislike" -> AppStrings.get(lang, R.string.str_list_dislike_only)
+                else -> AppStrings.get(lang, R.string.str_list_likes_dislikes)
+            }
+            PersonalMemoryListType.KNOWLEDGE -> AppStrings.get(lang, R.string.str_list_knowledge)
+            PersonalMemoryListType.LEARN_MODE -> AppStrings.get(lang, R.string.str_list_learn_mode)
         }
     }
 

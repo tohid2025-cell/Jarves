@@ -49,8 +49,15 @@ data class JarvisPreferencesSnapshot(
     val lastEnrolledVersionCode: Int = 0,
     val customModelUrl: String = "",
     val customModelSha256: String = "",
-    val phoneControl: PhoneControlPreferences = PhoneControlPreferences()
+    val phoneControl: PhoneControlPreferences = PhoneControlPreferences(),
+    val onlineSearchPastEventsEnabled: Boolean = false,
+    val onlineSearchPersonNewsEnabled: Boolean = false,
+    val onlineSearchGeneralEnabled: Boolean = false,
+    val confirmedMemoryCategories: Set<String> = emptySet(),
+    val externalApis: List<ExternalApiConfig> = emptyList()
 ) {
+    fun anyOnlineSearchEnabled(): Boolean =
+        onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
     companion object {
         const val DEFAULT_CUSTOM_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_GITHUB_REPO = "tohid2025-cell/Jarves"
@@ -81,6 +88,12 @@ class PreferencesRepository(private val context: Context) {
     private val phoneNavigationKey = booleanPreferencesKey("phone_ctrl_navigation")
     private val phoneLockKey = booleanPreferencesKey("phone_ctrl_lock")
     private val phoneOpenAppsKey = booleanPreferencesKey("phone_ctrl_open_apps")
+
+    private val onlinePastEventsKey = booleanPreferencesKey("online_search_past_events")
+    private val onlinePersonNewsKey = booleanPreferencesKey("online_search_person_news")
+    private val onlineGeneralKey = booleanPreferencesKey("online_search_general")
+    private val confirmedCategoriesKey = stringPreferencesKey("confirmed_memory_categories")
+    private val externalApisJsonKey = stringPreferencesKey("external_apis_metadata_json")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -118,7 +131,17 @@ class PreferencesRepository(private val context: Context) {
                     navigationEnabled = prefs[phoneNavigationKey] ?: false,
                     lockScreenEnabled = prefs[phoneLockKey] ?: false,
                     openAppsEnabled = prefs[phoneOpenAppsKey] ?: false
-                )
+                ),
+                onlineSearchPastEventsEnabled = prefs[onlinePastEventsKey] ?: false,
+                onlineSearchPersonNewsEnabled = prefs[onlinePersonNewsKey] ?: false,
+                onlineSearchGeneralEnabled = prefs[onlineGeneralKey] ?: false,
+                confirmedMemoryCategories = prefs[confirmedCategoriesKey]
+                    ?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
+                    ?: emptySet(),
+                externalApis = ExternalApiConfig.decodeList(prefs[externalApisJsonKey])
             )
         }
 
@@ -215,5 +238,36 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPhoneOpenAppsEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[phoneOpenAppsKey] = enabled }
+    }
+
+    suspend fun setOnlineSearchPastEventsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[onlinePastEventsKey] = enabled }
+    }
+
+    suspend fun setOnlineSearchPersonNewsEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[onlinePersonNewsKey] = enabled }
+    }
+
+    suspend fun setOnlineSearchGeneralEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[onlineGeneralKey] = enabled }
+    }
+
+    suspend fun markMemoryCategoryConfirmed(categoryKey: String) {
+        context.jarvisPrefsDataStore.edit { prefs ->
+            val current = prefs[confirmedCategoriesKey]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            current.add(categoryKey.trim().lowercase())
+            prefs[confirmedCategoriesKey] = current.joinToString(",")
+        }
+    }
+
+    suspend fun saveExternalApis(apis: List<ExternalApiConfig>) {
+        context.jarvisPrefsDataStore.edit {
+            it[externalApisJsonKey] = ExternalApiConfig.encodeList(apis)
+        }
     }
 }

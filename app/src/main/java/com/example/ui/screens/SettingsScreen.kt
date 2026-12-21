@@ -145,6 +145,20 @@ fun SettingsScreen(
     apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
     onDownloadCustomModel: (String, String) -> Unit = { _, _ -> },
     customModelDownloadState: CustomModelDownloadState = CustomModelDownloadState.Idle,
+    offlinePacks: List<com.example.data.resources.OfflineTextPack> = emptyList(),
+    wikiBuildState: com.example.data.resources.WikiPackBuildState = com.example.data.resources.WikiPackBuildState.Idle,
+    onToggleOnlinePastEvents: (Boolean) -> Unit = {},
+    onToggleOnlinePersonNews: (Boolean) -> Unit = {},
+    onToggleOnlineGeneral: (Boolean) -> Unit = {},
+    onImportOfflinePackUri: (Uri, String) -> Unit = { _, _ -> },
+    onDownloadOfflinePackUrl: (String) -> Unit = {},
+    onDeleteOfflinePack: (String) -> Unit = {},
+    onBuildWikipediaPack: (String, List<String>, String) -> Unit = { _, _, _ -> },
+    onCancelWikipediaPackBuild: () -> Unit = {},
+    onAddApprovedNewsSummary: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onAddExternalApi: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onToggleExternalApiEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteExternalApi: (String) -> Unit = {},
     onOpenGuide: () -> Unit,
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -2072,6 +2086,70 @@ fun SettingsScreen(
                     CustomModelDownloadState.Idle -> Unit
                 }
             }
+
+            // v2.22 Online & Offline Search Controls (all OFF by default)
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_online_search_section)
+            ) {
+                val statusRes = when {
+                    !uiState.isOnline -> com.example.R.string.str_status_offline_using_packs
+                    uiState.onlineSearchPastEventsEnabled || uiState.onlineSearchPersonNewsEnabled || uiState.onlineSearchGeneralEnabled ->
+                        com.example.R.string.str_status_online_search_enabled
+                    else -> com.example.R.string.str_status_online_search_off
+                }
+                Text(
+                    text = AppStrings.get(uiState.language, statusRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanPulse
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_past_events_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_past_events_desc), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    }
+                    Switch(checked = uiState.onlineSearchPastEventsEnabled, onCheckedChange = onToggleOnlinePastEvents)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_person_news_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_person_news_desc), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    }
+                    Switch(checked = uiState.onlineSearchPersonNewsEnabled, onCheckedChange = onToggleOnlinePersonNews)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_general_title), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_online_search_general_desc), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    }
+                    Switch(checked = uiState.onlineSearchGeneralEnabled, onCheckedChange = onToggleOnlineGeneral)
+                }
+            }
+
+            // v2.22 Offline Text Resource Packs (Rajbari / Bangladesh / Wikipedia builder / Approved News)
+            OfflinePacksSectionCard(
+                language = uiState.language,
+                packs = offlinePacks,
+                wikiBuildState = wikiBuildState,
+                onImportPackUri = onImportOfflinePackUri,
+                onDownloadPackUrl = onDownloadOfflinePackUrl,
+                onDeletePack = onDeleteOfflinePack,
+                onBuildWikiPack = onBuildWikipediaPack,
+                onCancelWikiBuild = onCancelWikipediaPackBuild,
+                onAddApprovedNews = onAddApprovedNewsSummary
+            )
+
+            // v2.22 Optional External APIs (default OFF, keys encrypted in AndroidKeyStore)
+            ExternalApisSectionCard(
+                language = uiState.language,
+                apis = uiState.externalApis,
+                keyMasks = uiState.externalApiKeyMasks,
+                onAddOrUpdateApi = onAddExternalApi,
+                onToggleApiEnabled = onToggleExternalApiEnabled,
+                onDeleteApi = onDeleteExternalApi
+            )
 
             Spacer(Modifier.height(20.dp))
         }

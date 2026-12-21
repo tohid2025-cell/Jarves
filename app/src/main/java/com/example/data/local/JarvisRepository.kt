@@ -11,8 +11,55 @@ class JarvisRepository(private val dao: JarvisDao) {
 
     val allNotesFlow: Flow<List<MemoryNoteEntity>> = dao.observeAllNotes()
     val allMessagesFlow: Flow<List<ChatMessageEntity>> = dao.observeAllMessages()
+    val allPersonalMemoryFlow: Flow<List<PersonalMemoryEntity>> = dao.observeAllPersonalMemoryItems()
 
     suspend fun getAllNotesSnapshot(): List<MemoryNoteEntity> = dao.getAllNotesSnapshot()
+    suspend fun getAllPersonalMemorySnapshot(): List<PersonalMemoryEntity> =
+        dao.getAllPersonalMemorySnapshot()
+
+    suspend fun addPersonalMemoryItem(
+        text: String,
+        listType: PersonalMemoryListType,
+        polarity: String = "",
+        source: String = "typed",
+        language: String = "bn",
+        optionalLink: String = ""
+    ): Long {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return -1L
+        return dao.insertPersonalMemoryItem(
+            PersonalMemoryEntity(
+                text = cleaned,
+                listName = listType.storageKey,
+                polarity = polarity.trim().lowercase(Locale.ENGLISH),
+                dateAdded = System.currentTimeMillis(),
+                source = if (source == "spoken") "spoken" else "typed",
+                language = if (language == "en") "en" else "bn",
+                optionalLink = optionalLink.trim()
+            )
+        )
+    }
+
+    suspend fun updatePersonalMemoryItem(
+        item: PersonalMemoryEntity,
+        newText: String,
+        newPolarity: String = item.polarity,
+        newLink: String = item.optionalLink
+    ) {
+        val cleaned = newText.trim()
+        if (cleaned.isEmpty()) return
+        dao.updatePersonalMemoryItem(
+            item.copy(
+                text = cleaned,
+                polarity = newPolarity.trim().lowercase(Locale.ENGLISH),
+                optionalLink = newLink.trim()
+            )
+        )
+    }
+
+    suspend fun deletePersonalMemoryItemById(id: Long) {
+        dao.deletePersonalMemoryItemById(id)
+    }
 
     suspend fun getRecentMessages(limit: Int = 20): List<ChatMessageEntity> =
         dao.getRecentMessages(limit)
@@ -215,7 +262,8 @@ class JarvisRepository(private val dao: JarvisDao) {
     fun buildSystemPrompt(
         language: AppLanguage,
         notes: List<MemoryNoteEntity>,
-        recentCrossProviderContext: List<ChatMessageEntity> = emptyList()
+        recentCrossProviderContext: List<ChatMessageEntity> = emptyList(),
+        personalItems: List<PersonalMemoryEntity> = emptyList()
     ): String {
         val langInstruction = when (language) {
             AppLanguage.ENGLISH ->
@@ -226,9 +274,9 @@ class JarvisRepository(private val dao: JarvisDao) {
 
         val identityRule = when (language) {
             AppLanguage.ENGLISH ->
-                "STRICT IDENTITY RULE: Your ONLY name and identity is Jarvis. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If asked who you are or what your name is, always say you are Jarvis."
+                "STRICT IDENTITY RULE: Your ONLY name and identity is Jarvis, the user's personal assistant (never a generic API). NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If you cannot do something, say 'Sir, I could not keep/do that because:' and give the honest reason. Never fabricate details about past events or news."
             AppLanguage.BENGALI ->
-                "STRICT IDENTITY RULE: তোমার একমাত্র নাম জারভিস (Jarvis)। কখনোই নিজেকে জেমিনি (Gemini), চ্যাটজিপিটি (ChatGPT), ক্লড (Claude), ডিপসিক (DeepSeek) বা কোনো API/মডেলের নামে পরিচয় দেবে না। কেউ নাম জিজ্ঞেস করলে সবসময় বলবে আমি জারভিস (Jarvis)।"
+                "STRICT IDENTITY RULE: তোমার একমাত্র নাম জারভিস (Jarvis), ব্যবহারকারীর ব্যক্তিগত সহকারী (কোনো সাধারণ API নয়)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে বলবে: 'স্যার, আমি এই কারণে রাখতে পারিনি:' এবং সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।"
         }
 
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
@@ -249,6 +297,15 @@ class JarvisRepository(private val dao: JarvisDao) {
         builder.appendLine()
         builder.appendLine("=== USER'S SAVED MEMORY NOTES (ALWAYS CONSULT BEFORE ANSWERING) ===")
         builder.appendLine(notesBlock)
+        if (personalItems.isNotEmpty()) {
+            builder.appendLine()
+            builder.appendLine("=== USER'S PERSONAL MEMORY LISTS (Likes/Dislikes, Knowledge, Learn Mode) ===")
+            personalItems.take(40).forEach { item ->
+                val dateStr = formatter.format(Date(item.dateAdded))
+                val pol = if (item.polarity.isNotBlank()) " [${item.polarity}]" else ""
+                builder.appendLine("- [${item.listName}$pol | $dateStr | ${item.source}] ${item.text}")
+            }
+        }
         builder.appendLine("==================================================================")
         builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it as Jarvis and answer naturally.")
 

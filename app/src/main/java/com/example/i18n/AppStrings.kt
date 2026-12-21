@@ -1049,4 +1049,25 @@ object AppStrings {
             AppLanguage.BENGALI -> cachedBengali ?: ResourceJarvisStrings(ctx, "bn").also { cachedBengali = it }
         }
     }
+
+    fun get(language: AppLanguage, @androidx.annotation.StringRes resId: Int, vararg args: Any): String {
+        val ctx = appContext ?: return ""
+        val localized = localizedContext(ctx, language.code)
+        return try {
+            if (args.isEmpty()) localized.getString(resId) else localized.getString(resId, *args)
+        } catch (_: Exception) {
+            try {
+                if (args.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *args)
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
+
+    private fun localizedContext(base: Context, langCode: String): Context {
+        val locale = Locale(langCode)
+        val config = Configuration(base.resources.configuration)
+        config.setLocale(locale)
+        return base.createConfigurationContext(config)
+    }
 }

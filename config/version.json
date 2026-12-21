@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "2.21",
+  "versionCode": 33,
+  "versionName": "2.22",
   "apk_path": "apk/Jarvis.apk",
-  "changelog_en": "Fixed header wrapping on 360dp phones, added frosted glass UI (API 31+ blur with safe fallback), enlarged Live/Hands-free switches (56dp+), clearer green/cyan match and steady red mismatch voice state boxes with score, NoiseSuppressor/AEC toggle (default ON) with faster silence segmentation, FLAG_KEEP_SCREEN_ON while listening/speaking, re-enrollment prompt, in-app APK updater with progress bar and FileProvider installer, and custom URL model downloader with SHA-256 verification.",
-  "changelog_bn": "৩৬০ডিপি ফোনে হেডার ওভারল্যাপ ও ভার্সন ব্যাজ ফিক্স, ফ্রস্টেড গ্লাস UI (API 31+ ব্লার ও নিরাপদ ফলব্যাক), বড় লাইভ/হ্যান্ডস-ফ্রি সুইচ (৫৬ডিপি+), স্কোরসহ সবুজ/সায়ান ম্যাচ ও স্থির লাল মিসম্যাচ বক্স, NoiseSuppressor/AEC টগল (ডিফল্ট চালু) ও দ্রুত সাইলেন্স সেগমেন্টেশন, শোনা/বলার সময় স্ক্রিন অন রাখা (FLAG_KEEP_SCREEN_ON), পুনরায় এনরোল করার বার্তা, প্রগ্রেস বারসহ অ্যাপের ভেতর APK আপডেটার ও ইনস্টলার এবং SHA-256 যাচাইসহ URL থেকে মডেল ডাউনলোডার।"
+  "changelog_en": "Added three on-device personal memory lists (Likes/Dislikes, Knowledge, Learn Mode) with dedicated search/edit/delete screens, list disambiguation buttons, first-time category confirmation, offline plain-text resource packs with Wikipedia pack builder (CC BY-SA 4.0) and approved news summary entry, per-search-type online toggles with offline/online status line, encrypted external API manager (off by default), emotion keyword hints that ask before saving, and strict honesty/confidence/pack-date rules.",
+  "changelog_bn": "তিনটি ব্যক্তিগত মেমোরি লিস্ট (পছন্দ/অপছন্দ, জ্ঞান, লার্ন মোড) ও আলাদা স্ক্রিন (সার্চ, এডিট, কনফার্মসহ ডিলিট), লিস্ট বাছাইয়ের বোতাম, প্রথমবার সেভের আগে নিশ্চিতকরণ, অফলাইন প্লেইন-টেক্সট রিসোর্স প্যাক ও Wikipedia প্যাক বিল্ডার (CC BY-SA 4.0), অনুমোদিত নিউজ সারসংক্ষেপ সংরক্ষণ, সার্চ-টাইপ অনুযায়ী অনলাইন টগল ও অফলাইন/অনলাইন স্ট্যাটাস লাইন, এনক্রিপ্টেড এক্সটার্নাল API ম্যানেজার (ডিফল্ট বন্ধ), আবেগ কিওয়ার্ড হিন্টে জিজ্ঞাসা করার নিয়ম এবং সততা/নিশ্চয়তা/প্যাকের তারিখ দেখানোর নিয়ম যুক্ত করা হয়েছে।"
 }

@@ -70,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -171,6 +172,14 @@ fun TalkScreen(
     onRetryInAppInstall: () -> Unit = {},
     apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
     onOpenEnrollment: () -> Unit = {},
+    onChooseListPicker: (com.example.data.local.PersonalMemoryListType, String) -> Unit = { _, _ -> },
+    onDismissListPicker: () -> Unit = {},
+    onConfirmFirstTimeListSave: () -> Unit = {},
+    onDismissFirstTimeConfirm: () -> Unit = {},
+    onAcceptEmotionHint: () -> Unit = {},
+    onDismissEmotionHint: () -> Unit = {},
+    onConfirmOnlineNewsSearch: () -> Unit = {},
+    onDismissOnlineNewsConfirm: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -928,6 +937,255 @@ fun TalkScreen(
                             color = EmeraldOk,
                             modifier = Modifier.padding(12.dp)
                         )
+                    }
+                }
+            }
+
+            // v2.22 Online / Offline status line
+            val modeLineRes = when {
+                !uiState.isOnline -> com.example.R.string.str_status_offline_using_packs
+                uiState.onlineSearchPastEventsEnabled || uiState.onlineSearchPersonNewsEnabled || uiState.onlineSearchGeneralEnabled ->
+                    com.example.R.string.str_status_online_search_enabled
+                else -> com.example.R.string.str_status_online_search_off
+            }
+            val modeLineColor = when {
+                !uiState.isOnline -> AmberWarn
+                uiState.onlineSearchPastEventsEnabled || uiState.onlineSearchPersonNewsEnabled || uiState.onlineSearchGeneralEnabled ->
+                    EmeraldOk
+                else -> CyanPulse
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = AppStrings.get(uiState.language, modeLineRes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = modeLineColor,
+                    modifier = Modifier
+                        .glassPanel(
+                            shape = RoundedCornerShape(50),
+                            borderColor = modeLineColor.copy(alpha = 0.45f),
+                            tint = modeLineColor.copy(alpha = 0.10f),
+                            elevation = 4.dp
+                        )
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("online_offline_status_line")
+                )
+            }
+
+            // v2.22 Emotion keyword hint prompt ("এটা কি ধরে রাখবেন?") — never saves without answer
+            uiState.pendingEmotionHint?.let { hint ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .glassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            borderColor = CyanPulse.copy(alpha = 0.65f),
+                            tint = CyanPulse.copy(alpha = 0.12f)
+                        )
+                        .testTag("emotion_hint_prompt_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_emotion_hint_question),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CyanPulse
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_emotion_hint_keyword_note, hint.keyword),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onAcceptEmotionHint,
+                                colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = BgObsidian),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_emotion_hint_keep_button))
+                            }
+                            TextButton(
+                                onClick = onDismissEmotionHint,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_emotion_hint_no_button), color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // v2.22 Personal memory list picker (4 buttons: Like / Dislike / Knowledge / Learn Mode)
+            uiState.pendingListPicker?.let { req ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .glassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            borderColor = EmeraldOk.copy(alpha = 0.65f),
+                            tint = EmeraldOk.copy(alpha = 0.12f)
+                        )
+                        .testTag("list_picker_prompt_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_list_picker_question),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EmeraldOk
+                        )
+                        Text(
+                            text = req.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 2
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onChooseListPicker(com.example.data.local.PersonalMemoryListType.LIKES_DISLIKES, "like") },
+                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldOk, contentColor = BgObsidian),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_list_like_only), maxLines = 1)
+                            }
+                            Button(
+                                onClick = { onChooseListPicker(com.example.data.local.PersonalMemoryListType.LIKES_DISLIKES, "dislike") },
+                                colors = ButtonDefaults.buttonColors(containerColor = RoseAlert, contentColor = BgObsidian),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_list_dislike_only), maxLines = 1)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onChooseListPicker(com.example.data.local.PersonalMemoryListType.KNOWLEDGE, "") },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = BgObsidian),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_list_knowledge), maxLines = 1)
+                            }
+                            Button(
+                                onClick = { onChooseListPicker(com.example.data.local.PersonalMemoryListType.LEARN_MODE, "") },
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberWarn, contentColor = BgObsidian),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_list_learn_mode), maxLines = 1)
+                            }
+                        }
+                        TextButton(onClick = onDismissListPicker, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(AppStrings.get(uiState.language, com.example.R.string.str_dismiss_button), color = TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // v2.22 First-time category confirmation prompt
+            uiState.pendingFirstTimeConfirm?.let { req ->
+                val catName = when (req.listType) {
+                    com.example.data.local.PersonalMemoryListType.LIKES_DISLIKES -> when (req.polarity) {
+                        "like" -> AppStrings.get(uiState.language, com.example.R.string.str_list_like_only)
+                        "dislike" -> AppStrings.get(uiState.language, com.example.R.string.str_list_dislike_only)
+                        else -> AppStrings.get(uiState.language, com.example.R.string.str_list_likes_dislikes)
+                    }
+                    com.example.data.local.PersonalMemoryListType.LEARN_MODE -> AppStrings.get(uiState.language, com.example.R.string.str_list_learn_mode)
+                    else -> AppStrings.get(uiState.language, com.example.R.string.str_list_knowledge)
+                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .glassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            borderColor = AmberWarn.copy(alpha = 0.65f),
+                            tint = AmberWarn.copy(alpha = 0.14f)
+                        )
+                        .testTag("first_time_confirm_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_list_first_time_confirm_title, catName),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AmberWarn
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_list_first_time_confirm_desc, req.text, catName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onConfirmFirstTimeListSave,
+                                colors = ButtonDefaults.buttonColors(containerColor = AmberWarn, contentColor = BgObsidian),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_confirm_save_button))
+                            }
+                            TextButton(onClick = onDismissFirstTimeConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(strings.cancel, color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // v2.22 Ask before online person-news search when no saved entry exists
+            uiState.pendingOnlineNewsConfirm?.let { query ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .glassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            borderColor = CyanPulse.copy(alpha = 0.65f),
+                            tint = CyanPulse.copy(alpha = 0.12f)
+                        )
+                        .testTag("online_news_confirm_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_news_ask_online_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = CyanPulse
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_news_ask_online_desc, query),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onConfirmOnlineNewsSearch,
+                                colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = BgObsidian),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(AppStrings.get(uiState.language, com.example.R.string.str_news_allow_online_button))
+                            }
+                            TextButton(onClick = onDismissOnlineNewsConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(strings.cancel, color = TextSecondary)
+                            }
+                        }
                     }
                 }
             }

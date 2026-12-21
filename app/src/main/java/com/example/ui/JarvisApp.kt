@@ -78,6 +78,9 @@ object JarvisRoutes {
     const val VOICE_ENROLLMENT = "voice_enrollment"
     const val RESOURCE_MANAGER = "resource_manager"
     const val PHONE_CONTROL = "phone_control"
+    const val PERSONAL_LIST = "personal_list/{listType}"
+    fun personalListRoute(listType: com.example.data.local.PersonalMemoryListType): String =
+        "personal_list/${listType.storageKey}"
 }
 
 private data class NavDestinationItem(
@@ -101,6 +104,8 @@ fun JarvisApp(
     val apkUpdateState by viewModel.apkUpdateState.collectAsStateWithLifecycle()
     val customModelDownloadState by viewModel.customModelDownloadState.collectAsStateWithLifecycle()
     val savedCustomModels by viewModel.savedCustomModels.collectAsStateWithLifecycle()
+    val offlinePacks by viewModel.offlinePacks.collectAsStateWithLifecycle()
+    val wikiBuildState by viewModel.wikiBuildState.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(uiState.language)
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -333,6 +338,14 @@ fun JarvisApp(
                                     viewModel.refreshVoiceprintStatus()
                                     navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
                                 },
+                                onChooseListPicker = viewModel::chooseListFromPicker,
+                                onDismissListPicker = viewModel::dismissListPicker,
+                                onConfirmFirstTimeListSave = viewModel::confirmFirstTimeListSave,
+                                onDismissFirstTimeConfirm = viewModel::dismissFirstTimeConfirm,
+                                onAcceptEmotionHint = viewModel::acceptEmotionHintAndPickList,
+                                onDismissEmotionHint = viewModel::dismissEmotionHint,
+                                onConfirmOnlineNewsSearch = viewModel::confirmOnlineNewsSearch,
+                                onDismissOnlineNewsConfirm = viewModel::dismissOnlineNewsConfirm,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -343,7 +356,25 @@ fun JarvisApp(
                                 onAddNote = viewModel::addMemoryNote,
                                 onUpdateNote = viewModel::updateMemoryNote,
                                 onDeleteNote = viewModel::deleteMemoryNote,
-                                onClearChatHistory = viewModel::clearChatHistory
+                                onClearChatHistory = viewModel::clearChatHistory,
+                                onOpenPersonalList = { listType ->
+                                    navController.navigate(JarvisRoutes.personalListRoute(listType))
+                                }
+                            )
+                        }
+                        composable(JarvisRoutes.PERSONAL_LIST) { entry ->
+                            val rawType = entry.arguments?.getString("listType")
+                            val listType = com.example.data.local.PersonalMemoryListType.fromKey(rawType)
+                            com.example.ui.screens.PersonalMemoryListScreen(
+                                listType = listType,
+                                language = uiState.language,
+                                items = uiState.personalMemoryItems,
+                                onAddItem = { text, type, pol, link ->
+                                    viewModel.addPersonalMemoryItem(text, type, pol, link, source = "typed")
+                                },
+                                onUpdateItem = viewModel::updatePersonalMemoryItem,
+                                onDeleteItem = viewModel::deletePersonalMemoryItem,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(JarvisRoutes.GUIDE) {
@@ -405,6 +436,20 @@ fun JarvisApp(
                                 apkUpdateState = apkUpdateState,
                                 onDownloadCustomModel = viewModel::downloadCustomModel,
                                 customModelDownloadState = customModelDownloadState,
+                                offlinePacks = offlinePacks,
+                                wikiBuildState = wikiBuildState,
+                                onToggleOnlinePastEvents = viewModel::setOnlineSearchPastEventsEnabled,
+                                onToggleOnlinePersonNews = viewModel::setOnlineSearchPersonNewsEnabled,
+                                onToggleOnlineGeneral = viewModel::setOnlineSearchGeneralEnabled,
+                                onImportOfflinePackUri = viewModel::importOfflinePackUri,
+                                onDownloadOfflinePackUrl = viewModel::downloadOfflinePackUrl,
+                                onDeleteOfflinePack = viewModel::deleteOfflinePack,
+                                onBuildWikipediaPack = viewModel::buildWikipediaPack,
+                                onCancelWikipediaPackBuild = viewModel::cancelWikipediaPackBuild,
+                                onAddApprovedNewsSummary = viewModel::addApprovedNewsSummary,
+                                onAddExternalApi = viewModel::addExternalApi,
+                                onToggleExternalApiEnabled = viewModel::toggleExternalApiEnabled,
+                                onDeleteExternalApi = viewModel::deleteExternalApi,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )

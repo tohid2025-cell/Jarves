@@ -28,6 +28,12 @@ class ExampleUnitTest {
         override suspend fun getRecentMessages(limit: Int): List<ChatMessageEntity> = emptyList()
         override suspend fun insertMessage(message: ChatMessageEntity): Long = 1L
         override suspend fun clearAllMessages() {}
+        override fun observeAllPersonalMemoryItems(): Flow<List<com.example.data.local.PersonalMemoryEntity>> = flowOf(emptyList())
+        override suspend fun getPersonalMemoryByList(listName: String): List<com.example.data.local.PersonalMemoryEntity> = emptyList()
+        override suspend fun getAllPersonalMemorySnapshot(): List<com.example.data.local.PersonalMemoryEntity> = emptyList()
+        override suspend fun insertPersonalMemoryItem(item: com.example.data.local.PersonalMemoryEntity): Long = 1L
+        override suspend fun updatePersonalMemoryItem(item: com.example.data.local.PersonalMemoryEntity) {}
+        override suspend fun deletePersonalMemoryItemById(id: Long) {}
     }
 
     @Test
@@ -698,6 +704,17 @@ class ExampleUnitTest {
             assertTrue(String.format(s.getValue("str_custom_model_downloading_unknown"), "model.onnx", 12.0f).isNotBlank())
             assertTrue(String.format(s.getValue("str_custom_model_saved_status"), "model.onnx", 24.0f).isNotBlank())
             assertTrue(String.format(s.getValue("str_custom_model_download_failed"), "HTTP 404").isNotBlank())
+            assertTrue(String.format(s.getValue("str_list_first_time_confirm_title"), "Knowledge").isNotBlank())
+            assertTrue(String.format(s.getValue("str_list_first_time_confirm_desc"), "Tea", "Like").isNotBlank())
+            assertTrue(String.format(s.getValue("str_list_saved_confirmation"), "Knowledge").isNotBlank())
+            assertTrue(String.format(s.getValue("str_emotion_hint_keyword_note"), "খুশি").isNotBlank())
+            assertTrue(String.format(s.getValue("str_news_ask_online_desc"), "Test").isNotBlank())
+            assertTrue(String.format(s.getValue("str_recall_source_line"), "Wiki", "2026-01-01", "High").isNotBlank())
+            assertTrue(String.format(s.getValue("str_recall_old_pack_warning"), "2020-01-01").isNotBlank())
+            assertTrue(String.format(s.getValue("str_honesty_cant_do_prefix"), "offline").isNotBlank())
+            assertTrue(String.format(s.getValue("str_pack_meta_format"), 5, "2026-01-01", "CC BY-SA 4.0").isNotBlank())
+            assertTrue(String.format(s.getValue("str_wiki_progress_format"), 1, 3, "Rajbari").isNotBlank())
+            assertTrue(String.format(s.getValue("str_external_api_off_or_missing"), "Weather API").isNotBlank())
         }
     }
 
@@ -705,20 +722,65 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 32,
-              "versionName": "2.21",
+              "versionCode": 33,
+              "versionName": "2.22",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Glass UI & in-app update",
-              "changelog_bn": "গ্লাস ইউআই ও ইন-অ্যাপ আপডেট"
+              "changelog_en": "Personal lists & offline packs",
+              "changelog_bn": "ব্যক্তিগত লিস্ট ও অফলাইন প্যাক"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(32, parsed!!.versionCode)
-        assertEquals("2.21", parsed.versionName)
+        assertEquals(33, parsed!!.versionCode)
+        assertEquals("2.22", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Glass UI & in-app update", parsed.changelogEn)
-        assertEquals("গ্লাস ইউআই ও ইন-অ্যাপ আপডেট", parsed.changelogBn)
+        assertEquals("Personal lists & offline packs", parsed.changelogEn)
+        assertEquals("ব্যক্তিগত লিস্ট ও অফলাইন প্যাক", parsed.changelogBn)
+    }
+
+    @Test
+    fun recallEmotionHintsAndMemoryIntentsFollowV222Rules() {
+        val rh = com.example.domain.JarvisRecallAndHints
+        // Emotion keyword hints
+        assertEquals("ভালো লাগছে", rh.detectEmotionHint("আজ আমার খুব ভালো লাগছে")?.keyword)
+        assertEquals("মন খারাপ", rh.detectEmotionHint("আমার মন খারাপ লাগছে")?.keyword)
+        assertEquals("রাগ", rh.detectEmotionHint("আমার খুব রাগ হচ্ছে")?.keyword)
+        assertEquals("ভয়", rh.detectEmotionHint("একটু ভয় পাচ্ছি")?.keyword)
+        assertEquals("দারুণ", rh.detectEmotionHint("দারুণ খবর!")?.keyword)
+        assertNull(rh.detectEmotionHint("রাজবাড়ী জেলা সম্পর্কে বলো"))
+
+        // Ambiguous phrases must NOT guess a list (suggestedList == null)
+        val likeIntent = rh.detectMemoryListIntent("এটা পছন্দ")
+        org.junit.Assert.assertNotNull(likeIntent)
+        assertNull(likeIntent!!.suggestedList)
+        val learnIntent = rh.detectMemoryListIntent("এটা শেখো")
+        org.junit.Assert.assertNotNull(learnIntent)
+        assertNull(learnIntent!!.suggestedList)
+
+        // Recall classification
+        assertEquals(
+            com.example.domain.RecallQueryKind.PAST_EVENT,
+            rh.classifyRecallQuery("2012 সালে রাজবাড়িতে কী হয়েছিল")
+        )
+        assertEquals(
+            com.example.domain.RecallQueryKind.PERSON_NEWS,
+            rh.classifyRecallQuery("এই ব্যক্তির কোনো নিউজ ভাইরাল হয়েছিল কি না")
+        )
+
+        // Honesty & pack age
+        assertTrue(rh.formatCantDoReply(AppLanguage.BENGALI, "কারণ").startsWith("স্যার, আমি এই কারণে রাখতে পারিনি"))
+        assertTrue(rh.isPackOlderThanDays("2020-01-01", maxDays = 180))
+        assertFalse(rh.isPackOlderThanDays(com.example.data.resources.OfflineTextPackManager.todayIso(), maxDays = 180))
+        assertEquals(com.example.domain.ConfidenceLevel.HIGH, rh.scoreToConfidence(0.8f))
+    }
+
+    @Test
+    fun offlineTextPackHelpersSanitizePathsAndUrls() {
+        val pm = com.example.data.resources.OfflineTextPackManager
+        assertEquals("rajbari-2012.json", pm.sanitizePackFileName("../evil/rajbari-2012.json"))
+        assertEquals("pack.json", pm.sanitizePackFileName("..."))
+        assertTrue(pm.isValidHttpUrl("https://bn.wikipedia.org/wiki/Rajbari"))
+        assertFalse(pm.isValidHttpUrl("javascript:alert(1)"))
     }
 
     @Test
