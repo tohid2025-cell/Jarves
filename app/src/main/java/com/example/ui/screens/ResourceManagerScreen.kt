@@ -206,7 +206,7 @@ fun ResourceManagerScreen(
                         modifier = Modifier.testTag("resource_free_storage_text")
                     )
                     Text(
-                        text = "Network: $networkDesc",
+                        text = String.format(strings.networkLabelPrefix, networkDesc),
                         style = MaterialTheme.typography.labelLarge,
                         color = when (transportType) {
                             NetworkTransportType.OFFLINE -> RoseAlert

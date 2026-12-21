@@ -140,6 +140,7 @@ fun TalkScreen(
     onStopSpeaking: () -> Unit,
     onSendText: (String, String?) -> Unit,
     onSelectProvider: (AiProvider) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onSelectCatalogModel: (CatalogModel) -> Unit,
     onSaveApiKeyForSlot: (String, String) -> Unit,
     onSelectVoice: (JarvisVoice) -> Unit,
@@ -355,7 +356,7 @@ fun TalkScreen(
                     ) {
                         Icon(
                             imageVector = JarvisIcons.AutoAwesome,
-                            contentDescription = "Jarvis logo",
+                            contentDescription = strings.jarvisLogoDesc,
                             tint = BgObsidian,
                             modifier = Modifier.size(20.dp)
                         )
@@ -458,18 +459,37 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = SurfaceCard.copy(alpha = 0.62f),
+                        color = SurfaceCard.copy(alpha = 0.78f),
                         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onOpenSettings)
+                        modifier = Modifier.testTag("home_lang_switch")
                     ) {
-                        Text(
-                            text = if (uiState.language == AppLanguage.BENGALI) "বাং" else "EN",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SkyAccent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            listOf(
+                                AppLanguage.ENGLISH to strings.langSwitchEn,
+                                AppLanguage.BENGALI to strings.langSwitchBn
+                            ).forEach { (lang, label) ->
+                                val selected = uiState.language == lang
+                                Surface(
+                                    onClick = { onSelectLanguage(lang) },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) CyanPulse else Color.Transparent,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("home_lang_${lang.code}")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) BgObsidian else SkyAccent,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -503,7 +523,7 @@ fun TalkScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "50 Models",
+                            text = strings.quickModelsChip,
                             style = MaterialTheme.typography.labelLarge,
                             color = CyanPulse
                         )
@@ -922,7 +942,7 @@ fun TalkScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Update")
+                                Text(strings.updateActionShort)
                             }
                         }
                     }

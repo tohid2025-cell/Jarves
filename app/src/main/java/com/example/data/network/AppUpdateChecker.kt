@@ -13,7 +13,9 @@ sealed class UpdateCheckResult {
         val latestVersionName: String,
         val latestVersionCode: Int?,
         val downloadUrl: String,
-        val sourceLabel: String
+        val sourceLabel: String,
+        val changelogEn: String = "",
+        val changelogBn: String = ""
     ) : UpdateCheckResult()
 
     data class UpToDate(
@@ -23,6 +25,15 @@ sealed class UpdateCheckResult {
 
     data class Error(val message: String) : UpdateCheckResult()
 }
+
+data class RemoteVersionManifest(
+    val versionCode: Int,
+    val versionName: String,
+    val apkPath: String,
+    val apkUrl: String?,
+    val changelogEn: String,
+    val changelogBn: String
+)
 
 class AppUpdateChecker(context: Context? = null) {
 
@@ -48,6 +59,28 @@ class AppUpdateChecker(context: Context? = null) {
         try {
             // 1. Direct raw CDN check first (avoids GitHub REST API 60/hr IP rate limits)
             for (branch in listOf("main", "master")) {
+                val manifestJson = fetchDirectRawFile(ownerRepo, branch, VERSION_JSON_PATH)
+                val manifest = manifestJson?.let { parseVersionJson(it) }
+                if (manifest != null) {
+                    val apkDownloadUrl = manifest.apkUrl?.takeIf { it.isNotBlank() }
+                        ?: "https://raw.githubusercontent.com/$ownerRepo/$branch/${manifest.apkPath.trimStart('/')}"
+                    return@withContext if (manifest.versionCode > currentVersionCode) {
+                        UpdateCheckResult.UpdateAvailable(
+                            latestVersionName = manifest.versionName,
+                            latestVersionCode = manifest.versionCode,
+                            downloadUrl = apkDownloadUrl,
+                            sourceLabel = "GitHub ($branch)",
+                            changelogEn = manifest.changelogEn,
+                            changelogBn = manifest.changelogBn
+                        )
+                    } else {
+                        UpdateCheckResult.UpToDate(
+                            currentVersionName = currentVersionName,
+                            repoUrl = "https://github.com/$ownerRepo"
+                        )
+                    }
+                }
+
                 val directGradle = fetchDirectRawFile(ownerRepo, branch, "app/build.gradle.kts")
                 if (directGradle != null) {
                     val remoteVersion = parseRemoteVersion(directGradle)
@@ -86,6 +119,33 @@ class AppUpdateChecker(context: Context? = null) {
 
             val isPrivate = repoInfo.optBoolean("private", false)
             val defaultBranch = repoInfo.optString("default_branch").takeIf { it.isNotBlank() } ?: "main"
+
+            val apiManifest = fetchRawFileViaApi(ownerRepo, VERSION_JSON_PATH, defaultBranch, token)
+                ?.let { parseVersionJson(it) }
+            if (apiManifest != null) {
+                val apkDownloadUrl = apiManifest.apkUrl?.takeIf { it.isNotBlank() }
+                    ?: if (!isPrivate) {
+                        "https://raw.githubusercontent.com/$ownerRepo/$defaultBranch/${apiManifest.apkPath.trimStart('/')}"
+                    } else {
+                        "https://github.com/$ownerRepo/blob/$defaultBranch/${apiManifest.apkPath.trimStart('/')}?raw=true"
+                    }
+                return@withContext if (apiManifest.versionCode > currentVersionCode) {
+                    UpdateCheckResult.UpdateAvailable(
+                        latestVersionName = apiManifest.versionName,
+                        latestVersionCode = apiManifest.versionCode,
+                        downloadUrl = apkDownloadUrl,
+                        sourceLabel = "GitHub ($defaultBranch)",
+                        changelogEn = apiManifest.changelogEn,
+                        changelogBn = apiManifest.changelogBn
+                    )
+                } else {
+                    UpdateCheckResult.UpToDate(
+                        currentVersionName = currentVersionName,
+                        repoUrl = "https://github.com/$ownerRepo"
+                    )
+                }
+            }
+
             val gradleText = fetchRawFileViaApi(ownerRepo, "app/build.gradle.kts", defaultBranch, token)
                 ?: return@withContext UpdateCheckResult.Error(
                     "Could not read update info from '$ownerRepo'."
@@ -245,6 +305,43 @@ class AppUpdateChecker(context: Context? = null) {
 
     companion object {
         const val DEFAULT_REPO = "tohid2025-cell/Jarves"
+        const val VERSION_JSON_PATH = "config/version.json"
+
+        fun parseVersionJson(jsonText: String): RemoteVersionManifest? {
+            if (jsonText.isBlank()) return null
+            val trimmed = jsonText.trim()
+            if (!trimmed.startsWith("{")) return null
+
+            val code = extractJsonInt(trimmed, "versionCode") ?: return null
+            val name = extractJsonString(trimmed, "versionName")?.takeIf { it.isNotBlank() } ?: "latest"
+            val apkPath = extractJsonString(trimmed, "apk_path")?.takeIf { it.isNotBlank() } ?: "apk/Jarvis.apk"
+            val apkUrl = extractJsonString(trimmed, "apk_url")?.takeIf { it.isNotBlank() }
+            val changelogEn = extractJsonString(trimmed, "changelog_en").orEmpty()
+            val changelogBn = extractJsonString(trimmed, "changelog_bn").orEmpty()
+            return RemoteVersionManifest(
+                versionCode = code,
+                versionName = name,
+                apkPath = apkPath,
+                apkUrl = apkUrl,
+                changelogEn = changelogEn,
+                changelogBn = changelogBn
+            )
+        }
+
+        private fun extractJsonInt(json: String, key: String): Int? {
+            val regex = Regex(""""${Regex.escape(key)}"\s*:\s*(\d+)""")
+            return regex.find(json)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
+
+        private fun extractJsonString(json: String, key: String): String? {
+            val regex = Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            val raw = regex.find(json)?.groupValues?.getOrNull(1) ?: return null
+            return raw
+                .replace("\\n", "\n")
+                .replace("\\t", "\t")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+        }
 
         fun parseGithubOwnerRepo(input: String): String? {
             val cleaned = input.trim()

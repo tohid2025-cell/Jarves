@@ -621,48 +621,95 @@ class ExampleUnitTest {
         assertEquals(candidates[1], parser.parseDisambiguationChoice("২ নম্বর", candidates))
     }
 
+    private fun loadStringXmlMap(relativePath: String): Map<String, String> {
+        val candidates = listOf(
+            java.io.File(relativePath),
+            java.io.File("..", relativePath)
+        )
+        val xmlFile = candidates.firstOrNull { it.exists() }
+            ?: error("Could not find $relativePath from ${java.io.File(".").absolutePath}")
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            .newDocumentBuilder()
+            .parse(xmlFile)
+        val nodes = doc.getElementsByTagName("string")
+        val map = mutableMapOf<String, String>()
+        for (i in 0 until nodes.length) {
+            val el = nodes.item(i) as org.w3c.dom.Element
+            val name = el.getAttribute("name")
+            map[name] = el.textContent ?: ""
+        }
+        return map
+    }
+
     @Test
     fun appStringsFormatTemplatesDoNotThrow() {
-        listOf(AppLanguage.ENGLISH, AppLanguage.BENGALI).forEach { lang ->
-            val s = com.example.i18n.AppStrings.forLanguage(lang)
-            assertTrue(String.format(s.getOfficialApiKey, "Gemini").isNotBlank())
-            assertTrue(String.format(s.currentVersionLabel, "2.17", 28).isNotBlank())
-            assertTrue(String.format(s.updateAvailableTitle, "2.18").isNotBlank())
-            assertTrue(String.format(s.upToDateTitle, "2.17").isNotBlank())
-            assertTrue(String.format(s.chatCacheCountLabel, 5).isNotBlank())
-            assertTrue(String.format(s.memoryCountLabel, 3).isNotBlank())
-            assertTrue(String.format(s.voiceprintEnrolledBadge, 10).isNotBlank())
-            assertTrue(String.format(s.debugScoreLabel, 0.75f, "OK").isNotBlank())
-            assertTrue(String.format(s.enrollmentProgressLabel, 1, 10).isNotBlank())
-            assertTrue(String.format(s.modelSavedInsideAppBadge, "ECAPA", 24.5f).isNotBlank())
-            assertTrue(String.format(s.resourcesSummaryLabel, 2, 30.2f).isNotBlank())
-            assertTrue(String.format(s.resourceInstalledBadge, 24.5f).isNotBlank())
-            assertTrue(String.format(s.resourceAvailableBadge, 24.5f).isNotBlank())
-            assertTrue(String.format(s.testVoiceResultMatched, 0.81f, 0.54f).isNotBlank())
-            assertTrue(String.format(s.testVoiceResultRejected, 0.41f, 0.54f).isNotBlank())
-            assertTrue(String.format(s.enrollmentModelErrorPrefix, "err").isNotBlank())
-            assertTrue(String.format(s.enrollmentMicErrorPrefix, "err").isNotBlank())
-            assertTrue(String.format(s.recognitionMatchedLabel, 0.72f, 0.54f).isNotBlank())
-            assertTrue(String.format(s.recognitionRejectedLabel, 0.35f, 0.54f).isNotBlank())
-            assertTrue(String.format(s.recognitionWaitingLabel, 0.54f).isNotBlank())
-            assertTrue(String.format(s.enrollmentStyleCuePrefix, "Normal").isNotBlank())
-            assertTrue(String.format(s.enrollmentSpeechTimerLabel, 3.2f, 4).isNotBlank())
-            assertTrue(String.format(s.enrollmentSpeakAgainShort, 1.4f).isNotBlank())
-            assertTrue(String.format(s.enrollmentSavedCountBanner, 10).isNotBlank())
-            assertTrue(String.format(s.testVoiceResultDetailedMatched, 0.75f, 0.54f, 0.21f).isNotBlank())
-            assertTrue(String.format(s.testVoiceResultDetailedRejected, 0.40f, 0.54f, 0.14f).isNotBlank())
-            assertTrue(String.format(s.resourceFreeStorageLabel, 4.5f, 4608f).isNotBlank())
-            assertTrue(String.format(s.resourceStatusPartialResume, 10.0f, 24.5f).isNotBlank())
-            assertTrue(String.format(s.resourceEtaSeconds, 12).isNotBlank())
-            assertTrue(String.format(s.resourceEtaMinutes, 1, 20).isNotBlank())
-            assertTrue(String.format(s.resourceLowStorageError, 50.0f, 20.0f).isNotBlank())
-            assertTrue(String.format(s.resourceDataWarningCellular, "Model", 24.5f, 500f).isNotBlank())
-            assertTrue(String.format(s.resourceDataWarningEthernet, "Model", 24.5f, 500f).isNotBlank())
-            assertTrue(String.format(s.resourceDataWarningWifi, "Model", 24.5f, 500f).isNotBlank())
-            assertTrue(String.format(s.missingResourcePromptFormat, "Model").isNotBlank())
-            assertTrue(String.format(s.heardPrefix, "হেই জারভিস").isNotBlank())
-            assertTrue(String.format(s.adaptationCountLabel, 2).isNotBlank())
+        val en = loadStringXmlMap("src/main/res/values/strings.xml")
+        val bn = loadStringXmlMap("src/main/res/values-bn/strings.xml")
+
+        assertEquals("English and Bangla string keys must match", en.keys, bn.keys)
+        assertTrue(en.size >= 300)
+
+        listOf(en, bn).forEach { s ->
+            assertTrue(String.format(s.getValue("str_get_official_api_key"), "Gemini").isNotBlank())
+            assertTrue(String.format(s.getValue("str_current_version_label"), "2.20", 31).isNotBlank())
+            assertTrue(String.format(s.getValue("str_update_available_title"), "2.21").isNotBlank())
+            assertTrue(String.format(s.getValue("str_up_to_date_title"), "2.20").isNotBlank())
+            assertTrue(String.format(s.getValue("str_changelog_title"), "2.21").isNotBlank())
+            assertTrue(String.format(s.getValue("str_network_label_prefix"), "Wi-Fi").isNotBlank())
+            assertTrue(String.format(s.getValue("str_chat_cache_count_label"), 5).isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_count_label"), 3).isNotBlank())
+            assertTrue(String.format(s.getValue("str_voiceprint_enrolled_badge"), 10).isNotBlank())
+            assertTrue(String.format(s.getValue("str_debug_score_label"), 0.75f, "OK").isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_progress_label"), 1, 10).isNotBlank())
+            assertTrue(String.format(s.getValue("str_model_saved_inside_app_badge"), "ECAPA", 24.5f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resources_summary_label"), 2, 30.2f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_installed_badge"), 24.5f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_available_badge"), 24.5f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_test_voice_result_matched"), 0.81f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_test_voice_result_rejected"), 0.41f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_model_error_prefix"), "err").isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_mic_error_prefix"), "err").isNotBlank())
+            assertTrue(String.format(s.getValue("str_recognition_matched_label"), 0.72f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_recognition_rejected_label"), 0.35f, 0.54f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_recognition_waiting_label"), 0.54f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_style_cue_prefix"), "Normal").isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_speech_timer_label"), 3.2f, 4).isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_speak_again_short"), 1.4f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_enrollment_saved_count_banner"), 10).isNotBlank())
+            assertTrue(String.format(s.getValue("str_test_voice_result_detailed_matched"), 0.75f, 0.54f, 0.21f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_test_voice_result_detailed_rejected"), 0.40f, 0.54f, 0.14f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_free_storage_label"), 4.5f, 4608f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_status_partial_resume"), 10.0f, 24.5f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_eta_seconds"), 12).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_eta_minutes"), 1, 20).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_low_storage_error"), 50.0f, 20.0f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_data_warning_cellular"), "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_data_warning_ethernet"), "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_resource_data_warning_wifi"), "Model", 24.5f, 500f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_missing_resource_prompt_format"), "Model").isNotBlank())
+            assertTrue(String.format(s.getValue("str_heard_prefix"), "হেই জারভিস").isNotBlank())
+            assertTrue(String.format(s.getValue("str_adaptation_count_label"), 2).isNotBlank())
         }
+    }
+
+    @Test
+    fun parseVersionJsonReadsBilingualChangelog() {
+        val sample = """
+            {
+              "versionCode": 31,
+              "versionName": "2.20",
+              "apk_path": "apk/Jarvis.apk",
+              "changelog_en": "Bilingual update",
+              "changelog_bn": "দ্বিভাষিক আপডেট"
+            }
+        """.trimIndent()
+        val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
+        org.junit.Assert.assertNotNull(parsed)
+        assertEquals(31, parsed!!.versionCode)
+        assertEquals("2.20", parsed.versionName)
+        assertEquals("apk/Jarvis.apk", parsed.apkPath)
+        assertEquals("Bilingual update", parsed.changelogEn)
+        assertEquals("দ্বিভাষিক আপডেট", parsed.changelogBn)
     }
 
     @Test

@@ -85,6 +85,10 @@ fun JarvisApp(
     viewModel: JarvisViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    remember(context) {
+        AppStrings.init(context)
+        true
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(uiState.language)
     val navController = rememberNavController()
@@ -260,6 +264,7 @@ fun JarvisApp(
                                     viewModel.sendMessage(txt, fromVoice = false, imageBase64 = imgB64)
                                 },
                                 onSelectProvider = viewModel::selectProvider,
+                                onSelectLanguage = viewModel::setLanguage,
                                 onSelectCatalogModel = viewModel::selectCatalogModel,
                                 onSaveApiKeyForSlot = viewModel::saveApiKeyForSlot,
                                 onSelectVoice = viewModel::setSelectedVoice,

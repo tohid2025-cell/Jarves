@@ -213,14 +213,17 @@ fun SettingsScreen(
                 color = TextPrimary
             )
 
-            // 1. Language Selector
+            // 1. Language Selector (EN | বাং)
             SettingsSectionCard(title = strings.languageSection) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_lang_switch"),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AppLanguage.entries.forEach { lang ->
                         val selected = lang == uiState.language
+                        val shortLabel = if (lang == AppLanguage.BENGALI) strings.langSwitchBn else strings.langSwitchEn
                         Surface(
                             onClick = { onSelectLanguage(lang) },
                             shape = RoundedCornerShape(14.dp),
@@ -236,7 +239,7 @@ fun SettingsScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = lang.displayName,
+                                    text = "$shortLabel • ${lang.displayName}",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (selected) CyanPulse else TextPrimary
                                 )
@@ -1611,6 +1614,43 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = EmeraldOk
                                 )
+                                if (updateState.changelogEn.isNotBlank() || updateState.changelogBn.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SurfaceElevated.copy(alpha = 0.7f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("update_changelog_box")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = String.format(
+                                                    strings.changelogTitle,
+                                                    updateState.latestVersionName
+                                                ),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = CyanPulse
+                                            )
+                                            if (updateState.changelogEn.isNotBlank()) {
+                                                Text(
+                                                    text = "${strings.changelogEnLabel}: ${updateState.changelogEn}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextPrimary
+                                                )
+                                            }
+                                            if (updateState.changelogBn.isNotBlank()) {
+                                                Text(
+                                                    text = "${strings.changelogBnLabel}: ${updateState.changelogBn}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 Button(
                                     onClick = { openExternalUrl(context, updateState.downloadUrl) },
                                     colors = ButtonDefaults.buttonColors(
@@ -1675,7 +1715,7 @@ fun SettingsScreen(
             SettingsSectionCard(title = strings.diagnosticsSection) {
                 if (uiState.networkLabel.isNotBlank()) {
                     Text(
-                        text = "Network: ${uiState.networkLabel}",
+                        text = String.format(strings.networkLabelPrefix, uiState.networkLabel),
                         style = MaterialTheme.typography.labelMedium,
                         color = CyanPulse
                     )

@@ -397,6 +397,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        AppStrings.init(getApplication())
         ScreenFrameBus.onFrameCaptured = { bytes ->
             liveVoiceController.sendImageFrame(bytes)
         }
