@@ -19,14 +19,19 @@ import com.example.data.local.PhoneControlPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
+import com.example.data.network.ApkUpdateUiState
 import com.example.data.network.AppUpdateChecker
 import com.example.data.network.EthernetAwareHttpFactory
+import com.example.data.network.InAppApkUpdater
 import com.example.data.network.UpdateCheckResult
 import com.example.data.resources.AppResourceManager
 import com.example.data.resources.ChecksumMismatchException
+import com.example.data.resources.CustomModelDownloadState
+import com.example.data.resources.CustomModelDownloader
 import com.example.data.resources.InsufficientStorageException
 import com.example.data.resources.ResourceCenterSnapshot
 import com.example.data.resources.ResourcePackUiItem
+import com.example.data.resources.SavedCustomModel
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
@@ -113,9 +118,14 @@ data class JarvisUiState(
     val lastRecognitionEvent: String = "",
     val lastHeardPhrase: String = "",
     val lastHeardMatched: Boolean? = null,
+    val lastHeardScore: Float? = null,
     val isStrangerRejected: Boolean = false,
     val strangerRejectedSeq: Int = 0,
     val isLiveSpeaking: Boolean = false,
+    val noiseSuppressionEnabled: Boolean = true,
+    val lastEnrolledVersionCode: Int = 0,
+    val customModelUrl: String = "",
+    val customModelSha256: String = "",
     val phoneControl: PhoneControlPreferences = PhoneControlPreferences(),
     val isAccessibilityLockEnabled: Boolean = false,
     val pendingDisambiguationContacts: List<ContactEntry> = emptyList()
@@ -154,9 +164,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val keyVault = SecureKeyVault(application)
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
+    private val apkUpdater = InAppApkUpdater(application)
     private val speakerVerifier = SpeakerVerificationCoordinator(application)
     private val resourceManager = AppResourceManager(application, speakerVerifier)
+    private val customModelDownloader = CustomModelDownloader(application)
     private val phoneActionExecutor = PhoneActionExecutor(application)
+
+    val apkUpdateState: StateFlow<ApkUpdateUiState> = apkUpdater.state
+    val customModelDownloadState: StateFlow<CustomModelDownloadState> = customModelDownloader.downloadState
+    val savedCustomModels: StateFlow<List<SavedCustomModel>> = customModelDownloader.savedModels
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var activeSendJob: Job? = null
     private var voiceStartupWatchdogJob: Job? = null
@@ -200,6 +216,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val lastRecognitionEvent: String = "",
         val lastHeardPhrase: String = "",
         val lastHeardMatched: Boolean? = null,
+        val lastHeardScore: Float? = null,
         val isStrangerRejected: Boolean = false,
         val strangerRejectedSeq: Int = 0,
         val isLiveSpeaking: Boolean = false,
@@ -275,9 +292,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             lastRecognitionEvent = runtime.lastRecognitionEvent,
             lastHeardPhrase = runtime.lastHeardPhrase,
             lastHeardMatched = runtime.lastHeardMatched,
+            lastHeardScore = runtime.lastHeardScore,
             isStrangerRejected = runtime.isStrangerRejected,
             strangerRejectedSeq = runtime.strangerRejectedSeq,
             isLiveSpeaking = runtime.isLiveSpeaking,
+            noiseSuppressionEnabled = prefs.noiseSuppressionEnabled,
+            lastEnrolledVersionCode = prefs.lastEnrolledVersionCode,
+            customModelUrl = prefs.customModelUrl,
+            customModelSha256 = prefs.customModelSha256,
             phoneControl = prefs.phoneControl,
             isAccessibilityLockEnabled = runtime.isAccessibilityLockEnabled,
             pendingDisambiguationContacts = runtime.pendingDisambiguationContacts
@@ -335,7 +357,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onHeardTranscript = { transcript, verifiedAccepted, score, capturedSamples ->
                 lastWakeCapturedSamples = capturedSamples
                 viewModelScope.launch(Dispatchers.Main) {
-                    recordHeardPhrase(transcript, verifiedAccepted)
+                    recordHeardPhrase(transcript, verifiedAccepted, score)
                     if (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
                         PhoneCommandParser.parse(transcript) != null
                     ) {
@@ -425,6 +447,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 prefsRepo.preferencesFlow.collect { prefs ->
                     latestPrefsSnapshot = prefs
+                    wakeWordController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
+                    liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     if (prefs.wakeWordEnabled) {
                         val runtime = runtimeState.value
                         if (!isEnrollmentActive &&
@@ -2226,13 +2250,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun recordHeardPhrase(phrase: String, verifiedAccepted: Boolean?) {
+    private fun recordHeardPhrase(
+        phrase: String,
+        verifiedAccepted: Boolean?,
+        score: Float? = speakerVerifier.state.value.lastSimilarityScore
+    ) {
         val cleaned = phrase.replace('\n', ' ').trim().take(90)
         if (cleaned.isEmpty()) return
         runtimeState.update {
             it.copy(
                 lastHeardPhrase = cleaned,
                 lastHeardMatched = verifiedAccepted,
+                lastHeardScore = score,
                 isStrangerRejected = false
             )
         }
@@ -2244,11 +2273,54 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 isStrangerRejected = true,
                 strangerRejectedSeq = it.strangerRejectedSeq + 1,
-                lastHeardPhrase = "",
-                lastHeardMatched = null,
+                lastHeardMatched = false,
+                lastHeardScore = score,
                 liveStatusDetail = "",
                 lastRecognitionEvent = strings.strangerRejectedWarning
             )
+        }
+    }
+
+    fun setNoiseSuppressionEnabled(enabled: Boolean) {
+        wakeWordController.noiseSuppressionEnabled = enabled
+        liveVoiceController.noiseSuppressionEnabled = enabled
+        viewModelScope.launch {
+            prefsRepo.setNoiseSuppressionEnabled(enabled)
+        }
+    }
+
+    fun startInAppUpdate(downloadUrl: String) {
+        viewModelScope.launch {
+            apkUpdater.downloadAndInstall(downloadUrl)
+        }
+    }
+
+    fun retryInAppInstall() {
+        apkUpdater.retryInstallIfReady()
+    }
+
+    fun openInstallPermissionSettings() {
+        apkUpdater.openInstallPermissionSettings()
+    }
+
+    fun resetInAppUpdate() {
+        apkUpdater.reset()
+    }
+
+    fun downloadCustomModel(url: String, sha256: String) {
+        viewModelScope.launch {
+            prefsRepo.setCustomModelDownloadInput(url, sha256)
+            customModelDownloader.downloadModel(url, sha256)
+        }
+    }
+
+    fun deleteCustomModel(fileName: String) {
+        customModelDownloader.deleteModel(fileName)
+    }
+
+    fun saveCustomModelDraft(url: String, sha256: String) {
+        viewModelScope.launch {
+            prefsRepo.setCustomModelDownloadInput(url, sha256)
         }
     }
 
@@ -2819,6 +2891,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val strings = AppStrings.forLanguage(uiState.value.language)
         speakerVerifier.saveEnrolledEmbeddings(embeddings).fold(
             onSuccess = { saved ->
+                viewModelScope.launch {
+                    prefsRepo.setLastEnrolledVersionCode(BuildConfig.VERSION_CODE)
+                }
                 val banner = String.format(strings.enrollmentSavedCountBanner, saved.phraseCount)
                 runtimeState.update {
                     it.copy(

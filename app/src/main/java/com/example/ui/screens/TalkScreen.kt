@@ -34,11 +34,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +61,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -98,6 +101,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.data.local.ChatMessageEntity
+import com.example.data.network.ApkUpdateUiState
 import com.example.data.network.UpdateCheckResult
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
@@ -115,6 +119,7 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SurfaceCard
@@ -124,6 +129,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletAccent
+import com.example.ui.theme.glassPanel
 import com.example.vision.LiveCameraPreview
 import com.example.vision.ScreenFrameBus
 import com.example.vision.encodeImageUriToJpegBase64
@@ -160,6 +166,11 @@ fun TalkScreen(
     onOpenResourceManager: () -> Unit = {},
     onDismissMissingResource: () -> Unit = {},
     onResumeEnsureWakeWord: () -> Unit = {},
+    onStartInAppUpdate: (String) -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
+    onRetryInAppInstall: () -> Unit = {},
+    apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
+    onOpenEnrollment: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -331,167 +342,181 @@ fun TalkScreen(
                 .widthIn(max = 700.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            // Header row
-            Row(
+            // Header (2 clean rows so 360dp phones never wrap version badge or clip model name)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(top = 10.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(listOf(CyanPulse, CyanDeep, SurfaceCard))
-                            )
-                            .border(1.5.dp, CyanPulse.copy(alpha = 0.8f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = JarvisIcons.AutoAwesome,
-                            contentDescription = strings.jarvisLogoDesc,
-                            tint = BgObsidian,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = strings.appTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = CyanPulse.copy(alpha = 0.16f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    CyanPulse.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.testTag("header_version_badge")
-                            ) {
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CyanPulse,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${uiState.activeProvider.displayName} • ${uiState.activeModel}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CyanPulse,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = {
-                            bookmarkDraft = ""
-                            showBookmarkDialog = true
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = CyanPulse.copy(alpha = 0.14f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("quick_bookmark_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(listOf(CyanPulse, CyanDeep, SurfaceCard))
+                                )
+                                .border(1.5.dp, CyanPulse.copy(alpha = 0.85f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = JarvisIcons.BookmarkAdd,
-                                contentDescription = strings.quickBookmarkTitle,
-                                tint = CyanPulse,
+                                imageVector = JarvisIcons.AutoAwesome,
+                                contentDescription = strings.jarvisLogoDesc,
+                                tint = BgObsidian,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                    }
-
-                    Surface(
-                        onClick = onOpenMemory,
-                        shape = RoundedCornerShape(50),
-                        color = SurfaceCard.copy(alpha = 0.62f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("memory_count_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Text(
+                            text = strings.appTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = CyanPulse.copy(alpha = 0.18f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                CyanPulse.copy(alpha = 0.50f)
+                            ),
+                            modifier = Modifier
+                                .wrapContentWidth()
+                                .testTag("header_version_badge")
                         ) {
-                            Icon(
-                                imageVector = JarvisIcons.Psychology,
-                                contentDescription = strings.navMemory,
-                                tint = VioletAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
                             Text(
-                                text = "${uiState.memoryNotes.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyanPulse,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = SurfaceCard.copy(alpha = 0.78f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier.testTag("home_lang_switch")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                        Surface(
+                            onClick = {
+                                bookmarkDraft = ""
+                                showBookmarkDialog = true
+                            },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("quick_bookmark_button")
                         ) {
-                            listOf(
-                                AppLanguage.ENGLISH to strings.langSwitchEn,
-                                AppLanguage.BENGALI to strings.langSwitchBn
-                            ).forEach { (lang, label) ->
-                                val selected = uiState.language == lang
-                                Surface(
-                                    onClick = { onSelectLanguage(lang) },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) CyanPulse else Color.Transparent,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("home_lang_${lang.code}")
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) BgObsidian else SkyAccent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                            Box(
+                                modifier = Modifier.padding(8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = JarvisIcons.BookmarkAdd,
+                                    contentDescription = strings.quickBookmarkTitle,
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onOpenMemory,
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("memory_count_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = JarvisIcons.Psychology,
+                                    contentDescription = strings.navMemory,
+                                    tint = VioletAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "${uiState.memoryNotes.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                            modifier = Modifier.testTag("home_lang_switch")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                listOf(
+                                    AppLanguage.ENGLISH to strings.langSwitchEn,
+                                    AppLanguage.BENGALI to strings.langSwitchBn
+                                ).forEach { (lang, label) ->
+                                    val selected = uiState.language == lang
+                                    Surface(
+                                        onClick = { onSelectLanguage(lang) },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (selected) CyanPulse else Color.Transparent,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("home_lang_${lang.code}")
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) BgObsidian else SkyAccent,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                // Full provider + model name on its own uncrowded line directly under the title
+                Text(
+                    text = "${uiState.activeProvider.displayName} • ${uiState.activeModel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyanPulse,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 42.dp)
+                        .testTag("header_model_subtitle")
+                )
             }
 
             // Quick Provider, Top 50 Models & Voice Switcher Row
@@ -613,52 +638,58 @@ fun TalkScreen(
                         else -> strings.offlineFallbackBadge
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isLiveEffective) CyanPulse.copy(alpha = 0.12f) else SurfaceCard.copy(alpha = 0.60f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (isLiveEffective) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
-                        ),
+                        onClick = { onToggleLiveVoice(!uiState.useGeminiLive) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Transparent,
+                        border = null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp)
+                            .padding(bottom = 8.dp)
+                            .glassPanel(
+                                shape = RoundedCornerShape(18.dp),
+                                borderColor = if (isLiveEffective) CyanPulse.copy(alpha = 0.65f) else JarvisGlass.BorderLight,
+                                tint = if (isLiveEffective) CyanPulse.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.25f),
+                                elevation = 8.dp
+                            )
+                            .heightIn(min = 58.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .heightIn(min = 58.dp)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(9.dp)
+                                        .size(11.dp)
                                         .clip(CircleShape)
                                         .background(statusDotColor)
                                 )
-                                Text(
-                                    text = strings.liveModeSwitchLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = statusDotColor.copy(alpha = 0.16f)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
+                                    Text(
+                                        text = strings.liveModeSwitchLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = modeBadgeText,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusDotColor,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -676,33 +707,48 @@ fun TalkScreen(
                         }
                     }
 
-                    // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch
+                    // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch (58dp+ glass row)
+                    val toggleHandsFreeAction = { enabled: Boolean ->
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        onToggleWakeWord(enabled, granted) {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.60f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else BorderSubtle
-                        ),
+                        onClick = { toggleHandsFreeAction(!uiState.wakeWordEnabled) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Transparent,
+                        border = null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp)
+                            .padding(bottom = 8.dp)
+                            .glassPanel(
+                                shape = RoundedCornerShape(18.dp),
+                                borderColor = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.65f) else JarvisGlass.BorderLight,
+                                tint = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.25f),
+                                elevation = 8.dp
+                            )
+                            .heightIn(min = 58.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .heightIn(min = 58.dp)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(9.dp)
+                                        .size(11.dp)
                                         .clip(CircleShape)
                                         .background(
                                             when {
@@ -712,36 +758,30 @@ fun TalkScreen(
                                             }
                                         )
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = strings.wakeWordLabel,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (uiState.isWakeWordStandby) {
-                                        Text(
-                                            text = strings.wakeStandbyBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = EmeraldOk,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = if (uiState.isWakeWordStandby) strings.wakeStandbyBadge else strings.handsFreeShortHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (uiState.isWakeWordStandby) EmeraldOk else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                             Switch(
                                 checked = uiState.wakeWordEnabled,
-                                onCheckedChange = { enabled ->
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    onToggleWakeWord(enabled, granted) {
-                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                },
+                                onCheckedChange = toggleHandsFreeAction,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = BgObsidian,
                                     checkedTrackColor = EmeraldOk
@@ -892,57 +932,184 @@ fun TalkScreen(
                 }
             }
 
+            // Re-enrollment prompt banner after v2.21 update (old voiceprint stays active until new one is saved)
+            val needsReEnrollAfterUpdate = uiState.speakerVerification.hasVoiceprint &&
+                uiState.lastEnrolledVersionCode < BuildConfig.VERSION_CODE
+            AnimatedVisibility(visible = needsReEnrollAfterUpdate && !isImeVisible) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .glassPanel(
+                            shape = RoundedCornerShape(16.dp),
+                            borderColor = AmberWarn.copy(alpha = 0.65f),
+                            tint = AmberWarn.copy(alpha = 0.14f),
+                            elevation = 8.dp
+                        )
+                        .testTag("re_enroll_update_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.reEnrollUpdateBannerTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = AmberWarn
+                            )
+                            Text(
+                                text = strings.reEnrollUpdateBannerDesc,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary
+                            )
+                        }
+                        Button(
+                            onClick = onOpenEnrollment,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AmberWarn,
+                                contentColor = BgObsidian
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("home_re_enroll_button")
+                        ) {
+                            Text(strings.reEnrollNowButton, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+
             val availableUpdate = uiState.updateCheckResult as? UpdateCheckResult.UpdateAvailable
             AnimatedVisibility(visible = availableUpdate != null) {
                 availableUpdate?.let { update ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = CyanPulse.copy(alpha = 0.14f)),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        border = null,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
+                            .glassPanel(
+                                shape = RoundedCornerShape(16.dp),
+                                borderColor = CyanPulse.copy(alpha = 0.65f),
+                                tint = CyanPulse.copy(alpha = 0.12f),
+                                elevation = 8.dp
+                            )
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = String.format(strings.updateAvailableTitle, update.latestVersionName),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = CyanPulse,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(
-                                onClick = {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse(update.downloadUrl)
-                                    ).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CyanPulse,
-                                    contentColor = BgObsidian
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("home_update_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = JarvisIcons.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = String.format(strings.updateAvailableTitle, update.latestVersionName),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = CyanPulse,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.updateActionShort)
+                                Button(
+                                    onClick = { onStartInAppUpdate(update.downloadUrl) },
+                                    enabled = apkUpdateState !is ApkUpdateUiState.Downloading,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanPulse,
+                                        contentColor = BgObsidian
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_update_button")
+                                ) {
+                                    Icon(
+                                        imageVector = JarvisIcons.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(strings.updateActionShort)
+                                }
+                            }
+                            when (apkUpdateState) {
+                                is ApkUpdateUiState.Downloading -> {
+                                    val pct = (apkUpdateState.progress * 100).toInt()
+                                    val dlMb = apkUpdateState.downloadedBytes / (1024f * 1024f)
+                                    val totalMb = apkUpdateState.totalBytes / (1024f * 1024f)
+                                    if (apkUpdateState.totalBytes > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { apkUpdateState.progress },
+                                            color = CyanPulse,
+                                            trackColor = Color.White.copy(alpha = 0.16f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = String.format(java.util.Locale.US, strings.updateDownloadingLabel, pct, dlMb, totalMb),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextPrimary
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            color = CyanPulse,
+                                            trackColor = Color.White.copy(alpha = 0.16f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = String.format(java.util.Locale.US, strings.updateDownloadingUnknownLabel, dlMb),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                                is ApkUpdateUiState.NeedsInstallPermission -> {
+                                    Text(
+                                        text = "${strings.updateInstallPermissionTitle}: ${strings.updateInstallPermissionDesc}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AmberWarn
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = onOpenInstallPermissionSettings,
+                                            colors = ButtonDefaults.buttonColors(containerColor = AmberWarn, contentColor = BgObsidian),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(strings.updateGrantPermissionButton)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onRetryInAppInstall,
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(strings.updateInstallNowButton, color = CyanPulse)
+                                        }
+                                    }
+                                }
+                                ApkUpdateUiState.NoInternet -> {
+                                    Text(
+                                        text = strings.updateNoInternetError,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseAlert
+                                    )
+                                }
+                                is ApkUpdateUiState.Failed -> {
+                                    Text(
+                                        text = String.format(strings.updateDownloadFailedError, apkUpdateState.detail),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = RoseAlert
+                                    )
+                                }
+                                else -> Unit
                             }
                         }
                     }
@@ -1257,15 +1424,18 @@ fun TalkScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.60f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.2.dp,
-                            verdictColor.copy(alpha = 0.55f)
-                        ),
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Transparent,
+                        border = null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
+                            .glassPanel(
+                                shape = RoundedCornerShape(20.dp),
+                                borderColor = verdictColor.copy(alpha = 0.62f),
+                                tint = verdictColor.copy(alpha = 0.08f),
+                                elevation = 10.dp
+                            )
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(onClick = onOpenOnlyMyVoiceSettings)
                             .testTag("voice_recognition_monitor_card")
                     ) {
@@ -1356,34 +1526,103 @@ fun TalkScreen(
                                         )
                                     }
 
-                                    if (uiState.isStrangerRejected) {
-                                        Text(
-                                            text = strings.strangerRejectedWarning,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = RoseAlert,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .padding(start = 18.dp)
-                                                .testTag("talk_stranger_rejected_text")
-                                        )
-                                    }
+                                    val displayScore = uiState.lastHeardScore ?: scoreVal
+                                    val isRejectedState = uiState.isStrangerRejected ||
+                                        (sv.enabled && sv.lastAccepted == false && scoreVal != null)
+                                    val isMatchedState = !isRejectedState &&
+                                        (uiState.lastHeardMatched == true ||
+                                            (displayScore != null && displayScore >= 0.35f && sv.lastAccepted != false))
 
-                                    if (uiState.lastHeardPhrase.isNotBlank()) {
-                                        val heardColor = when {
-                                            uiState.isStrangerRejected -> RoseAlert.copy(alpha = 0.88f)
-                                            uiState.lastHeardMatched == true -> EmeraldOk
-                                            else -> TextSecondary.copy(alpha = 0.85f)
-                                        }
-                                        Text(
-                                            text = String.format(strings.heardPrefix, uiState.lastHeardPhrase),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = heardColor,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                    // Steady high-contrast red box when voice does NOT match (no flashing, stays visible until next valid voice)
+                                    if (isRejectedState) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = RoseAlert.copy(alpha = 0.24f),
+                                            border = androidx.compose.foundation.BorderStroke(1.5.dp, RoseAlert),
                                             modifier = Modifier
-                                                .padding(start = 18.dp)
-                                                .testTag("talk_heard_phrase_text")
-                                        )
+                                                .fillMaxWidth()
+                                                .testTag("talk_stranger_rejected_box")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = strings.voiceMismatchHeader,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = Color(0xFFFFB3C1),
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("talk_stranger_rejected_text")
+                                                    )
+                                                    if (displayScore != null) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = RoseAlert.copy(alpha = 0.32f)
+                                                        ) {
+                                                            Text(
+                                                                text = String.format(java.util.Locale.US, strings.voiceScoreBadge, displayScore),
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = TextPrimary,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (uiState.lastHeardPhrase.isNotBlank()) {
+                                                    Text(
+                                                        text = String.format(strings.heardPrefix, uiState.lastHeardPhrase),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = TextPrimary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.testTag("talk_heard_mismatch_phrase")
+                                                    )
+                                                }
+                                                Text(
+                                                    text = strings.strangerRejectedWarning,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFFFFD6DE)
+                                                )
+                                            }
+                                        }
+                                    } else if (uiState.lastHeardPhrase.isNotBlank()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = String.format(strings.heardPrefix, uiState.lastHeardPhrase),
+                                                style = if (isMatchedState) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isMatchedState) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isMatchedState) EmeraldOk else CyanPulse,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("talk_heard_matched_phrase")
+                                            )
+                                            if (displayScore != null) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = (if (isMatchedState) EmeraldOk else CyanPulse).copy(alpha = 0.22f)
+                                                ) {
+                                                    Text(
+                                                        text = String.format(java.util.Locale.US, strings.voiceScoreBadge, displayScore),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isMatchedState) EmeraldOk else CyanPulse,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1485,18 +1724,37 @@ fun TalkScreen(
                                     }
                                 }
                             )
-                            Text(
-                                text = statusLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = when {
-                                    uiState.isStrangerRejected -> RoseAlert
-                                    uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk
-                                    uiState.voiceState == VoiceSessionState.IDLE -> TextSecondary
-                                    else -> CyanPulse
-                                },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .glassPanel(
+                                        shape = RoundedCornerShape(50),
+                                        borderColor = when {
+                                            uiState.isStrangerRejected -> RoseAlert.copy(alpha = 0.65f)
+                                            uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk.copy(alpha = 0.50f)
+                                            else -> JarvisGlass.BorderLight
+                                        },
+                                        tint = when {
+                                            uiState.isStrangerRejected -> RoseAlert.copy(alpha = 0.24f)
+                                            uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk.copy(alpha = 0.14f)
+                                            else -> CyanPulse.copy(alpha = 0.08f)
+                                        },
+                                        elevation = 6.dp
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = when {
+                                        uiState.isStrangerRejected -> RoseAlert
+                                        uiState.voiceState == VoiceSessionState.IDLE && uiState.isWakeWordStandby -> EmeraldOk
+                                        uiState.voiceState == VoiceSessionState.IDLE -> TextPrimary
+                                        else -> CyanPulse
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             if (uiState.voiceState == VoiceSessionState.LIVE_CONNECTING &&
                                 uiState.liveStatusDetail.isNotBlank()
                             ) {
@@ -1513,10 +1771,10 @@ fun TalkScreen(
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = SurfaceCard.copy(alpha = 0.58f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .glassPanel(shape = RoundedCornerShape(18.dp))
                             .testTag("hidden_chat_stage_card")
                     ) {
                         Row(

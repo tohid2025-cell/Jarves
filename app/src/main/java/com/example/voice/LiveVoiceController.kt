@@ -102,6 +102,8 @@ class LiveVoiceController(
 
     private var watchdogThread: Thread? = null
     private var audioRecord: AudioRecord? = null
+    @Volatile
+    var noiseSuppressionEnabled: Boolean = true
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
@@ -699,8 +701,8 @@ class LiveVoiceController(
             return
         }
 
-        // Only attach hardware AEC/NS on VOICE_COMMUNICATION; attaching to VOICE_RECOGNITION can mute audio on some OEMs
-        if (chosenSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+        // Only attach hardware AEC/NS when user keeps Noise Handling ON and source is VOICE_COMMUNICATION
+        if (noiseSuppressionEnabled && chosenSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
             try {
                 if (AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
@@ -1015,9 +1017,12 @@ class LiveVoiceController(
                         }
                         SpeakerEvalStatus.REJECTED_STRANGER -> {
                             lastVerifiedEvalScore = null
+                            // Clear all buffers immediately so odd sounds ("আং"/"উং") do not block subsequent normal speech
+                            preRollFrames.clear()
+                            verifyPcmStream.reset()
+                            pendingTurnFrames.clear()
                             gateState = GateState.REJECTED_WAIT_SILENCE
                             quietChunkStreak = 0
-                            pendingTurnFrames.clear()
                             null
                         }
                     }
@@ -1407,8 +1412,8 @@ class LiveVoiceController(
         private const val PRE_ROLL_CHUNKS = 12 // 240ms pre-roll before onset
         private const val VERIFY_WINDOW_BYTES = 24_000 // ~0.75s (240ms pre-roll + ~510ms speech) @ 16kHz PCM16
         private const val MIN_SHORT_VERIFY_BYTES = 9_600 // 0.30s minimum for short words
-        private const val SILENCE_RESET_CHUNKS = 35 // 700ms
-        private const val SILENCE_END_TURN_CHUNKS = 125 // 2.5s grace during mid-sentence pauses
+        private const val SILENCE_RESET_CHUNKS = 12 // 240ms so rejected odd sounds clear fast
+        private const val SILENCE_END_TURN_CHUNKS = 60 // 1.2s faster speech-end handoff
         private const val MAX_BUFFERED_CHUNKS = 160
         private val STOP_SENTINEL = ByteArray(0)
 

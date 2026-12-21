@@ -1,7 +1,7 @@
 {
-  "versionCode": 31,
-  "versionName": "2.20",
+  "versionCode": 32,
+  "versionName": "2.21",
   "apk_path": "apk/Jarvis.apk",
-  "changelog_en": "Full English and Bangla string resources with instant EN | বাং switch on Home and Settings, bilingual Current & Planned feature lists in Guide, bilingual update changelog support, and strengthened .gitignore rules.",
-  "changelog_bn": "হোম ও সেটিংসে তাৎক্ষণিক EN | বাং সুইচসহ সম্পূর্ণ ইংরেজি ও বাংলা স্ট্রিং রিসোর্স, গাইডে বর্তমান ও পরিকল্পিত ফিচারের দ্বিভাষিক তালিকা, আপডেট চেঞ্জলগ ইংরেজি ও বাংলায় দেখানোর সুবিধা এবং আরও নিরাপদ .gitignore নিয়ম।"
+  "changelog_en": "Fixed header wrapping on 360dp phones, added frosted glass UI (API 31+ blur with safe fallback), enlarged Live/Hands-free switches (56dp+), clearer green/cyan match and steady red mismatch voice state boxes with score, NoiseSuppressor/AEC toggle (default ON) with faster silence segmentation, FLAG_KEEP_SCREEN_ON while listening/speaking, re-enrollment prompt, in-app APK updater with progress bar and FileProvider installer, and custom URL model downloader with SHA-256 verification.",
+  "changelog_bn": "৩৬০ডিপি ফোনে হেডার ওভারল্যাপ ও ভার্সন ব্যাজ ফিক্স, ফ্রস্টেড গ্লাস UI (API 31+ ব্লার ও নিরাপদ ফলব্যাক), বড় লাইভ/হ্যান্ডস-ফ্রি সুইচ (৫৬ডিপি+), স্কোরসহ সবুজ/সায়ান ম্যাচ ও স্থির লাল মিসম্যাচ বক্স, NoiseSuppressor/AEC টগল (ডিফল্ট চালু) ও দ্রুত সাইলেন্স সেগমেন্টেশন, শোনা/বলার সময় স্ক্রিন অন রাখা (FLAG_KEEP_SCREEN_ON), পুনরায় এনরোল করার বার্তা, প্রগ্রেস বারসহ অ্যাপের ভেতর APK আপডেটার ও ইনস্টলার এবং SHA-256 যাচাইসহ URL থেকে মডেল ডাউনলোডার।"
 }

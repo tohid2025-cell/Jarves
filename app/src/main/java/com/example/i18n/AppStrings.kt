@@ -7,6 +7,40 @@ import com.example.model.AppLanguage
 import java.util.Locale
 
 interface JarvisStrings {
+    val handsFreeShortHint: String
+    val customModelDownloadFailed: String
+    val customModelDeleteButton: String
+    val customModelInstalledListTitle: String
+    val customModelInvalidUrl: String
+    val customModelHashMismatch: String
+    val customModelHashVerified: String
+    val customModelSavedStatus: String
+    val customModelDownloadingUnknown: String
+    val customModelDownloadingStatus: String
+    val customModelOpenManagerButton: String
+    val customModelDownloadButton: String
+    val customModelShaLabel: String
+    val customModelUrlLabel: String
+    val customModelSectionDesc: String
+    val customModelSectionTitle: String
+    val updateInstallNowButton: String
+    val updateGrantPermissionButton: String
+    val updateInstallPermissionDesc: String
+    val updateInstallPermissionTitle: String
+    val updateDownloadFailedError: String
+    val updateNoInternetError: String
+    val updateDownloadingUnknownLabel: String
+    val updateDownloadingLabel: String
+    val reEnrollNowButton: String
+    val reEnrollUpdateBannerDesc: String
+    val reEnrollUpdateBannerTitle: String
+    val voiceMismatchHeader: String
+    val voiceMatchedHeader: String
+    val voiceScoreBadge: String
+    val noiseSuppressionVoiceNote: String
+    val noiseSuppressionDesc: String
+    val noiseSuppressionTitle: String
+    val noiseHandlingSection: String
     val appTitle: String
     val navTalk: String
     val navMemory: String
@@ -318,6 +352,40 @@ private class ResourceJarvisStrings(context: Context, languageTag: String) : Jar
 
     private fun s(resId: Int): String = localizedContext.getString(resId)
 
+    override val handsFreeShortHint: String get() = s(R.string.str_hands_free_short_hint)
+    override val customModelDownloadFailed: String get() = s(R.string.str_custom_model_download_failed)
+    override val customModelDeleteButton: String get() = s(R.string.str_custom_model_delete_button)
+    override val customModelInstalledListTitle: String get() = s(R.string.str_custom_model_installed_list_title)
+    override val customModelInvalidUrl: String get() = s(R.string.str_custom_model_invalid_url)
+    override val customModelHashMismatch: String get() = s(R.string.str_custom_model_hash_mismatch)
+    override val customModelHashVerified: String get() = s(R.string.str_custom_model_hash_verified)
+    override val customModelSavedStatus: String get() = s(R.string.str_custom_model_saved_status)
+    override val customModelDownloadingUnknown: String get() = s(R.string.str_custom_model_downloading_unknown)
+    override val customModelDownloadingStatus: String get() = s(R.string.str_custom_model_downloading_status)
+    override val customModelOpenManagerButton: String get() = s(R.string.str_custom_model_open_manager_button)
+    override val customModelDownloadButton: String get() = s(R.string.str_custom_model_download_button)
+    override val customModelShaLabel: String get() = s(R.string.str_custom_model_sha_label)
+    override val customModelUrlLabel: String get() = s(R.string.str_custom_model_url_label)
+    override val customModelSectionDesc: String get() = s(R.string.str_custom_model_section_desc)
+    override val customModelSectionTitle: String get() = s(R.string.str_custom_model_section_title)
+    override val updateInstallNowButton: String get() = s(R.string.str_update_install_now_button)
+    override val updateGrantPermissionButton: String get() = s(R.string.str_update_grant_permission_button)
+    override val updateInstallPermissionDesc: String get() = s(R.string.str_update_install_permission_desc)
+    override val updateInstallPermissionTitle: String get() = s(R.string.str_update_install_permission_title)
+    override val updateDownloadFailedError: String get() = s(R.string.str_update_download_failed_error)
+    override val updateNoInternetError: String get() = s(R.string.str_update_no_internet_error)
+    override val updateDownloadingUnknownLabel: String get() = s(R.string.str_update_downloading_unknown_label)
+    override val updateDownloadingLabel: String get() = s(R.string.str_update_downloading_label)
+    override val reEnrollNowButton: String get() = s(R.string.str_re_enroll_now_button)
+    override val reEnrollUpdateBannerDesc: String get() = s(R.string.str_re_enroll_update_banner_desc)
+    override val reEnrollUpdateBannerTitle: String get() = s(R.string.str_re_enroll_update_banner_title)
+    override val voiceMismatchHeader: String get() = s(R.string.str_voice_mismatch_header)
+    override val voiceMatchedHeader: String get() = s(R.string.str_voice_matched_header)
+    override val voiceScoreBadge: String get() = s(R.string.str_voice_score_badge)
+    override val noiseSuppressionVoiceNote: String get() = s(R.string.str_noise_suppression_voice_note)
+    override val noiseSuppressionDesc: String get() = s(R.string.str_noise_suppression_desc)
+    override val noiseSuppressionTitle: String get() = s(R.string.str_noise_suppression_title)
+    override val noiseHandlingSection: String get() = s(R.string.str_noise_handling_section)
     override val appTitle: String get() = s(R.string.str_app_title)
     override val navTalk: String get() = s(R.string.str_nav_talk)
     override val navMemory: String get() = s(R.string.str_nav_memory)
@@ -620,6 +688,40 @@ private class ResourceJarvisStrings(context: Context, languageTag: String) : Jar
 }
 
 private object EmptyJarvisStrings : JarvisStrings {
+    override val handsFreeShortHint: String = ""
+    override val customModelDownloadFailed: String = ""
+    override val customModelDeleteButton: String = ""
+    override val customModelInstalledListTitle: String = ""
+    override val customModelInvalidUrl: String = ""
+    override val customModelHashMismatch: String = ""
+    override val customModelHashVerified: String = ""
+    override val customModelSavedStatus: String = ""
+    override val customModelDownloadingUnknown: String = ""
+    override val customModelDownloadingStatus: String = ""
+    override val customModelOpenManagerButton: String = ""
+    override val customModelDownloadButton: String = ""
+    override val customModelShaLabel: String = ""
+    override val customModelUrlLabel: String = ""
+    override val customModelSectionDesc: String = ""
+    override val customModelSectionTitle: String = ""
+    override val updateInstallNowButton: String = ""
+    override val updateGrantPermissionButton: String = ""
+    override val updateInstallPermissionDesc: String = ""
+    override val updateInstallPermissionTitle: String = ""
+    override val updateDownloadFailedError: String = ""
+    override val updateNoInternetError: String = ""
+    override val updateDownloadingUnknownLabel: String = ""
+    override val updateDownloadingLabel: String = ""
+    override val reEnrollNowButton: String = ""
+    override val reEnrollUpdateBannerDesc: String = ""
+    override val reEnrollUpdateBannerTitle: String = ""
+    override val voiceMismatchHeader: String = ""
+    override val voiceMatchedHeader: String = ""
+    override val voiceScoreBadge: String = ""
+    override val noiseSuppressionVoiceNote: String = ""
+    override val noiseSuppressionDesc: String = ""
+    override val noiseSuppressionTitle: String = ""
+    override val noiseHandlingSection: String = ""
     override val appTitle: String = ""
     override val navTalk: String = ""
     override val navMemory: String = ""

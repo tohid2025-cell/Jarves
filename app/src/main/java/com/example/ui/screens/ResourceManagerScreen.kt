@@ -62,9 +62,14 @@ import com.example.model.AppLanguage
 import com.example.ui.JarvisUiState
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.OutlinedTextField
+import com.example.data.resources.CustomModelDownloadState
+import com.example.data.resources.SavedCustomModel
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.JarvisIcons
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.SkyAccent
@@ -72,6 +77,7 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.glassPanel
 import java.util.Locale
 
 @Composable
@@ -83,6 +89,10 @@ fun ResourceManagerScreen(
     onPauseDownload: (String) -> Unit,
     onImportPack: (String, Uri) -> Unit,
     onDeletePack: (String) -> Unit,
+    onDownloadCustomModel: (String, String) -> Unit = { _, _ -> },
+    onDeleteCustomModel: (String) -> Unit = {},
+    customModelDownloadState: CustomModelDownloadState = CustomModelDownloadState.Idle,
+    savedCustomModels: List<SavedCustomModel> = emptyList(),
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -184,10 +194,17 @@ fun ResourceManagerScreen(
             }
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                border = BorderStroke(1.dp, BorderSubtle),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = null,
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(
+                        shape = RoundedCornerShape(18.dp),
+                        borderColor = JarvisGlass.BorderLight,
+                        tint = SurfaceCard.copy(alpha = 0.25f),
+                        elevation = 10.dp
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -229,6 +246,176 @@ fun ResourceManagerScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
+                }
+            }
+
+            // Custom Voice Model URL Downloader (Permanent filesDir storage — safe from Clear Cache)
+            var urlDraft by remember(uiState.customModelUrl) { mutableStateOf(uiState.customModelUrl) }
+            var shaDraft by remember(uiState.customModelSha256) { mutableStateOf(uiState.customModelSha256) }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = null,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassPanel(
+                        shape = RoundedCornerShape(18.dp),
+                        borderColor = CyanPulse.copy(alpha = 0.45f),
+                        tint = CyanPulse.copy(alpha = 0.08f),
+                        elevation = 10.dp
+                    )
+                    .testTag("resource_custom_url_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.customModelSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = CyanPulse,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = strings.customModelSectionDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = urlDraft,
+                        onValueChange = { urlDraft = it },
+                        label = { Text(strings.customModelUrlLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("resource_custom_url_input")
+                    )
+                    OutlinedTextField(
+                        value = shaDraft,
+                        onValueChange = { shaDraft = it },
+                        label = { Text(strings.customModelShaLabel) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("resource_custom_sha_input")
+                    )
+                    Button(
+                        onClick = { onDownloadCustomModel(urlDraft, shaDraft) },
+                        enabled = customModelDownloadState !is CustomModelDownloadState.Downloading,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("resource_custom_download_button")
+                    ) {
+                        Icon(
+                            imageVector = JarvisIcons.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.customModelDownloadButton)
+                    }
+
+                    when (customModelDownloadState) {
+                        is CustomModelDownloadState.Downloading -> {
+                            val pct = (customModelDownloadState.progress * 100).toInt()
+                            val dlMb = customModelDownloadState.downloadedBytes / (1024f * 1024f)
+                            val totalMb = customModelDownloadState.totalBytes / (1024f * 1024f)
+                            if (customModelDownloadState.totalBytes > 0) {
+                                LinearProgressIndicator(
+                                    progress = { customModelDownloadState.progress },
+                                    color = CyanPulse,
+                                    trackColor = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = String.format(Locale.US, strings.customModelDownloadingStatus, customModelDownloadState.fileName, pct, dlMb, totalMb),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    color = CyanPulse,
+                                    trackColor = Color.White.copy(alpha = 0.16f),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = String.format(Locale.US, strings.customModelDownloadingUnknown, customModelDownloadState.fileName, dlMb),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                        is CustomModelDownloadState.Success -> {
+                            val sizeMb = customModelDownloadState.model.sizeBytes / (1024f * 1024f)
+                            val suffix = if (customModelDownloadState.hashVerified) " • ${strings.customModelHashVerified}" else ""
+                            Text(
+                                text = String.format(Locale.US, strings.customModelSavedStatus, customModelDownloadState.model.fileName, sizeMb) + suffix,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldOk
+                            )
+                        }
+                        CustomModelDownloadState.HashMismatch -> {
+                            Text(strings.customModelHashMismatch, style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                        }
+                        CustomModelDownloadState.InvalidUrl -> {
+                            Text(strings.customModelInvalidUrl, style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                        }
+                        is CustomModelDownloadState.Failed -> {
+                            Text(String.format(strings.customModelDownloadFailed, customModelDownloadState.detail), style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                        }
+                        CustomModelDownloadState.Idle -> Unit
+                    }
+
+                    if (savedCustomModels.isNotEmpty()) {
+                        Text(
+                            text = strings.customModelInstalledListTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EmeraldOk
+                        )
+                        savedCustomModels.forEach { saved ->
+                            val sizeMb = saved.sizeBytes / (1024f * 1024f)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, JarvisGlass.BorderLight),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = saved.fileName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.2f MB", sizeMb),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onDeleteCustomModel(saved.fileName) },
+                                        border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f))
+                                    ) {
+                                        Text(strings.customModelDeleteButton, color = RoseAlert)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

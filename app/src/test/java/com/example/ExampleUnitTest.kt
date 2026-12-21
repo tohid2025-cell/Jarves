@@ -11,6 +11,7 @@ import com.example.voice.verification.SpeakerFeatureExtractor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -689,6 +690,14 @@ class ExampleUnitTest {
             assertTrue(String.format(s.getValue("str_missing_resource_prompt_format"), "Model").isNotBlank())
             assertTrue(String.format(s.getValue("str_heard_prefix"), "হেই জারভিস").isNotBlank())
             assertTrue(String.format(s.getValue("str_adaptation_count_label"), 2).isNotBlank())
+            assertTrue(String.format(s.getValue("str_voice_score_badge"), 0.72f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_update_downloading_label"), 45, 10.2f, 22.8f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_update_downloading_unknown_label"), 10.2f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_update_download_failed_error"), "timeout").isNotBlank())
+            assertTrue(String.format(s.getValue("str_custom_model_downloading_status"), "model.onnx", 50, 12.0f, 24.0f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_custom_model_downloading_unknown"), "model.onnx", 12.0f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_custom_model_saved_status"), "model.onnx", 24.0f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_custom_model_download_failed"), "HTTP 404").isNotBlank())
         }
     }
 
@@ -696,20 +705,38 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 31,
-              "versionName": "2.20",
+              "versionCode": 32,
+              "versionName": "2.21",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Bilingual update",
-              "changelog_bn": "দ্বিভাষিক আপডেট"
+              "changelog_en": "Glass UI & in-app update",
+              "changelog_bn": "গ্লাস ইউআই ও ইন-অ্যাপ আপডেট"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(31, parsed!!.versionCode)
-        assertEquals("2.20", parsed.versionName)
+        assertEquals(32, parsed!!.versionCode)
+        assertEquals("2.21", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Bilingual update", parsed.changelogEn)
-        assertEquals("দ্বিভাষিক আপডেট", parsed.changelogBn)
+        assertEquals("Glass UI & in-app update", parsed.changelogEn)
+        assertEquals("গ্লাস ইউআই ও ইন-অ্যাপ আপডেট", parsed.changelogBn)
+    }
+
+    @Test
+    fun customModelDownloaderHelpersValidateUrlsNamesAndHashes() {
+        val dm = com.example.data.resources.CustomModelDownloader.Companion
+        assertTrue(dm.isValidDownloadUrl("https://example.com/models/ecapa.onnx"))
+        assertTrue(dm.isValidDownloadUrl("http://192.168.1.10/voice.bin"))
+        assertFalse(dm.isValidDownloadUrl(""))
+        assertFalse(dm.isValidDownloadUrl("ftp://example.com/model.onnx"))
+        assertFalse(dm.isValidDownloadUrl("https://example.com/has spaces.onnx"))
+
+        assertEquals("ecapa_v2.onnx", dm.deriveSafeFileName("https://example.com/models/ecapa_v2.onnx?dl=1#top"))
+        assertEquals("bad_name_1.onnx", dm.sanitizeFileName("../dir/bad name$1.onnx"))
+        assertEquals("model.bin", dm.sanitizeFileName("..."))
+
+        assertTrue(dm.matchesSha256("", "abc123"))
+        assertTrue(dm.matchesSha256("ABC123", "abc123"))
+        assertFalse(dm.matchesSha256("deadbeef", "abc123"))
     }
 
     @Test

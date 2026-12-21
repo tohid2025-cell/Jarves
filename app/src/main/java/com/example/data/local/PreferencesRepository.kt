@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
@@ -44,6 +45,10 @@ data class JarvisPreferencesSnapshot(
     val speakerVerificationEnabled: Boolean = false,
     val speakerSimilarityThreshold: Float = SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD,
     val wakeWordEnabled: Boolean = false,
+    val noiseSuppressionEnabled: Boolean = true,
+    val lastEnrolledVersionCode: Int = 0,
+    val customModelUrl: String = "",
+    val customModelSha256: String = "",
     val phoneControl: PhoneControlPreferences = PhoneControlPreferences()
 ) {
     companion object {
@@ -64,6 +69,10 @@ class PreferencesRepository(private val context: Context) {
     private val speakerVerificationEnabledKey = booleanPreferencesKey("speaker_verification_enabled")
     private val speakerSimilarityThresholdKey = floatPreferencesKey("speaker_similarity_threshold")
     private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
+    private val noiseSuppressionEnabledKey = booleanPreferencesKey("noise_suppression_enabled")
+    private val lastEnrolledVersionCodeKey = intPreferencesKey("last_enrolled_version_code")
+    private val customModelUrlKey = stringPreferencesKey("custom_model_url")
+    private val customModelSha256Key = stringPreferencesKey("custom_model_sha256")
 
     private val phoneCallsKey = booleanPreferencesKey("phone_ctrl_calls")
     private val phoneContactsKey = booleanPreferencesKey("phone_ctrl_contacts")
@@ -97,6 +106,10 @@ class PreferencesRepository(private val context: Context) {
                     ?: SpeakerVerificationSnapshot.DEFAULT_SIMILARITY_THRESHOLD)
                     .coerceIn(0.30f, 0.90f),
                 wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false,
+                noiseSuppressionEnabled = prefs[noiseSuppressionEnabledKey] ?: true,
+                lastEnrolledVersionCode = prefs[lastEnrolledVersionCodeKey] ?: 0,
+                customModelUrl = prefs[customModelUrlKey].orEmpty(),
+                customModelSha256 = prefs[customModelSha256Key].orEmpty(),
                 phoneControl = PhoneControlPreferences(
                     callsEnabled = prefs[phoneCallsKey] ?: false,
                     contactsEnabled = prefs[phoneContactsKey] ?: false,
@@ -159,6 +172,21 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[wakeWordEnabledKey] = enabled }
+    }
+
+    suspend fun setNoiseSuppressionEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[noiseSuppressionEnabledKey] = enabled }
+    }
+
+    suspend fun setLastEnrolledVersionCode(versionCode: Int) {
+        context.jarvisPrefsDataStore.edit { it[lastEnrolledVersionCodeKey] = versionCode }
+    }
+
+    suspend fun setCustomModelDownloadInput(url: String, sha256: String) {
+        context.jarvisPrefsDataStore.edit {
+            it[customModelUrlKey] = url.trim()
+            it[customModelSha256Key] = sha256.trim()
+        }
     }
 
     suspend fun setPhoneCallsEnabled(enabled: Boolean) {

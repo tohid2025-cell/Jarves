@@ -46,13 +46,16 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.i18n.AppStrings
 import com.example.ui.JarvisUiState
+import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.glassPanel
 import kotlinx.coroutines.launch
 
 private data class GuideStep(
@@ -163,10 +166,17 @@ fun GuideScreen(
             ) { page ->
                 val step = steps[page]
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = null,
                     shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPanel(
+                            shape = RoundedCornerShape(22.dp),
+                            borderColor = JarvisGlass.BorderLight,
+                            tint = SurfaceCard.copy(alpha = 0.25f),
+                            elevation = 10.dp
+                        )
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -297,11 +307,17 @@ fun GuideScreen(
             )
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.4f)),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = null,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .glassPanel(
+                        shape = RoundedCornerShape(20.dp),
+                        borderColor = CyanPulse.copy(alpha = 0.42f),
+                        tint = CyanPulse.copy(alpha = 0.08f),
+                        elevation = 10.dp
+                    )
                     .testTag("current_features_card")
             ) {
                 Column(
@@ -346,11 +362,17 @@ fun GuideScreen(
             Spacer(Modifier.height(14.dp))
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = null,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .glassPanel(
+                        shape = RoundedCornerShape(20.dp),
+                        borderColor = JarvisGlass.BorderLight,
+                        tint = SurfaceCard.copy(alpha = 0.22f),
+                        elevation = 8.dp
+                    )
                     .testTag("planned_features_card")
             ) {
                 Column(

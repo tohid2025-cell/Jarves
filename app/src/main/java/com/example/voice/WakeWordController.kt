@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -85,7 +87,13 @@ class WakeWordController(
     @Volatile
     private var activeLanguage: AppLanguage = AppLanguage.ENGLISH
     @Volatile
+    var noiseSuppressionEnabled: Boolean = true
+    @Volatile
     private var audioRecord: AudioRecord? = null
+    @Volatile
+    private var echoCanceler: AcousticEchoCanceler? = null
+    @Volatile
+    private var noiseSuppressor: NoiseSuppressor? = null
     @Volatile
     private var vadThread: Thread? = null
     @Volatile
@@ -227,6 +235,24 @@ class WakeWordController(
         }
 
         audioRecord = recorder
+        if (noiseSuppressionEnabled) {
+            try {
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply {
+                        enabled = true
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply {
+                        enabled = true
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
         try {
             recorder.startRecording()
         } catch (e: Exception) {
@@ -352,11 +378,13 @@ class WakeWordController(
                             inSpeech = false
                             quietChunks = 0
                             phraseStream.reset()
+                            preRoll.clear()
                         } else if (readyByPause || readyByMaxLen) {
                             val capturedPcm = phraseStream.toByteArray()
                             inSpeech = false
                             quietChunks = 0
                             phraseStream.reset()
+                            preRoll.clear()
 
                             // 1. Check on-device voiceprint FIRST on the SAME AudioRecord capture (with VAD silence gate)
                             val verifier = speakerVerifier
@@ -391,15 +419,22 @@ class WakeWordController(
                                 }
                                 when (eval.status) {
                                     SpeakerEvalStatus.SILENCE_NO_SPEECH -> {
-                                        // Ambient noise / silence only — never score or warn as stranger
+                                        // Ambient noise / odd sound only — clear buffers and continue fresh
+                                        preRoll.clear()
+                                        phraseStream.reset()
                                         continue
                                     }
                                     SpeakerEvalStatus.ERROR -> {
+                                        preRoll.clear()
+                                        phraseStream.reset()
                                         val errNote = eval.errorMessage ?: "Voice check error"
                                         postMain { onError(errNote) }
                                         continue
                                     }
                                     SpeakerEvalStatus.REJECTED_STRANGER -> {
+                                        // Clear buffers immediately so odd sounds ("আং"/"উং") never block next speech
+                                        preRoll.clear()
+                                        phraseStream.reset()
                                         val score = eval.score ?: 0f
                                         val thresh = eval.threshold
                                         postMain {
@@ -731,7 +766,21 @@ class WakeWordController(
         activePipeReadFd = null
     }
 
+    private fun releaseAudioEffectsSync() {
+        try {
+            echoCanceler?.release()
+        } catch (_: Exception) {
+        }
+        echoCanceler = null
+        try {
+            noiseSuppressor?.release()
+        } catch (_: Exception) {
+        }
+        noiseSuppressor = null
+    }
+
     private fun releaseAudioRecordOnlySync(rec: AudioRecord?) {
+        releaseAudioEffectsSync()
         val target = rec ?: audioRecord
         if (target != null && audioRecord === target) {
             audioRecord = null
@@ -749,6 +798,7 @@ class WakeWordController(
     }
 
     private fun cleanupHardwareSync() {
+        releaseAudioEffectsSync()
         val rec = audioRecord
         audioRecord = null
         val t = vadThread
@@ -815,7 +865,7 @@ class WakeWordController(
         private const val PRE_ROLL_CHUNKS = 14 // 280ms
         private const val ONSET_MIN_RMS = 0.0080f
         private const val CONTINUE_RMS = 0.0052f
-        private const val END_PAUSE_CHUNKS = 20 // 400ms pause ends phrase
+        private const val END_PAUSE_CHUNKS = 14 // 280ms pause ends phrase faster for snappy response
         private const val MIN_PHRASE_BYTES = 11_200 // 0.35s
         private const val MAX_PHRASE_BYTES = 80_000 // 2.50s
     }

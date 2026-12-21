@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.app.Activity
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -29,12 +31,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +52,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.i18n.AppStrings
+import com.example.model.VoiceSessionState
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.PhoneControlScreen
@@ -57,10 +62,13 @@ import com.example.ui.screens.TalkScreen
 import com.example.ui.screens.VoiceEnrollmentScreen
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceNavy
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.glassPanel
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 object JarvisRoutes {
     const val TALK = "talk"
@@ -90,12 +98,29 @@ fun JarvisApp(
         true
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val apkUpdateState by viewModel.apkUpdateState.collectAsStateWithLifecycle()
+    val customModelDownloadState by viewModel.customModelDownloadState.collectAsStateWithLifecycle()
+    val savedCustomModels by viewModel.savedCustomModels.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(uiState.language)
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
     val snackbarHostState = remember { SnackbarHostState() }
     var scrollToSpeakerTrigger by remember { mutableIntStateOf(0) }
+
+    // Keep screen awake only while actively listening, thinking, or talking; release immediately when stopped.
+    val keepScreenOn = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
+    DisposableEffect(context, keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     LaunchedEffect(uiState.statusBanner) {
         val banner = uiState.statusBanner
@@ -181,8 +206,14 @@ fun JarvisApp(
             bottomBar = {
                 if (!useRail && !isImeVisible) {
                     NavigationBar(
-                        containerColor = SurfaceNavy,
-                        tonalElevation = 0.dp
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.glassPanel(
+                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                            borderColor = JarvisGlass.BorderLight,
+                            tint = SurfaceNavy.copy(alpha = 0.45f),
+                            elevation = 12.dp
+                        )
                     ) {
                         destinations.forEach { item ->
                             val selected = currentRoute == item.route
@@ -219,7 +250,13 @@ fun JarvisApp(
             ) {
                 if (useRail) {
                     NavigationRail(
-                        containerColor = SurfaceNavy
+                        containerColor = Color.Transparent,
+                        modifier = Modifier.glassPanel(
+                            shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+                            borderColor = JarvisGlass.BorderLight,
+                            tint = SurfaceNavy.copy(alpha = 0.45f),
+                            elevation = 12.dp
+                        )
                     ) {
                         destinations.forEach { item ->
                             val selected = currentRoute == item.route
@@ -287,6 +324,15 @@ fun JarvisApp(
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onDismissMissingResource = viewModel::dismissMissingResourcePrompt,
                                 onResumeEnsureWakeWord = viewModel::ensureWakeWordOnLaunchIfPermitted,
+                                onStartInAppUpdate = viewModel::startInAppUpdate,
+                                onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
+                                onRetryInAppInstall = viewModel::retryInAppInstall,
+                                apkUpdateState = apkUpdateState,
+                                onOpenEnrollment = {
+                                    viewModel.pauseVoiceForEnrollment()
+                                    viewModel.refreshVoiceprintStatus()
+                                    navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
+                                },
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -352,6 +398,13 @@ fun JarvisApp(
                                     navController.navigate(JarvisRoutes.PHONE_CONTROL)
                                 },
                                 onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
+                                onToggleNoiseSuppression = viewModel::setNoiseSuppressionEnabled,
+                                onStartInAppUpdate = viewModel::startInAppUpdate,
+                                onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
+                                onRetryInAppInstall = viewModel::retryInAppInstall,
+                                apkUpdateState = apkUpdateState,
+                                onDownloadCustomModel = viewModel::downloadCustomModel,
+                                customModelDownloadState = customModelDownloadState,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )
@@ -382,6 +435,10 @@ fun JarvisApp(
                                 onPauseDownload = viewModel::pauseResourceDownload,
                                 onImportPack = viewModel::importResourcePack,
                                 onDeletePack = viewModel::deleteResourcePack,
+                                onDownloadCustomModel = viewModel::downloadCustomModel,
+                                onDeleteCustomModel = viewModel::deleteCustomModel,
+                                customModelDownloadState = customModelDownloadState,
+                                savedCustomModels = savedCustomModels,
                                 onBack = { navController.popBackStack() }
                             )
                         }

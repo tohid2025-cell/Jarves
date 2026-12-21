@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -92,12 +93,17 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.RoseAlert
+import com.example.data.network.ApkUpdateUiState
+import com.example.data.resources.CustomModelDownloadState
+import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.glassPanel
+import androidx.compose.foundation.layout.heightIn
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -132,6 +138,13 @@ fun SettingsScreen(
     onDismissMissingResource: () -> Unit = {},
     onOpenPhoneControl: () -> Unit = {},
     onResetLearnedVoiceprint: () -> Unit = {},
+    onToggleNoiseSuppression: (Boolean) -> Unit = {},
+    onStartInAppUpdate: (String) -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
+    onRetryInAppInstall: () -> Unit = {},
+    apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
+    onDownloadCustomModel: (String, String) -> Unit = { _, _ -> },
+    customModelDownloadState: CustomModelDownloadState = CustomModelDownloadState.Idle,
     onOpenGuide: () -> Unit,
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -178,11 +191,18 @@ fun SettingsScreen(
         showKeyPlaintext = false
     }
 
+    var customModelUrlDraft by remember(uiState.customModelUrl) {
+        mutableStateOf(uiState.customModelUrl)
+    }
+    var customModelShaDraft by remember(uiState.customModelSha256) {
+        mutableStateOf(uiState.customModelSha256)
+    }
+
     LaunchedEffect(uiState.pendingUpdateDownloadUrl) {
         val url = uiState.pendingUpdateDownloadUrl
         if (!url.isNullOrBlank()) {
             onConsumePendingUpdateDownload()
-            openExternalUrl(context, url)
+            onStartInAppUpdate(url)
         }
     }
 
@@ -1143,6 +1163,80 @@ fun SettingsScreen(
                     }
                 }
 
+                if (verification.hasVoiceprint && uiState.lastEnrolledVersionCode < BuildConfig.VERSION_CODE) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = strings.reEnrollUpdateBannerTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = AmberWarn
+                            )
+                            Text(
+                                text = strings.reEnrollUpdateBannerDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.noiseSuppressionTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = strings.noiseSuppressionDesc,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = uiState.noiseSuppressionEnabled,
+                                onCheckedChange = onToggleNoiseSuppression,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = CyanPulse
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("noise_suppression_switch")
+                            )
+                        }
+                        Text(
+                            text = strings.noiseSuppressionVoiceNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn
+                        )
+                    }
+                }
+
                 if (verification.hasVoiceprint) {
                     Spacer(Modifier.height(10.dp))
                     Text(
@@ -1652,7 +1746,8 @@ fun SettingsScreen(
                                     }
                                 }
                                 Button(
-                                    onClick = { openExternalUrl(context, updateState.downloadUrl) },
+                                    onClick = { onStartInAppUpdate(updateState.downloadUrl) },
+                                    enabled = apkUpdateState !is ApkUpdateUiState.Downloading,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = EmeraldOk,
                                         contentColor = BgObsidian
@@ -1670,6 +1765,77 @@ fun SettingsScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(strings.downloadUpdateApk)
+                                }
+                                when (apkUpdateState) {
+                                    is ApkUpdateUiState.Downloading -> {
+                                        val pct = (apkUpdateState.progress * 100).toInt()
+                                        val dlMb = apkUpdateState.downloadedBytes / (1024f * 1024f)
+                                        val totalMb = apkUpdateState.totalBytes / (1024f * 1024f)
+                                        if (apkUpdateState.totalBytes > 0) {
+                                            LinearProgressIndicator(
+                                                progress = { apkUpdateState.progress },
+                                                color = CyanPulse,
+                                                trackColor = Color.White.copy(alpha = 0.16f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Text(
+                                                text = String.format(java.util.Locale.US, strings.updateDownloadingLabel, pct, dlMb, totalMb),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextPrimary
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(
+                                                color = CyanPulse,
+                                                trackColor = Color.White.copy(alpha = 0.16f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Text(
+                                                text = String.format(java.util.Locale.US, strings.updateDownloadingUnknownLabel, dlMb),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                    is ApkUpdateUiState.NeedsInstallPermission -> {
+                                        Text(
+                                            text = "${strings.updateInstallPermissionTitle}: ${strings.updateInstallPermissionDesc}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AmberWarn
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = onOpenInstallPermissionSettings,
+                                                colors = ButtonDefaults.buttonColors(containerColor = AmberWarn, contentColor = BgObsidian),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Text(strings.updateGrantPermissionButton)
+                                            }
+                                            OutlinedButton(
+                                                onClick = onRetryInAppInstall,
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Text(strings.updateInstallNowButton, color = CyanPulse)
+                                            }
+                                        }
+                                    }
+                                    ApkUpdateUiState.NoInternet -> {
+                                        Text(
+                                            text = strings.updateNoInternetError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RoseAlert
+                                        )
+                                    }
+                                    is ApkUpdateUiState.Failed -> {
+                                        Text(
+                                            text = String.format(strings.updateDownloadFailedError, apkUpdateState.detail),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RoseAlert
+                                        )
+                                    }
+                                    else -> Unit
                                 }
                             }
                         }
@@ -1807,6 +1973,106 @@ fun SettingsScreen(
                 Text("${strings.guideTitle} (3)", color = TextPrimary)
             }
 
+            // Custom Model URL Download Section
+            SettingsSectionCard(title = strings.customModelSectionTitle) {
+                Text(
+                    text = strings.customModelSectionDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = customModelUrlDraft,
+                    onValueChange = { customModelUrlDraft = it },
+                    label = { Text(strings.customModelUrlLabel) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_custom_model_url_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = customModelShaDraft,
+                    onValueChange = { customModelShaDraft = it },
+                    label = { Text(strings.customModelShaLabel) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_custom_model_sha_input")
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { onDownloadCustomModel(customModelUrlDraft, customModelShaDraft) },
+                    enabled = customModelDownloadState !is CustomModelDownloadState.Downloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = BgObsidian),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("settings_custom_model_download_button")
+                ) {
+                    Text(strings.customModelDownloadButton)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenResourceManager,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_open_model_manager_button")
+                ) {
+                    Text(strings.customModelOpenManagerButton, color = CyanPulse)
+                }
+                when (customModelDownloadState) {
+                    is CustomModelDownloadState.Downloading -> {
+                        Spacer(Modifier.height(8.dp))
+                        val pct = (customModelDownloadState.progress * 100).toInt()
+                        val dlMb = customModelDownloadState.downloadedBytes / (1024f * 1024f)
+                        val totalMb = customModelDownloadState.totalBytes / (1024f * 1024f)
+                        LinearProgressIndicator(
+                            progress = { if (customModelDownloadState.totalBytes > 0) customModelDownloadState.progress else 0.2f },
+                            color = CyanPulse,
+                            trackColor = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = if (customModelDownloadState.totalBytes > 0) {
+                                String.format(java.util.Locale.US, strings.customModelDownloadingStatus, customModelDownloadState.fileName, pct, dlMb, totalMb)
+                            } else {
+                                String.format(java.util.Locale.US, strings.customModelDownloadingUnknown, customModelDownloadState.fileName, dlMb)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary
+                        )
+                    }
+                    is CustomModelDownloadState.Success -> {
+                        Spacer(Modifier.height(6.dp))
+                        val sizeMb = customModelDownloadState.model.sizeBytes / (1024f * 1024f)
+                        val suffix = if (customModelDownloadState.hashVerified) " • ${strings.customModelHashVerified}" else ""
+                        Text(
+                            text = String.format(java.util.Locale.US, strings.customModelSavedStatus, customModelDownloadState.model.fileName, sizeMb) + suffix,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOk
+                        )
+                    }
+                    CustomModelDownloadState.HashMismatch -> {
+                        Spacer(Modifier.height(6.dp))
+                        Text(strings.customModelHashMismatch, style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                    }
+                    CustomModelDownloadState.InvalidUrl -> {
+                        Spacer(Modifier.height(6.dp))
+                        Text(strings.customModelInvalidUrl, style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                    }
+                    is CustomModelDownloadState.Failed -> {
+                        Spacer(Modifier.height(6.dp))
+                        Text(String.format(strings.customModelDownloadFailed, customModelDownloadState.detail), style = MaterialTheme.typography.labelSmall, color = RoseAlert)
+                    }
+                    CustomModelDownloadState.Idle -> Unit
+                }
+            }
+
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -1830,10 +2096,17 @@ private fun SettingsSectionCard(
     content: @Composable () -> Unit
 ) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = null,
         shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(
+                shape = RoundedCornerShape(20.dp),
+                borderColor = JarvisGlass.BorderLight,
+                tint = SurfaceCard.copy(alpha = 0.25f),
+                elevation = 10.dp
+            )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
