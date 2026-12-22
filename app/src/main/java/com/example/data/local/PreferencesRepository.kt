@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
 import com.example.model.JarvisVoice
+import com.example.overlay.FloatingOrbState
 import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -47,6 +48,10 @@ data class JarvisPreferencesSnapshot(
     val wakeWordEnabled: Boolean = false,
     val noiseSuppressionEnabled: Boolean = true,
     val bargeInEnabled: Boolean = true,
+    val floatingOrbEnabled: Boolean = false,
+    val floatingOrbSizeDp: Float = FloatingOrbState.DEFAULT_SIZE_DP,
+    val floatingOrbXFraction: Float = FloatingOrbState.DEFAULT_X_FRACTION,
+    val floatingOrbYOffsetDp: Float = FloatingOrbState.DEFAULT_Y_OFFSET_DP,
     val lastEnrolledVersionCode: Int = 0,
     val customModelUrl: String = "",
     val customModelSha256: String = "",
@@ -79,6 +84,10 @@ class PreferencesRepository(private val context: Context) {
     private val wakeWordEnabledKey = booleanPreferencesKey("wake_word_enabled")
     private val noiseSuppressionEnabledKey = booleanPreferencesKey("noise_suppression_enabled")
     private val bargeInEnabledKey = booleanPreferencesKey("barge_in_enabled")
+    private val floatingOrbEnabledKey = booleanPreferencesKey("floating_orb_enabled")
+    private val floatingOrbSizeDpKey = floatPreferencesKey("floating_orb_size_dp")
+    private val floatingOrbXFractionKey = floatPreferencesKey("floating_orb_x_fraction")
+    private val floatingOrbYOffsetDpKey = floatPreferencesKey("floating_orb_y_offset_dp")
     private val lastEnrolledVersionCodeKey = intPreferencesKey("last_enrolled_version_code")
     private val customModelUrlKey = stringPreferencesKey("custom_model_url")
     private val customModelSha256Key = stringPreferencesKey("custom_model_sha256")
@@ -123,6 +132,16 @@ class PreferencesRepository(private val context: Context) {
                 wakeWordEnabled = prefs[wakeWordEnabledKey] ?: false,
                 noiseSuppressionEnabled = prefs[noiseSuppressionEnabledKey] ?: true,
                 bargeInEnabled = prefs[bargeInEnabledKey] ?: true,
+                floatingOrbEnabled = prefs[floatingOrbEnabledKey] ?: false,
+                floatingOrbSizeDp = FloatingOrbState.sanitizeSizeDp(
+                    prefs[floatingOrbSizeDpKey] ?: FloatingOrbState.DEFAULT_SIZE_DP
+                ),
+                floatingOrbXFraction = FloatingOrbState.sanitizeXFraction(
+                    prefs[floatingOrbXFractionKey] ?: FloatingOrbState.DEFAULT_X_FRACTION
+                ),
+                floatingOrbYOffsetDp = FloatingOrbState.sanitizeYOffsetDp(
+                    prefs[floatingOrbYOffsetDpKey] ?: FloatingOrbState.DEFAULT_Y_OFFSET_DP
+                ),
                 lastEnrolledVersionCode = prefs[lastEnrolledVersionCodeKey] ?: 0,
                 customModelUrl = prefs[customModelUrlKey].orEmpty(),
                 customModelSha256 = prefs[customModelSha256Key].orEmpty(),
@@ -206,6 +225,23 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBargeInEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[bargeInEnabledKey] = enabled }
+    }
+
+    suspend fun setFloatingOrbEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[floatingOrbEnabledKey] = enabled }
+    }
+
+    suspend fun setFloatingOrbSizeDp(sizeDp: Float) {
+        context.jarvisPrefsDataStore.edit {
+            it[floatingOrbSizeDpKey] = FloatingOrbState.sanitizeSizeDp(sizeDp)
+        }
+    }
+
+    suspend fun setFloatingOrbPosition(xFraction: Float, yOffsetDp: Float) {
+        context.jarvisPrefsDataStore.edit {
+            it[floatingOrbXFractionKey] = FloatingOrbState.sanitizeXFraction(xFraction)
+            it[floatingOrbYOffsetDpKey] = FloatingOrbState.sanitizeYOffsetDp(yOffsetDp)
+        }
     }
 
     suspend fun setLastEnrolledVersionCode(versionCode: Int) {

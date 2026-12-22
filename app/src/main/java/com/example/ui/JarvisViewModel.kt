@@ -48,6 +48,8 @@ import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
 import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
+import com.example.overlay.FloatingOrbBus
+import com.example.overlay.FloatingOrbState
 import java.util.UUID
 import com.example.phone.ContactEntry
 import com.example.phone.JarvisLockAccessibilityService
@@ -153,8 +155,13 @@ data class JarvisUiState(
     val isStrangerRejected: Boolean = false,
     val strangerRejectedSeq: Int = 0,
     val isLiveSpeaking: Boolean = false,
+    val isVoiceCheckPausedForSpeech: Boolean = false,
     val noiseSuppressionEnabled: Boolean = true,
     val bargeInEnabled: Boolean = true,
+    val floatingOrbEnabled: Boolean = false,
+    val floatingOrbSizeDp: Float = FloatingOrbState.DEFAULT_SIZE_DP,
+    val floatingOrbXFraction: Float = FloatingOrbState.DEFAULT_X_FRACTION,
+    val floatingOrbYOffsetDp: Float = FloatingOrbState.DEFAULT_Y_OFFSET_DP,
     val lastEnrolledVersionCode: Int = 0,
     val customModelUrl: String = "",
     val customModelSha256: String = "",
@@ -216,22 +223,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 viewModelScope.launch(Dispatchers.Main) {
                     if (isEnrollmentActive) return@launch
                     val lang = uiState.value.language
-                    if (score != null) {
-                        val note = AppStrings.get(lang, com.example.R.string.str_barge_in_triggered_note, score)
-                        appendDiagnostic(note)
-                        runtimeState.update {
-                            it.copy(
-                                isStrangerRejected = false,
-                                lastHeardMatched = true,
-                                lastHeardScore = score,
-                                lastRecognitionEvent = note
-                            )
-                        }
+                    // Cancel any ongoing AI response/streaming immediately
+                    activeSendJob?.cancel()
+                    activeSendJob = null
+                    val note = if (score != null) {
+                        AppStrings.get(lang, com.example.R.string.str_barge_in_triggered_note, score)
+                    } else {
+                        AppStrings.get(lang, com.example.R.string.str_barge_in_paused_voice_check_note)
                     }
+                    appendDiagnostic(note)
                     // Cut TTS immediately and transition straight to listening
                     voiceController.stopSpeaking()
                     runtimeState.update {
                         it.copy(
+                            streamingReply = "",
+                            isVoiceCheckPausedForSpeech = false,
+                            isStrangerRejected = false,
+                            lastHeardMatched = if (score != null) true else it.lastHeardMatched,
+                            lastHeardScore = score ?: it.lastHeardScore,
+                            lastRecognitionEvent = note,
                             voiceState = VoiceSessionState.IDLE,
                             isHandsFreeSession = true
                         )
@@ -312,6 +322,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isStrangerRejected: Boolean = false,
         val strangerRejectedSeq: Int = 0,
         val isLiveSpeaking: Boolean = false,
+        val isVoiceCheckPausedForSpeech: Boolean = false,
         val missingResourcePrompt: ResourcePackUiItem? = null,
         val isAccessibilityLockEnabled: Boolean = false,
         val pendingDisambiguationContacts: List<ContactEntry> = emptyList(),
@@ -397,8 +408,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             isStrangerRejected = runtime.isStrangerRejected,
             strangerRejectedSeq = runtime.strangerRejectedSeq,
             isLiveSpeaking = runtime.isLiveSpeaking,
+            isVoiceCheckPausedForSpeech = runtime.isVoiceCheckPausedForSpeech,
             noiseSuppressionEnabled = prefs.noiseSuppressionEnabled,
             bargeInEnabled = prefs.bargeInEnabled,
+            floatingOrbEnabled = prefs.floatingOrbEnabled,
+            floatingOrbSizeDp = prefs.floatingOrbSizeDp,
+            floatingOrbXFraction = prefs.floatingOrbXFraction,
+            floatingOrbYOffsetDp = prefs.floatingOrbYOffsetDp,
             lastEnrolledVersionCode = prefs.lastEnrolledVersionCode,
             customModelUrl = prefs.customModelUrl,
             customModelSha256 = prefs.customModelSha256,
@@ -556,13 +572,55 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        FloatingOrbBus.onOrbTapped = {
+            viewModelScope.launch(Dispatchers.Main) {
+                onMicTapped(
+                    hasAudioPermission = LiveVoiceServiceBus.hasMicrophonePermission(getApplication()),
+                    onRequestPermission = {}
+                )
+            }
+        }
+        FloatingOrbBus.onOrbPositionChanged = { xFraction, yOffsetDp ->
+            viewModelScope.launch {
+                prefsRepo.setFloatingOrbPosition(xFraction, yOffsetDp)
+            }
+        }
         viewModelScope.launch {
             try {
+                runtimeState.collect { runtime ->
+                    val prefs = latestPrefsSnapshot
+                    FloatingOrbBus.updateState { current ->
+                        current.copy(
+                            amplitude = runtime.audioAmplitude,
+                            isSpeaking = runtime.voiceState == VoiceSessionState.SPEAKING || runtime.isLiveSpeaking,
+                            isListening = runtime.voiceState == VoiceSessionState.LISTENING || runtime.voiceState == VoiceSessionState.LIVE_ACTIVE,
+                            isThinking = runtime.voiceState == VoiceSessionState.THINKING,
+                            isVoiceRejected = runtime.isStrangerRejected,
+                            contentDescription = AppStrings.get(prefs.language, R.string.str_floating_orb_content_desc)
+                        )
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        viewModelScope.launch {
+            try {
+                var initialPositionApplied = false
                 prefsRepo.preferencesFlow.collect { prefs ->
                     latestPrefsSnapshot = prefs
                     wakeWordController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
+                    FloatingOrbBus.updateState { current ->
+                        current.copy(
+                            sizeDp = prefs.floatingOrbSizeDp,
+                            xFraction = if (!initialPositionApplied) prefs.floatingOrbXFraction else current.xFraction,
+                            yOffsetDp = if (!initialPositionApplied) prefs.floatingOrbYOffsetDp else current.yOffsetDp,
+                            contentDescription = AppStrings.get(prefs.language, R.string.str_floating_orb_content_desc)
+                        )
+                    }
+                    initialPositionApplied = true
+                    FloatingOrbBus.syncService(getApplication(), prefs.floatingOrbEnabled)
                     if (prefs.wakeWordEnabled) {
                         val runtime = runtimeState.value
                         if (!isEnrollmentActive &&
@@ -833,10 +891,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             !streamActive && (state.voiceState == VoiceSessionState.SPEAKING || state.voiceState == VoiceSessionState.THINKING) -> VoiceSessionState.IDLE
                             else -> state.voiceState
                         }
-                        state.copy(voiceState = nextVoiceState)
+                        state.copy(
+                            voiceState = nextVoiceState,
+                            isVoiceCheckPausedForSpeech = speaking && latestPrefsSnapshot.bargeInEnabled
+                        )
                     }
                     if (speaking) {
-                        val canBargeIn = (latestPrefsSnapshot?.bargeInEnabled ?: true) &&
+                        val canBargeIn = latestPrefsSnapshot.bargeInEnabled &&
                             !isEnrollmentActive &&
                             !liveVoiceController.isLiveActive() &&
                             LiveVoiceServiceBus.hasMicrophonePermission(getApplication())
@@ -1115,7 +1176,31 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onModelSpeakingChanged = { speaking ->
             viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update { it.copy(isLiveSpeaking = speaking) }
+                runtimeState.update {
+                    it.copy(
+                        isLiveSpeaking = speaking,
+                        isVoiceCheckPausedForSpeech = speaking && latestPrefsSnapshot.bargeInEnabled
+                    )
+                }
+            }
+        },
+        onBargeInTriggered = {
+            viewModelScope.launch(Dispatchers.Main) {
+                activeSendJob?.cancel()
+                activeSendJob = null
+                val note = AppStrings.get(
+                    latestPrefsSnapshot.language,
+                    com.example.R.string.str_barge_in_paused_voice_check_note
+                )
+                appendDiagnostic(note)
+                runtimeState.update {
+                    it.copy(
+                        streamingReply = "",
+                        isLiveSpeaking = false,
+                        isVoiceCheckPausedForSpeech = false,
+                        lastRecognitionEvent = note
+                    )
+                }
             }
         }
     )
@@ -2878,10 +2963,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         liveVoiceController.bargeInEnabled = enabled
         if (!enabled) {
             bargeInListener.stop()
+            runtimeState.update { it.copy(isVoiceCheckPausedForSpeech = false) }
         }
         viewModelScope.launch {
             prefsRepo.setBargeInEnabled(enabled)
         }
+    }
+
+    fun setFloatingOrbEnabled(enabled: Boolean) {
+        FloatingOrbBus.syncService(getApplication(), enabled)
+        viewModelScope.launch {
+            prefsRepo.setFloatingOrbEnabled(enabled)
+        }
+    }
+
+    fun setFloatingOrbSizeDp(sizeDp: Float) {
+        val clamped = FloatingOrbState.sanitizeSizeDp(sizeDp)
+        FloatingOrbBus.updateState { it.copy(sizeDp = clamped) }
+        viewModelScope.launch {
+            prefsRepo.setFloatingOrbSizeDp(clamped)
+        }
+    }
+
+    fun refreshFloatingOrbPermission() {
+        FloatingOrbBus.syncService(getApplication(), latestPrefsSnapshot.floatingOrbEnabled)
     }
 
     fun startInAppUpdate(downloadUrl: String) {
@@ -3737,6 +3842,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         networkCallback = null
         LiveVoiceServiceBus.onStopLiveRequested = null
+        FloatingOrbBus.onOrbTapped = null
+        FloatingOrbBus.onOrbPositionChanged = null
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
         bargeInListener.release()

@@ -437,7 +437,7 @@
     <string name="str_pack_date_label">Pack date: %1$s</string>
     <string name="str_back_button_desc">Back</string>
     <string name="str_barge_in_title">Interrupt when I speak</string>
-    <string name="str_barge_in_desc">While Jarvis speaks, keep listening with AcousticEchoCanceler &amp; NoiseSuppressor. Stops immediately when your voiceprint matches (default ON).</string>
+    <string name="str_barge_in_desc">While Jarvis speaks, voice-check pauses temporarily and AcousticEchoCanceler &amp; NoiseSuppressor separate speaker echo. When you speak, the current reply is cancelled immediately and voice-check resumes after speech ends (default ON).</string>
     <string name="str_stop_speech_button">Stop</string>
     <string name="str_stop_speech_desc">Stop Jarvis speech only</string>
     <string name="str_enrollment_phone_mic_only_note">Use phone microphone only — remove wired, USB, or Bluetooth earphones before enrolling.</string>
@@ -445,4 +445,20 @@
     <string name="str_enrollment_score_range_saved">New voiceprint saved! Score range: %1$.2f – %2$.2f</string>
     <string name="str_enrollment_score_range_label">Enrolled score range: %1$.2f – %2$.2f</string>
     <string name="str_barge_in_triggered_note">Interrupted by your voice (score %1$.2f)</string>
+    <string name="str_barge_in_paused_voice_check_note">Interrupted by your voice — ongoing reply cancelled</string>
+    <string name="str_floating_orb_section">Floating Orb Overlay</string>
+    <string name="str_floating_orb_toggle_title">Show floating Jarvis orb</string>
+    <string name="str_floating_orb_toggle_desc">Shows a glowing draggable cyan orb on top of apps. Pulses with voice and turns red if your voice is not matched.</string>
+    <string name="str_floating_orb_size_title">Orb size</string>
+    <string name="str_floating_orb_size_value">%1$d dp</string>
+    <string name="str_floating_orb_size_hint">Slide to resize the floating orb (saved automatically).</string>
+    <string name="str_floating_orb_perm_title">Display over other apps permission</string>
+    <string name="str_floating_orb_perm_desc">To float the glowing Jarvis orb above other apps, allow \"Display over other apps\" in Android Settings.</string>
+    <string name="str_floating_orb_grant_perm_button">Allow Overlay Permission</string>
+    <string name="str_floating_orb_perm_granted_badge">Overlay permission granted</string>
+    <string name="str_floating_orb_perm_missing_badge">Overlay permission needed</string>
+    <string name="str_floating_orb_color_legend_cyan">Cyan: Normal / Matched</string>
+    <string name="str_floating_orb_color_legend_red">Red: Voice Not Matched</string>
+    <string name="str_floating_orb_content_desc">Floating Jarvis orb — tap to open or toggle mic, drag to move</string>
+    <string name="str_floating_orb_drag_hint">Drag anywhere • Tap to open Jarvis or toggle mic</string>
 </resources>

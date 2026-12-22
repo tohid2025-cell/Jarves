@@ -437,7 +437,7 @@
     <string name="str_pack_date_label">প্যাকের তারিখ: %1$s</string>
     <string name="str_back_button_desc">পিছনে</string>
     <string name="str_barge_in_title">কথার সময় আমার কথায় থামুক</string>
-    <string name="str_barge_in_desc">জারভিস বলার সময়ও AcousticEchoCanceler ও NoiseSuppressor চালু রেখে শুনবে। শুধু আপনার ভয়েসপ্রিন্ট মিললে সাথে সাথে থেমে আপনাকে শুনবে (ডিফল্ট চালু)।</string>
+    <string name="str_barge_in_desc">জারভিস বলার সময় ভয়েস-চেক সাময়িকভাবে বন্ধ থাকে এবং AcousticEchoCanceler ও NoiseSuppressor দিয়ে স্পিকারের ইকো আলাদা করে। আপনার কথা ধরা পড়লেই চলমান উত্তর বাতিল করে সাথে সাথে শোনে এবং বলা শেষ হলে ভয়েস-চেক আবার চালু হয় (ডিফল্ট চালু)।</string>
     <string name="str_stop_speech_button">থামো</string>
     <string name="str_stop_speech_desc">শুধু জারভিসের কথা থামান</string>
     <string name="str_enrollment_phone_mic_only_note">শুধু ফোনের মাইক্রোফোন ব্যবহার করুন — এনরোল করার আগে তারযুক্ত, USB বা ব্লুটুথ ইয়ারফোন খুলে নিন।</string>
@@ -445,4 +445,20 @@
     <string name="str_enrollment_score_range_saved">নতুন ভয়েসপ্রিন্ট সেভ হয়েছে! স্কোর রেঞ্জ: %1$.2f – %2$.2f</string>
     <string name="str_enrollment_score_range_label">সেভ করা স্কোর রেঞ্জ: %1$.2f – %2$.2f</string>
     <string name="str_barge_in_triggered_note">আপনার কথায় থেমেছে (স্কোর %1$.2f)</string>
+    <string name="str_barge_in_paused_voice_check_note">আপনার কথা শোনা গেছে — চলমান উত্তর বাতিল হয়েছে</string>
+    <string name="str_floating_orb_section">ভাসমান অর্ব (ওভারলে)</string>
+    <string name="str_floating_orb_toggle_title">ভাসমান জারভিস অর্ব দেখাও</string>
+    <string name="str_floating_orb_toggle_desc">অন্য অ্যাপের উপরেও আলোকিত ড্র্যাগ-যোগ্য সায়ান অর্ব দেখাবে। কথার আওয়াজের সাথে বড়-ছোট হবে এবং ভয়েস না মিললে লাল হবে।</string>
+    <string name="str_floating_orb_size_title">অর্বের আকার</string>
+    <string name="str_floating_orb_size_value">%1$d dp</string>
+    <string name="str_floating_orb_size_hint">স্লাইডার টেনে ভাসমান অর্ব ছোট-বড় করুন (স্বয়ংক্রিয়ভাবে সেভ হয়)।</string>
+    <string name="str_floating_orb_perm_title">অন্য অ্যাপের উপরে দেখানোর অনুমতি</string>
+    <string name="str_floating_orb_perm_desc">অন্য অ্যাপের উপরে আলোকিত জারভিস অর্ব দেখাতে Android সেটিংস থেকে \"Display over other apps\" অনুমতি দিন।</string>
+    <string name="str_floating_orb_grant_perm_button">ওভারলে অনুমতি দিন</string>
+    <string name="str_floating_orb_perm_granted_badge">ওভারলে অনুমতি দেওয়া আছে</string>
+    <string name="str_floating_orb_perm_missing_badge">ওভারলে অনুমতি প্রয়োজন</string>
+    <string name="str_floating_orb_color_legend_cyan">সায়ান-নীল: স্বাভাবিক / শনাক্ত</string>
+    <string name="str_floating_orb_color_legend_red">লাল: ভয়েস শনাক্ত হয়নি</string>
+    <string name="str_floating_orb_content_desc">ভাসমান জারভিস অর্ব — ট্যাপ করলে অ্যাপ/মাইক খুলবে, টেনে সরানো যাবে</string>
+    <string name="str_floating_orb_drag_hint">টেনে যেকোনো জায়গায় নিন • ট্যাপ করলে জারভিস খুলবে বা মাইক চলবে</string>
 </resources>

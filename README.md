@@ -23,7 +23,12 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Voice control, each needing a voiceprint match: calls, timer, alarm, calendar, navigation, phone lock, opening any app
 - Phone Control settings with a toggle for each feature
 - Cyan orb theme and orb animation that reacts to voice
-- In-app update check
+- Frosted glass UI cards, bottom navigation, Settings sections, Guide cards, and orb area
+- Personal memory lists (Likes/Dislikes, Knowledge, Learn Mode) with search, edit, delete confirmation, and recall
+- Instant barge-in while Jarvis speaks: speaking cancels the ongoing reply and immediately starts listening, with `AcousticEchoCanceler` + `NoiseSuppressor` and voice-check temporarily paused during speech (resumed automatically afterwards)
+- Phone-mic-only voice enrollment (8–10 sentences, earphone check, score range preview) and dedicated Stop (`থামো`) button
+- Draggable holographic floating overlay orb over other apps (`SYSTEM_ALERT_WINDOW`): tap to open Jarvis or toggle the mic, live size slider (36–112 dp), audio-reactive pulse, cyan glow normally and red when voice does not match
+- In-app update check (see [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG.bn.md](CHANGELOG.bn.md))
 
 ## Coming Later (Planned Features)
 
@@ -40,4 +45,4 @@ Jarvis checks `config/version.json` on GitHub (`tohid2025-cell/Jarves`) first an
 
 - API keys and optional GitHub tokens entered in Settings are encrypted on-device via `AndroidKeyStore` (AES-GCM).
 - Signing keys and local secret files (`*.jks`, `*.keystore`, `*.keystore.base64`, `keystore.properties`, `local.properties`, `.env`, `debug.keystore`) are excluded in `.gitignore`.
-- Current repository version: **v2.20** (`versionCode = 31`).
+- Current repository version: **v2.23** (`versionCode = 34`).

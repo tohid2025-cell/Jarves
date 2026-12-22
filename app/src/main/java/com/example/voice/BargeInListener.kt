@@ -9,7 +9,6 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import java.io.ByteArrayOutputStream
@@ -24,14 +23,17 @@ import kotlin.math.max
  * "Interrupt when I speak" (barge-in) is ON.
  *
  * - Attaches AcousticEchoCanceler + NoiseSuppressor so Jarvis does not hear its own speaker.
- * - Verifies speech against the enrolled voiceprint before interrupting:
- *   - MATCHED  -> invokes [onVerifiedBargeIn] immediately (~300ms after onset window).
- *   - REJECTED -> keeps TTS speaking, invokes [onStrangerRejected] so the red box appears.
+ * - Temporarily pauses on-device voice-check while Jarvis speaks (v2.23):
+ *   - Uses a short ~250ms echo guard + echo-safe RMS/VAD threshold to ignore speaker echo.
+ *   - On clear user speech, stops monitoring and invokes [onVerifiedBargeIn] immediately
+ *     so ongoing speech/reply is cancelled and listening begins right away.
  * - Yields immediately whenever another component acquires [MicOwnershipManager].
  */
 class BargeInListener(
+    @Suppress("unused")
     private val speakerVerifier: SpeakerVerificationCoordinator,
     private val onVerifiedBargeIn: (score: Float?) -> Unit,
+    @Suppress("unused")
     private val onStrangerRejected: (score: Float, threshold: Float) -> Unit,
     private val onDiagnosticEvent: (String) -> Unit = {}
 ) {
@@ -183,13 +185,13 @@ class BargeInListener(
             } catch (_: Exception) {
             }
 
+            val captureStartedAtMs = System.currentTimeMillis()
             val buf = ByteArray(CHUNK_BYTES)
             val preRoll = ArrayDeque<ByteArray>()
             val speechBuf = ByteArrayOutputStream()
-            var ambientRms = 0.008f
+            var ambientRms = 0.010f
             var inSpeech = false
-            var verifying = false
-            var waitingSilence = false
+            var evaluating = false
             var quietChunks = 0
 
             try {
@@ -201,30 +203,22 @@ class BargeInListener(
                     if (!isActive.get() || seq.get() != currentSeq) break
                     if (read <= 0) continue
 
-                    val chunk = buf.copyOf(read)
-                    val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
-                    val onsetThresh = max(SPEECH_ONSET_RMS, ambientRms * 2.4f).coerceAtMost(0.065f)
-
-                    if (waitingSilence) {
-                        if (rms < SPEECH_CONTINUE_RMS) {
-                            quietChunks++
-                            if (quietChunks >= SILENCE_RESET_CHUNKS) {
-                                waitingSilence = false
-                                quietChunks = 0
-                            }
-                        } else {
-                            quietChunks = 0
-                        }
+                    // Brief echo guard right after capture starts so speaker onset does not self-interrupt
+                    if (System.currentTimeMillis() - captureStartedAtMs < ECHO_GUARD_MS) {
                         continue
                     }
 
-                    if (verifying) {
+                    val chunk = buf.copyOf(read)
+                    val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
+                    val onsetThresh = max(SPEECH_ONSET_RMS, ambientRms * 2.5f).coerceAtMost(0.075f)
+
+                    if (evaluating) {
                         continue
                     }
 
                     if (!inSpeech) {
-                        if (rms < 0.03f) {
-                            ambientRms = (ambientRms * 0.94f + rms * 0.06f).coerceIn(0.004f, 0.025f)
+                        if (rms < 0.035f) {
+                            ambientRms = (ambientRms * 0.94f + rms * 0.06f).coerceIn(0.004f, 0.028f)
                         }
                         preRoll.addLast(chunk)
                         while (preRoll.size > PRE_ROLL_CHUNKS) preRoll.removeFirst()
@@ -244,73 +238,41 @@ class BargeInListener(
                             quietChunks++
                         }
 
-                        val readyToVerify = speechBuf.size() >= BARGE_IN_VERIFY_BYTES
-                        val shortPauseDone = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() >= MIN_VERIFY_BYTES
-                        val droppedTooShort = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() < MIN_VERIFY_BYTES
+                        val readyToCheck = speechBuf.size() >= BARGE_IN_CHECK_BYTES
+                        val shortPauseDone = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() >= MIN_CHECK_BYTES
+                        val droppedTooShort = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() < MIN_CHECK_BYTES
 
                         if (droppedTooShort) {
                             inSpeech = false
                             quietChunks = 0
                             speechBuf.reset()
                             preRoll.clear()
-                        } else if (readyToVerify || shortPauseDone) {
+                        } else if (readyToCheck || shortPauseDone) {
                             val pcm = speechBuf.toByteArray()
                             inSpeech = false
                             quietChunks = 0
                             speechBuf.reset()
                             preRoll.clear()
-                            verifying = true
+                            evaluating = true
 
                             verifyExecutor.execute {
                                 try {
                                     if (!isActive.get() || seq.get() != currentSeq) return@execute
                                     val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcm)
-                                    if (speakerVerifier.shouldGateSpeech()) {
-                                        val eval = speakerVerifier.evaluateWithOutcome(
-                                            samples = floats,
-                                            allowAdaptiveLearning = false,
-                                            isAssistantSpeaking = true
-                                        )
-                                        if (!isActive.get() || seq.get() != currentSeq) return@execute
-                                        when (eval.status) {
-                                            SpeakerEvalStatus.MATCHED -> {
-                                                // Stop monitor first, then interrupt TTS immediately
-                                                val sc = eval.score
-                                                if (isActive.compareAndSet(true, false)) {
-                                                    seq.incrementAndGet()
-                                                    postMain {
-                                                        onDiagnosticEvent("Barge-in matched (%.2f)".format(sc ?: 0f))
-                                                        onVerifiedBargeIn(sc)
-                                                    }
-                                                }
-                                            }
-                                            SpeakerEvalStatus.REJECTED_STRANGER -> {
-                                                // Keep Jarvis speaking — show red rejected box only
-                                                waitingSilence = true
-                                                quietChunks = 0
-                                                postMain {
-                                                    onStrangerRejected(eval.score ?: 0f, eval.threshold)
-                                                }
-                                            }
-                                            SpeakerEvalStatus.SILENCE_NO_SPEECH,
-                                            SpeakerEvalStatus.ERROR -> {
-                                                // Ignore ambient sound or speaker bleed
-                                            }
-                                        }
-                                    } else {
-                                        val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(floats)
-                                        if (vad.hasClearSpeech && vad.meanActiveRms >= UNGATED_BARGE_IN_MIN_RMS) {
-                                            if (isActive.compareAndSet(true, false)) {
-                                                seq.incrementAndGet()
-                                                postMain {
-                                                    onDiagnosticEvent("Barge-in detected (voice gate OFF)")
-                                                    onVerifiedBargeIn(null)
-                                                }
+                                    // v2.23 Choice 2: Voice-check is temporarily paused while Jarvis speaks.
+                                    // AEC + NoiseSuppressor + echo guard + echo-safe RMS/VAD isolate user speech.
+                                    val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(floats)
+                                    if (vad.hasClearSpeech && vad.meanActiveRms >= ECHO_SAFE_BARGE_IN_MIN_RMS) {
+                                        if (isActive.compareAndSet(true, false)) {
+                                            seq.incrementAndGet()
+                                            postMain {
+                                                onDiagnosticEvent("Barge-in triggered (voice-check paused while speaking)")
+                                                onVerifiedBargeIn(null)
                                             }
                                         }
                                     }
                                 } finally {
-                                    verifying = false
+                                    evaluating = false
                                 }
                             }
                         }
@@ -383,13 +345,13 @@ class BargeInListener(
     companion object {
         const val MIC_OWNER_ID = "barge_in_listener"
         private const val CHUNK_BYTES = 640 // 20ms PCM16 mono @ 16kHz
-        private const val PRE_ROLL_CHUNKS = 8 // 160ms pre-roll
-        private const val BARGE_IN_VERIFY_BYTES = 16_000 // ~500ms window for fast barge-in
-        private const val MIN_VERIFY_BYTES = 9_600 // ~300ms minimum
-        private const val SHORT_PAUSE_CHUNKS = 10 // 200ms pause
-        private const val SILENCE_RESET_CHUNKS = 14 // 280ms silence reset
-        private const val SPEECH_ONSET_RMS = 0.032f
-        private const val SPEECH_CONTINUE_RMS = 0.018f
-        private const val UNGATED_BARGE_IN_MIN_RMS = 0.050f
+        private const val ECHO_GUARD_MS = 250L
+        private const val PRE_ROLL_CHUNKS = 6 // 120ms pre-roll
+        private const val BARGE_IN_CHECK_BYTES = 9_600 // ~300ms window for instant barge-in
+        private const val MIN_CHECK_BYTES = 6_400 // ~200ms minimum
+        private const val SHORT_PAUSE_CHUNKS = 8 // 160ms pause
+        private const val SPEECH_ONSET_RMS = 0.042f
+        private const val SPEECH_CONTINUE_RMS = 0.022f
+        private const val ECHO_SAFE_BARGE_IN_MIN_RMS = 0.048f
     }
 }

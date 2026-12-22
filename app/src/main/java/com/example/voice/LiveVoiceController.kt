@@ -55,7 +55,8 @@ class LiveVoiceController(
     private val onDiagnosticEvent: (String) -> Unit = {},
     private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
     private val onSpeakerMatched: ((score: Float) -> Unit)? = null,
-    private val onModelSpeakingChanged: ((Boolean) -> Unit)? = null
+    private val onModelSpeakingChanged: ((Boolean) -> Unit)? = null,
+    private val onBargeInTriggered: (() -> Unit)? = null
 ) {
 
     private val client = EthernetAwareHttpFactory.createBuilder(
@@ -98,7 +99,15 @@ class LiveVoiceController(
     @Volatile
     private var lastAudioEnqueuedAtMs = 0L
     @Volatile
+    private var lastPlaybackStartedAtMs = 0L
+    @Volatile
     private var lastAmplitudePostedAtMs = 0L
+    private val bargeInLock = Any()
+    private val bargeInPreRoll = ArrayDeque<ByteArray>()
+    private val bargeInSpeechFrames = mutableListOf<ByteArray>()
+    private val bargeInSpeechStream = ByteArrayOutputStream()
+    private var bargeInActive = false
+    private var bargeInQuietChunks = 0
 
     private var watchdogThread: Thread? = null
     private var audioRecord: AudioRecord? = null
@@ -151,7 +160,22 @@ class LiveVoiceController(
     private fun updateModelSpeaking(speaking: Boolean) {
         val prev = isModelSpeaking.getAndSet(speaking)
         if (prev != speaking) {
+            if (speaking) {
+                lastPlaybackStartedAtMs = System.currentTimeMillis()
+            } else {
+                resetBargeInBuffer()
+            }
             postToMain { onModelSpeakingChanged?.invoke(speaking) }
+        }
+    }
+
+    private fun resetBargeInBuffer() {
+        synchronized(bargeInLock) {
+            bargeInPreRoll.clear()
+            bargeInSpeechFrames.clear()
+            bargeInSpeechStream.reset()
+            bargeInActive = false
+            bargeInQuietChunks = 0
         }
     }
 
@@ -808,9 +832,22 @@ class LiveVoiceController(
                                 verifyPcmStream.reset()
                                 gateState = GateState.IDLE_SILENCE
                             }
+                            resetBargeInBuffer()
+                        } else if (aiSpeakingNow && bargeInEnabled) {
+                            // v2.23 Choice 2: Pause voice-check temporarily while Jarvis speaks.
+                            // Use AEC + NoiseSuppressor + 250ms echo guard + echo-safe VAD to stop immediately.
+                            synchronized(gateLock) {
+                                preRollFrames.clear()
+                                pendingTurnFrames.clear()
+                                verifyPcmStream.reset()
+                                gateState = GateState.IDLE_SILENCE
+                            }
+                            handleSpeakingBargeInChunk(sessionId, chunk)
                         } else if (verifier?.shouldGateSpeech() == true) {
+                            resetBargeInBuffer()
                             handleGatedAudioChunk(sessionId, verifier, chunk)
                         } else {
+                            resetBargeInBuffer()
                             if (verifier != null) {
                                 synchronized(gateLock) {
                                     recentUnverifiedRing.addLast(chunk)
@@ -895,6 +932,90 @@ class LiveVoiceController(
                 """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
             )
         } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Monitors user audio while Jarvis is speaking with on-device voice-check temporarily paused.
+     * Relies on hardware AEC + NoiseSuppressor, a 250ms speaker-onset echo guard, and an
+     * echo-safe RMS/VAD threshold so Jarvis never self-interrupts on its own speaker output.
+     * When clear user speech is detected, playback stops immediately, pending output transcript
+     * is cleared, [onBargeInTriggered] is posted, and buffered opening frames stream through.
+     */
+    private fun handleSpeakingBargeInChunk(sessionId: Int, chunk: ByteArray) {
+        if (!isRunning || sessionSeq.get() != sessionId) return
+        val now = System.currentTimeMillis()
+        if (now - lastPlaybackStartedAtMs < BARGE_IN_ECHO_GUARD_MS) {
+            return
+        }
+        val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
+        var triggerFrames: List<ByteArray>? = null
+        var candidateBytes: ByteArray? = null
+
+        synchronized(bargeInLock) {
+            if (!bargeInActive) {
+                bargeInPreRoll.addLast(chunk)
+                while (bargeInPreRoll.size > BARGE_IN_PRE_ROLL_CHUNKS) {
+                    bargeInPreRoll.removeFirst()
+                }
+                if (rms >= BARGE_IN_ONSET_RMS) {
+                    bargeInActive = true
+                    bargeInQuietChunks = 0
+                    bargeInSpeechFrames.clear()
+                    bargeInSpeechStream.reset()
+                    for (pre in bargeInPreRoll) {
+                        bargeInSpeechFrames.add(pre)
+                        bargeInSpeechStream.write(pre)
+                    }
+                    bargeInPreRoll.clear()
+                }
+            } else {
+                bargeInSpeechFrames.add(chunk)
+                bargeInSpeechStream.write(chunk)
+                bargeInQuietChunks = if (rms >= BARGE_IN_CONTINUE_RMS) 0 else bargeInQuietChunks + 1
+
+                if (bargeInQuietChunks >= BARGE_IN_DROP_SILENCE_CHUNKS &&
+                    bargeInSpeechStream.size() < BARGE_IN_MIN_BYTES
+                ) {
+                    bargeInActive = false
+                    bargeInQuietChunks = 0
+                    bargeInSpeechFrames.clear()
+                    bargeInSpeechStream.reset()
+                } else if (bargeInSpeechStream.size() >= BARGE_IN_CHECK_BYTES ||
+                    (bargeInQuietChunks >= BARGE_IN_DROP_SILENCE_CHUNKS &&
+                        bargeInSpeechStream.size() >= BARGE_IN_MIN_BYTES)
+                ) {
+                    candidateBytes = bargeInSpeechStream.toByteArray()
+                    triggerFrames = bargeInSpeechFrames.toList()
+                    bargeInActive = false
+                    bargeInQuietChunks = 0
+                    bargeInSpeechFrames.clear()
+                    bargeInSpeechStream.reset()
+                    bargeInPreRoll.clear()
+                }
+            }
+        }
+
+        val pcm = candidateBytes ?: return
+        val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcm)
+        val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(floats)
+        if (vad.hasClearSpeech && vad.meanActiveRms >= BARGE_IN_ECHO_SAFE_MIN_RMS) {
+            flushAudioPlayback()
+            lastAudioEnqueuedAtMs = 0L
+            synchronized(transcriptLock) {
+                pendingOutputTranscript.clear()
+            }
+            synchronized(gateLock) {
+                gateState = GateState.IDLE_SILENCE
+                quietChunkStreak = 0
+            }
+            postToMain {
+                if (isRunning && sessionSeq.get() == sessionId) {
+                    onDiagnosticEvent("Live barge-in triggered (voice-check paused during speech)")
+                    onBargeInTriggered?.invoke()
+                }
+            }
+            triggerFrames?.forEach { sendAudioChunkToSocket(it) }
         }
     }
 
@@ -1439,6 +1560,14 @@ class LiveVoiceController(
         private const val PRE_ROLL_CHUNKS = 12 // 240ms pre-roll before onset
         private const val VERIFY_WINDOW_BYTES = 24_000 // ~0.75s (240ms pre-roll + ~510ms speech) @ 16kHz PCM16
         private const val BARGE_IN_VERIFY_WINDOW_BYTES = 16_000 // ~0.50s for fast barge-in interruption
+        private const val BARGE_IN_ECHO_GUARD_MS = 250L
+        private const val BARGE_IN_PRE_ROLL_CHUNKS = 6 // 120ms pre-roll
+        private const val BARGE_IN_CHECK_BYTES = 9_600 // ~300ms echo-safe check window
+        private const val BARGE_IN_MIN_BYTES = 6_400 // ~200ms minimum
+        private const val BARGE_IN_DROP_SILENCE_CHUNKS = 8 // 160ms pause
+        private const val BARGE_IN_ONSET_RMS = 0.044f
+        private const val BARGE_IN_CONTINUE_RMS = 0.022f
+        private const val BARGE_IN_ECHO_SAFE_MIN_RMS = 0.048f
         private const val MIN_SHORT_VERIFY_BYTES = 9_600 // 0.30s minimum for short words
         private const val SILENCE_RESET_CHUNKS = 12 // 240ms so rejected odd sounds clear fast
         private const val SILENCE_END_TURN_CHUNKS = 60 // 1.2s faster speech-end handoff

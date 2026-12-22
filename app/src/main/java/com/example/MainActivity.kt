@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.i18n.AppStrings
+import com.example.overlay.FloatingOrbBus
 import com.example.ui.JarvisApp
 import com.example.ui.theme.JarvisTheme
 import com.example.voice.LiveVoiceServiceBus
@@ -35,9 +36,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        FloatingOrbBus.isAppInForeground = true
         if (LiveVoiceServiceBus.isLiveSessionActive.value || LiveVoiceServiceBus.isWakeWordStandby.value) {
             LiveVoiceServiceBus.startIfPermitted(this)
         }
+    }
+
+    override fun onPause() {
+        FloatingOrbBus.isAppInForeground = false
+        super.onPause()
     }
 
     override fun onDestroy() {

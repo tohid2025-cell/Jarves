@@ -718,6 +718,7 @@ class ExampleUnitTest {
             assertTrue(String.format(s.getValue("str_enrollment_score_range_saved"), 0.72f, 0.91f).isNotBlank())
             assertTrue(String.format(s.getValue("str_enrollment_score_range_label"), 0.72f, 0.91f).isNotBlank())
             assertTrue(String.format(s.getValue("str_barge_in_triggered_note"), 0.68f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_floating_orb_size_value"), 60).isNotBlank())
         }
     }
 
@@ -725,20 +726,20 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 33,
-              "versionName": "2.22",
+              "versionCode": 34,
+              "versionName": "2.23",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Personal lists & offline packs",
-              "changelog_bn": "ব্যক্তিগত লিস্ট ও অফলাইন প্যাক"
+              "changelog_en": "Instant barge-in & floating orb",
+              "changelog_bn": "তাৎক্ষণিক বার্জ-ইন ও ভাসমান অর্ব"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(33, parsed!!.versionCode)
-        assertEquals("2.22", parsed.versionName)
+        assertEquals(34, parsed!!.versionCode)
+        assertEquals("2.23", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Personal lists & offline packs", parsed.changelogEn)
-        assertEquals("ব্যক্তিগত লিস্ট ও অফলাইন প্যাক", parsed.changelogBn)
+        assertEquals("Instant barge-in & floating orb", parsed.changelogEn)
+        assertEquals("তাৎক্ষণিক বার্জ-ইন ও ভাসমান অর্ব", parsed.changelogBn)
     }
 
     @Test
@@ -866,6 +867,30 @@ class ExampleUnitTest {
         assertFalse(dev.isEarphoneDeviceType(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC))
 
         assertTrue(com.example.data.local.JarvisPreferencesSnapshot().bargeInEnabled)
+    }
+
+    @Test
+    fun floatingOrbStateClampsBoundsAndDefaultsMatchV223() {
+        val prefs = com.example.data.local.JarvisPreferencesSnapshot()
+        assertFalse(prefs.floatingOrbEnabled)
+        assertEquals(60f, prefs.floatingOrbSizeDp, 1e-4f)
+        assertTrue(prefs.bargeInEnabled)
+
+        val clamped = com.example.overlay.FloatingOrbState(
+            sizeDp = 999f,
+            xFraction = -2f,
+            yOffsetDp = Float.NaN,
+            amplitude = Float.POSITIVE_INFINITY
+        ).sanitized()
+        assertEquals(com.example.overlay.FloatingOrbState.MAX_SIZE_DP, clamped.sizeDp, 1e-4f)
+        assertEquals(0f, clamped.xFraction, 1e-4f)
+        assertEquals(com.example.overlay.FloatingOrbState.DEFAULT_Y_OFFSET_DP, clamped.yOffsetDp, 1e-4f)
+        assertEquals(0f, clamped.amplitude, 1e-4f)
+
+        val tooSmall = com.example.overlay.FloatingOrbState(sizeDp = 10f, xFraction = 1.5f, amplitude = 2f).sanitized()
+        assertEquals(com.example.overlay.FloatingOrbState.MIN_SIZE_DP, tooSmall.sizeDp, 1e-4f)
+        assertEquals(1f, tooSmall.xFraction, 1e-4f)
+        assertEquals(1f, tooSmall.amplitude, 1e-4f)
     }
 }
 

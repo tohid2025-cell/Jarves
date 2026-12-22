@@ -79,4 +79,34 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_stop_speech_button)
         )
     }
+
+    @Test
+    fun `floating orb strings resolve in English and Bangla`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val enTitle = com.example.i18n.AppStrings.get(
+            com.example.model.AppLanguage.ENGLISH,
+            R.string.str_floating_orb_section
+        )
+        val bnTitle = com.example.i18n.AppStrings.get(
+            com.example.model.AppLanguage.BENGALI,
+            R.string.str_floating_orb_section
+        )
+        assertNotNull(enTitle)
+        assertNotNull(bnTitle)
+        assertFalse(enTitle.isBlank())
+        assertFalse(bnTitle.isBlank())
+        val enSize = com.example.i18n.AppStrings.get(
+            com.example.model.AppLanguage.ENGLISH,
+            R.string.str_floating_orb_size_value,
+            60
+        )
+        val bnSize = com.example.i18n.AppStrings.get(
+            com.example.model.AppLanguage.BENGALI,
+            R.string.str_floating_orb_size_value,
+            60
+        )
+        assertFalse(enSize.isBlank())
+        assertFalse(bnSize.isBlank())
+    }
 }

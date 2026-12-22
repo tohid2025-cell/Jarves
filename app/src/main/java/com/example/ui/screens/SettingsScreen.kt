@@ -5,7 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -101,8 +106,18 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
+import com.example.overlay.FloatingOrbBus
+import com.example.overlay.FloatingOrbState
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.glassPanel
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -140,6 +155,9 @@ fun SettingsScreen(
     onResetLearnedVoiceprint: () -> Unit = {},
     onToggleNoiseSuppression: (Boolean) -> Unit = {},
     onToggleBargeIn: (Boolean) -> Unit = {},
+    onToggleFloatingOrb: (Boolean) -> Unit = {},
+    onUpdateFloatingOrbSize: (Float) -> Unit = {},
+    onRefreshFloatingOrbPermission: () -> Unit = {},
     onStartInAppUpdate: (String) -> Unit = {},
     onOpenInstallPermissionSettings: () -> Unit = {},
     onRetryInAppInstall: () -> Unit = {},
@@ -175,6 +193,42 @@ fun SettingsScreen(
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
     var pendingImportPackId by remember { mutableStateOf<String?>(null) }
+    var hasOverlayPermission by remember { mutableStateOf(FloatingOrbBus.canDrawOverlays(context)) }
+    var showOverlayPermDialog by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasOverlayPermission = FloatingOrbBus.canDrawOverlays(context)
+                onRefreshFloatingOrbPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    val openOverlaySettings: () -> Unit = {
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     val resourceFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1312,6 +1366,266 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+
+            // 5b-1b. Floating Overlay Orb (v2.23)
+            if (showOverlayPermDialog) {
+                AlertDialog(
+                    onDismissRequest = { showOverlayPermDialog = false },
+                    containerColor = SurfaceElevated,
+                    title = {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_perm_title),
+                            color = TextPrimary
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_perm_desc),
+                            color = TextSecondary
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showOverlayPermDialog = false
+                                openOverlaySettings()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            modifier = Modifier.testTag("floating_orb_dialog_grant_button")
+                        ) {
+                            Text(AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_grant_perm_button))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showOverlayPermDialog = false }) {
+                            Text(strings.cancel, color = TextSecondary)
+                        }
+                    }
+                )
+            }
+
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_section)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_toggle_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_toggle_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = uiState.floatingOrbEnabled && hasOverlayPermission,
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !FloatingOrbBus.canDrawOverlays(context)) {
+                                hasOverlayPermission = false
+                                showOverlayPermDialog = true
+                            } else {
+                                onToggleFloatingOrb(wantEnable)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BgObsidian,
+                            checkedTrackColor = CyanPulse
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("floating_orb_switch")
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Surface(
+                    color = if (hasOverlayPermission) {
+                        EmeraldOk.copy(alpha = 0.14f)
+                    } else {
+                        AmberWarn.copy(alpha = 0.14f)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (hasOverlayPermission) EmeraldOk.copy(alpha = 0.4f) else AmberWarn.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                if (hasOverlayPermission) {
+                                    com.example.R.string.str_floating_orb_perm_granted_badge
+                                } else {
+                                    com.example.R.string.str_floating_orb_perm_missing_badge
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hasOverlayPermission) EmeraldOk else AmberWarn,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!hasOverlayPermission) {
+                            OutlinedButton(
+                                onClick = { showOverlayPermDialog = true },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("floating_orb_grant_permission_button")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_floating_orb_grant_perm_button
+                                    ),
+                                    color = AmberWarn,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Size slider + live scaled preview
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_size_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = AppStrings.get(
+                            uiState.language,
+                            com.example.R.string.str_floating_orb_size_value,
+                            uiState.floatingOrbSizeDp.roundToInt()
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CyanPulse,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("floating_orb_size_value_text")
+                    )
+                }
+
+                Slider(
+                    value = uiState.floatingOrbSizeDp.coerceIn(
+                        FloatingOrbState.MIN_SIZE_DP,
+                        FloatingOrbState.MAX_SIZE_DP
+                    ),
+                    onValueChange = onUpdateFloatingOrbSize,
+                    valueRange = FloatingOrbState.MIN_SIZE_DP..FloatingOrbState.MAX_SIZE_DP,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyanPulse,
+                        activeTrackColor = CyanPulse,
+                        inactiveTrackColor = BorderSubtle
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("floating_orb_size_slider")
+                )
+
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_size_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                // Live visual preview with Cyan Blue (normal) and Red (voice mismatch) legend
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val previewDp = (uiState.floatingOrbSizeDp * 0.55f).coerceIn(24f, 52f).dp
+                        Canvas(modifier = Modifier.size(previewDp)) {
+                            val r = size.minDimension / 2f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White, CyanPulse, SkyAccent.copy(alpha = 0.25f), Color.Transparent)
+                                ),
+                                radius = r
+                            )
+                            drawCircle(
+                                color = CyanPulse,
+                                radius = r * 0.72f,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_color_legend_cyan),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanPulse,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val previewDp = (uiState.floatingOrbSizeDp * 0.55f).coerceIn(24f, 52f).dp
+                        Canvas(modifier = Modifier.size(previewDp)) {
+                            val r = size.minDimension / 2f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White, RoseAlert, RoseAlert.copy(alpha = 0.25f), Color.Transparent)
+                                ),
+                                radius = r
+                            )
+                            drawCircle(
+                                color = RoseAlert,
+                                radius = r * 0.72f,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_color_legend_red),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoseAlert,
+                            lineHeight = 14.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_drag_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
             }
 
             // 5b-2. Phone Control (Voice-verified Calls, Timers, Alarms, Calendar, Navigation, Lock & Apps)
