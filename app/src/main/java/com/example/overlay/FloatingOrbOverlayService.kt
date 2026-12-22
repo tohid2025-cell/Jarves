@@ -55,7 +55,7 @@ class FloatingOrbOverlayService : Service() {
         registerScreenReceiver()
         serviceScope.launch {
             FloatingOrbBus.state.collectLatest { state ->
-                if (!state.enabled || !FloatingOrbBus.canDrawOverlays(this@FloatingOrbOverlayService)) {
+                if (!state.enabled || !state.visible || !FloatingOrbBus.canDrawOverlays(this@FloatingOrbOverlayService)) {
                     removeOverlay()
                     stopSelf()
                     return@collectLatest
@@ -68,14 +68,14 @@ class FloatingOrbOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val current = FloatingOrbBus.state.value
-        if (!current.enabled || !FloatingOrbBus.canDrawOverlays(this)) {
+        if (!current.enabled || !current.visible || !FloatingOrbBus.canDrawOverlays(this)) {
             removeOverlay()
             stopSelf()
             return START_NOT_STICKY
         }
         ensureOverlayAttached(current)
         updateOverlay(current)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

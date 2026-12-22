@@ -119,6 +119,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
+import androidx.activity.result.PickVisualMediaRequest
+import com.example.model.MayaConfig
+import com.example.model.MayaMoodPreset
+import com.example.model.MayaTtsProvider
+import com.example.ui.components.MayaAnimatedPortrait
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -178,6 +183,15 @@ fun SettingsScreen(
     onAddExternalApi: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onToggleExternalApiEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteExternalApi: (String) -> Unit = {},
+    onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
+    onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
+    onSaveMayaVoiceSettings: (Float, Float, String, String) -> Unit = { _, _, _, _ -> },
+    onRemoveMayaElevenLabsKey: () -> Unit = {},
+    onPreviewMayaVoice: () -> Unit = {},
+    onSaveMayaPortraitUri: (Uri) -> Unit = {},
+    onResetMayaPortrait: () -> Unit = {},
+    onExportMemoryUri: (Uri) -> Unit = {},
+    onImportMemoryUri: (Uri) -> Unit = {},
     onOpenGuide: () -> Unit,
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -193,6 +207,25 @@ fun SettingsScreen(
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
     var pendingImportPackId by remember { mutableStateOf<String?>(null) }
+    var mayaRateDraft by remember(uiState.mayaConfig.speechRate) { mutableStateOf(uiState.mayaConfig.speechRate) }
+    var mayaPitchDraft by remember(uiState.mayaConfig.pitch) { mutableStateOf(uiState.mayaConfig.pitch) }
+    var mayaVoiceIdDraft by remember(uiState.mayaConfig.elevenLabsVoiceId) { mutableStateOf(uiState.mayaConfig.elevenLabsVoiceId) }
+    var mayaApiKeyDraft by remember { mutableStateOf("") }
+    val mayaPortraitPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onSaveMayaPortraitUri(uri)
+    }
+    val exportMemoryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportMemoryUri(uri)
+    }
+    val importMemoryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportMemoryUri(uri)
+    }
     var hasOverlayPermission by remember { mutableStateOf(FloatingOrbBus.canDrawOverlays(context)) }
     var showOverlayPermDialog by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1418,7 +1451,7 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_toggle_title),
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_master_title),
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary
                         )
@@ -1626,6 +1659,359 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )
+            }
+
+            // 5b-1b. Maya Persona & Voice (Google TTS default, ElevenLabs optional, animated portrait)
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_maya_section_title)
+            ) {
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_section_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // Animated Portrait preview + Change/Reset buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    MayaAnimatedPortrait(
+                        voiceState = uiState.voiceState,
+                        amplitude = uiState.audioAmplitude,
+                        customPortraitPath = uiState.mayaConfig.portraitPath,
+                        contentDescriptionText = AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_desc),
+                        size = 86.dp,
+                        onClick = {
+                            mayaPortraitPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    mayaPortraitPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyanPulse,
+                                    contentColor = BgObsidian
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("maya_change_portrait_button")
+                            ) {
+                                Text(
+                                    AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_change_button),
+                                    maxLines = 1
+                                )
+                            }
+                            if (uiState.mayaConfig.portraitPath.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = onResetMayaPortrait,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("maya_reset_portrait_button")
+                                ) {
+                                    Text(
+                                        AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_reset_button),
+                                        color = TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_mood_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        MayaMoodPreset.WARM_CARING to com.example.R.string.str_maya_mood_warm,
+                        MayaMoodPreset.PLAYFUL_CHEERFUL to com.example.R.string.str_maya_mood_playful,
+                        MayaMoodPreset.CALM_THOUGHTFUL to com.example.R.string.str_maya_mood_calm,
+                        MayaMoodPreset.SUPPORTIVE_HONEST to com.example.R.string.str_maya_mood_supportive
+                    ).forEach { (preset, labelRes) ->
+                        val selected = uiState.mayaConfig.moodPreset == preset
+                        Surface(
+                            onClick = { onSelectMayaMoodPreset(preset) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFFFF8AA6).copy(alpha = 0.24f) else SurfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) Color(0xFFFF8AA6) else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("maya_mood_${preset.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color(0xFFFFB3C6) else TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_voice_provider_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        MayaTtsProvider.GOOGLE_TTS to com.example.R.string.str_maya_tts_google,
+                        MayaTtsProvider.ELEVENLABS to com.example.R.string.str_maya_tts_elevenlabs
+                    ).forEach { (provider, labelRes) ->
+                        val selected = uiState.mayaConfig.ttsProvider == provider
+                        Surface(
+                            onClick = { onSelectMayaTtsProvider(provider) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) CyanPulse.copy(alpha = 0.22f) else SurfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) CyanPulse else BorderSubtle
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("maya_tts_${provider.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, labelRes),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) CyanPulse else TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_speed_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_slider_value, mayaRateDraft),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyanPulse
+                    )
+                }
+                Slider(
+                    value = mayaRateDraft,
+                    onValueChange = { mayaRateDraft = it },
+                    valueRange = MayaConfig.MIN_SPEECH_RATE..MayaConfig.MAX_SPEECH_RATE,
+                    modifier = Modifier.testTag("maya_speed_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_pitch_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_slider_value, mayaPitchDraft),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyanPulse
+                    )
+                }
+                Slider(
+                    value = mayaPitchDraft,
+                    onValueChange = { mayaPitchDraft = it },
+                    valueRange = MayaConfig.MIN_PITCH..MayaConfig.MAX_PITCH,
+                    modifier = Modifier.testTag("maya_pitch_slider")
+                )
+
+                if (uiState.mayaConfig.ttsProvider == MayaTtsProvider.ELEVENLABS) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_elevenlabs_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = mayaApiKeyDraft,
+                        onValueChange = { mayaApiKeyDraft = it },
+                        label = { Text(AppStrings.get(uiState.language, com.example.R.string.str_maya_elevenlabs_key_label)) },
+                        placeholder = {
+                            if (uiState.mayaElevenLabsKeyMask.isNotBlank()) Text(uiState.mayaElevenLabsKeyMask)
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("maya_elevenlabs_key_input")
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = mayaVoiceIdDraft,
+                        onValueChange = { mayaVoiceIdDraft = it },
+                        label = { Text(AppStrings.get(uiState.language, com.example.R.string.str_maya_elevenlabs_voice_id_label)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("maya_elevenlabs_voice_id_input")
+                    )
+                    if (uiState.mayaElevenLabsKeyMask.isNotBlank()) {
+                        TextButton(onClick = onRemoveMayaElevenLabsKey) {
+                            Text(strings.clearKey, color = RoseAlert)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onSaveMayaVoiceSettings(mayaRateDraft, mayaPitchDraft, mayaVoiceIdDraft, mayaApiKeyDraft)
+                            mayaApiKeyDraft = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("maya_save_voice_button")
+                    ) {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_maya_save_voice_button), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onPreviewMayaVoice,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("maya_preview_voice_button")
+                    ) {
+                        Text(
+                            AppStrings.get(uiState.language, com.example.R.string.str_maya_preview_button),
+                            color = CyanPulse,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_boundaries_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EmeraldOk
+                )
+            }
+
+            // 5b-1c. Persistent Memory File (memory.json) Export / Import
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_memory_file_section)
+            ) {
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_memory_file_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldOk.copy(alpha = 0.14f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = AppStrings.get(
+                            uiState.language,
+                            com.example.R.string.str_memory_file_count_badge,
+                            uiState.memoryJsonCount
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldOk,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { exportMemoryLauncher.launch("jarvis-memory.json") },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("export_memory_button")
+                    ) {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_memory_export_button), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { importMemoryLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("import_memory_button")
+                    ) {
+                        Text(
+                            AppStrings.get(uiState.language, com.example.R.string.str_memory_import_button),
+                            color = CyanPulse,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // 5b-2. Phone Control (Voice-verified Calls, Timers, Alarms, Calendar, Navigation, Lock & Apps)

@@ -55,9 +55,17 @@ class VoiceController(
     @Volatile
     private var ttsReady = false
     private val ttsLock = Any()
-    private val pendingSpeakQueue = ArrayDeque<Triple<String, AppLanguage, JarvisVoice>>()
+    private data class SpeakRequest(
+        val text: String,
+        val language: AppLanguage,
+        val voice: JarvisVoice,
+        val speechRateOverride: Float? = null,
+        val pitchOverride: Float? = null
+    )
+
+    private val pendingSpeakQueue = ArrayDeque<SpeakRequest>()
     private val activeUtteranceIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-    private val pendingRetryByUtterance = java.util.concurrent.ConcurrentHashMap<String, Triple<String, AppLanguage, JarvisVoice>>()
+    private val pendingRetryByUtterance = java.util.concurrent.ConcurrentHashMap<String, SpeakRequest>()
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -176,7 +184,14 @@ class VoiceController(
                             val next = synchronized(pendingSpeakQueue) {
                                 if (pendingSpeakQueue.isEmpty()) null else pendingSpeakQueue.removeFirst()
                             } ?: break
-                            speak(next.first, next.second, next.third, flushExisting = first)
+                            speak(
+                                text = next.text,
+                                language = next.language,
+                                voice = next.voice,
+                                flushExisting = first,
+                                speechRateOverride = next.speechRateOverride,
+                                pitchOverride = next.pitchOverride
+                            )
                             first = false
                         }
                     }
@@ -213,10 +228,12 @@ class VoiceController(
         if (retrySpec != null && ttsReady && textToSpeech != null) {
             postMain {
                 val retried = speakSafeFallbackRetry(
-                    text = retrySpec.first,
-                    language = retrySpec.second,
-                    voice = retrySpec.third,
-                    flushExisting = activeUtteranceIds.isEmpty()
+                    text = retrySpec.text,
+                    language = retrySpec.language,
+                    voice = retrySpec.voice,
+                    flushExisting = activeUtteranceIds.isEmpty(),
+                    speechRateOverride = retrySpec.speechRateOverride,
+                    pitchOverride = retrySpec.pitchOverride
                 )
                 if (!retried && activeUtteranceIds.isEmpty() && synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }) {
                     isTtsSpeaking.set(false)
@@ -1112,7 +1129,9 @@ class VoiceController(
         text: String,
         language: AppLanguage,
         voice: JarvisVoice = JarvisVoice.PUCK,
-        flushExisting: Boolean = true
+        flushExisting: Boolean = true,
+        speechRateOverride: Float? = null,
+        pitchOverride: Float? = null
     ) {
         val cleaned = text.replace("*", "").replace("#", "").trim()
         synchronized(ttsLock) {
@@ -1131,7 +1150,15 @@ class VoiceController(
                         activeUtteranceIds.clear()
                         pendingRetryByUtterance.clear()
                     }
-                    pendingSpeakQueue.addLast(Triple(cleaned, language, voice))
+                    pendingSpeakQueue.addLast(
+                        SpeakRequest(
+                            text = cleaned,
+                            language = language,
+                            voice = voice,
+                            speechRateOverride = speechRateOverride,
+                            pitchOverride = pitchOverride
+                        )
+                    )
                 }
                 isTtsSpeaking.set(true)
                 postMain { onSpeakingStateChanged(true) }
@@ -1190,8 +1217,8 @@ class VoiceController(
                     if (langResult >= 0) {
                         applyMatchingTtsVoice(tts, resolvedLocale, voice)
                     }
-                    tts.setPitch(voice.ttsPitch)
-                    tts.setSpeechRate(voice.ttsRate)
+                    tts.setPitch(pitchOverride ?: voice.ttsPitch)
+                    tts.setSpeechRate(speechRateOverride ?: voice.ttsRate)
                 } catch (_: Exception) {
                 }
             }
@@ -1203,7 +1230,13 @@ class VoiceController(
 
             val utteranceId = UUID.randomUUID().toString()
             activeUtteranceIds.add(utteranceId)
-            pendingRetryByUtterance[utteranceId] = Triple(cleaned, language, voice)
+            pendingRetryByUtterance[utteranceId] = SpeakRequest(
+                text = cleaned,
+                language = language,
+                voice = voice,
+                speechRateOverride = speechRateOverride,
+                pitchOverride = pitchOverride
+            )
             val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
             val result = try {
                 textToSpeech?.speak(cleaned, queueMode, null, utteranceId) ?: TextToSpeech.ERROR
@@ -1217,7 +1250,9 @@ class VoiceController(
                     text = cleaned,
                     language = language,
                     voice = voice,
-                    flushExisting = flushExisting
+                    flushExisting = flushExisting,
+                    speechRateOverride = speechRateOverride,
+                    pitchOverride = pitchOverride
                 )
                 if (!fallbackStarted && activeUtteranceIds.isEmpty()) {
                     isTtsSpeaking.set(false)
@@ -1257,7 +1292,9 @@ class VoiceController(
         text: String,
         language: AppLanguage,
         voice: JarvisVoice,
-        flushExisting: Boolean
+        flushExisting: Boolean,
+        speechRateOverride: Float? = null,
+        pitchOverride: Float? = null
     ): Boolean {
         val tts = textToSpeech ?: return false
         return try {
@@ -1284,8 +1321,8 @@ class VoiceController(
                 tts.setLanguage(fallbackLocale)
             } catch (_: Exception) {
             }
-            tts.setPitch(voice.ttsPitch)
-            tts.setSpeechRate(voice.ttsRate)
+            tts.setPitch(pitchOverride ?: voice.ttsPitch)
+            tts.setSpeechRate(speechRateOverride ?: voice.ttsRate)
             val retryId = UUID.randomUUID().toString()
             activeUtteranceIds.add(retryId)
             val queueMode = if (flushExisting) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD

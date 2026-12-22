@@ -109,4 +109,80 @@ class ExampleRobolectricTest {
         assertFalse(enSize.isBlank())
         assertFalse(bnSize.isBlank())
     }
+
+    @Test
+    fun `v224 bilingual strings and floating orb foreground mute hiding work`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        assertEquals("Menu", com.example.i18n.AppStrings.get(com.example.model.AppLanguage.ENGLISH, R.string.str_menu_button))
+        assertEquals("মেনু", com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_menu_button))
+        assertEquals("Maya", com.example.i18n.AppStrings.get(com.example.model.AppLanguage.ENGLISH, R.string.str_persona_maya))
+        assertEquals("মায়া", com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_persona_maya))
+        assertEquals(
+            "Should I remember this?",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.ENGLISH, R.string.str_memory_confirm_question)
+        )
+        assertEquals(
+            "এটা কি মনে রাখব?",
+            com.example.i18n.AppStrings.get(com.example.model.AppLanguage.BENGALI, R.string.str_memory_confirm_question)
+        )
+
+        com.example.overlay.FloatingOrbBus.setLifecycleState(context, isForeground = true)
+        com.example.overlay.FloatingOrbBus.setMutedState(context, muted = false)
+        assertFalse(com.example.overlay.FloatingOrbBus.state.value.visible) // master toggle off initially
+
+        com.example.overlay.FloatingOrbBus.setMutedState(context, muted = true)
+        assertFalse(com.example.overlay.FloatingOrbBus.state.value.visible)
+
+        com.example.overlay.FloatingOrbBus.setLifecycleState(context, isForeground = false)
+        assertFalse(com.example.overlay.FloatingOrbBus.state.value.visible)
+
+        com.example.overlay.FloatingOrbBus.forceHide(context)
+        assertFalse(com.example.overlay.FloatingOrbBus.state.value.visible)
+    }
+
+    @Test
+    fun `memory json round trip merge and atomic file store work`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val base = com.example.data.local.MemoryJsonSnapshot(
+            notes = listOf(com.example.data.local.MemoryNoteEntity(content = "Tea at 5pm", source = "voice")),
+            personalItems = listOf(
+                com.example.data.local.PersonalMemoryEntity(
+                    text = "Rainy evenings",
+                    listName = com.example.data.local.PersonalMemoryListType.LIKES_DISLIKES.storageKey,
+                    polarity = "like"
+                )
+            ),
+            recurringRequests = listOf(
+                com.example.data.local.RecurringRequestItem(text = "Daily weather", scheduleHint = "daily")
+            )
+        )
+        val encoded = com.example.data.local.MemoryFileCodec.encode(base)
+        val decoded = com.example.data.local.MemoryFileCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals(3, decoded!!.totalCount)
+        assertEquals("Tea at 5pm", decoded.notes.first().content)
+        assertEquals("Daily weather", decoded.recurringRequests.first().text)
+
+        // Merge deduplicates safely while adding new items
+        val incoming = com.example.data.local.MemoryJsonSnapshot(
+            notes = listOf(
+                com.example.data.local.MemoryNoteEntity(content = "Tea at 5pm", source = "voice"),
+                com.example.data.local.MemoryNoteEntity(content = "Doctor visit Friday", source = "manual")
+            )
+        )
+        val merged = com.example.data.local.MemoryFileCodec.merge(base, incoming)
+        assertEquals(2, merged.notes.size)
+        assertEquals(4, merged.totalCount)
+
+        // Invalid JSON rejected
+        org.junit.Assert.assertNull(com.example.data.local.MemoryFileCodec.decode("not json"))
+
+        // Atomic write & read back from filesDir/memory.json
+        val store = com.example.data.local.MemoryFileStore(context)
+        org.junit.Assert.assertTrue(store.saveAtomic(merged))
+        val loaded = store.load()
+        assertEquals(4, loaded.totalCount)
+        assertEquals("Doctor visit Friday", loaded.notes.last().content)
+    }
 }

@@ -36,18 +36,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        FloatingOrbBus.isAppInForeground = true
+        FloatingOrbBus.setLifecycleState(this, isForeground = true, isClosing = false)
         if (LiveVoiceServiceBus.isLiveSessionActive.value || LiveVoiceServiceBus.isWakeWordStandby.value) {
             LiveVoiceServiceBus.startIfPermitted(this)
         }
     }
 
     override fun onPause() {
-        FloatingOrbBus.isAppInForeground = false
+        FloatingOrbBus.setLifecycleState(this, isForeground = false, isClosing = false)
         super.onPause()
     }
 
+    override fun onStop() {
+        FloatingOrbBus.setLifecycleState(this, isForeground = false, isClosing = false)
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) {
+            FloatingOrbBus.forceHide(this)
+        }
         if (isFinishing &&
             !isChangingConfigurations &&
             !LiveVoiceServiceBus.isLiveSessionActive.value &&

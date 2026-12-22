@@ -719,6 +719,13 @@ class ExampleUnitTest {
             assertTrue(String.format(s.getValue("str_enrollment_score_range_label"), 0.72f, 0.91f).isNotBlank())
             assertTrue(String.format(s.getValue("str_barge_in_triggered_note"), 0.68f).isNotBlank())
             assertTrue(String.format(s.getValue("str_floating_orb_size_value"), 60).isNotBlank())
+            assertTrue(String.format(s.getValue("str_maya_slider_value"), 1.08f).isNotBlank())
+            assertTrue(String.format(s.getValue("str_maya_elevenlabs_fallback"), "offline").isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_export_success"), 5).isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_export_failed"), "IO").isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_import_success"), 3).isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_import_failed"), "bad").isNotBlank())
+            assertTrue(String.format(s.getValue("str_memory_file_count_badge"), 4).isNotBlank())
         }
     }
 
@@ -726,20 +733,20 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 34,
-              "versionName": "2.23",
+              "versionCode": 35,
+              "versionName": "2.24",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Instant barge-in & floating orb",
-              "changelog_bn": "তাৎক্ষণিক বার্জ-ইন ও ভাসমান অর্ব"
+              "changelog_en": "Compact UI, Maya persona & memory.json",
+              "changelog_bn": "গোছানো UI, মায়া পার্সোনা ও memory.json"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(34, parsed!!.versionCode)
-        assertEquals("2.23", parsed.versionName)
+        assertEquals(35, parsed!!.versionCode)
+        assertEquals("2.24", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Instant barge-in & floating orb", parsed.changelogEn)
-        assertEquals("তাৎক্ষণিক বার্জ-ইন ও ভাসমান অর্ব", parsed.changelogBn)
+        assertEquals("Compact UI, Maya persona & memory.json", parsed.changelogEn)
+        assertEquals("গোছানো UI, মায়া পার্সোনা ও memory.json", parsed.changelogBn)
     }
 
     @Test
@@ -891,6 +898,122 @@ class ExampleUnitTest {
         assertEquals(com.example.overlay.FloatingOrbState.MIN_SIZE_DP, tooSmall.sizeDp, 1e-4f)
         assertEquals(1f, tooSmall.xFraction, 1e-4f)
         assertEquals(1f, tooSmall.amplitude, 1e-4f)
+    }
+
+    @Test
+    fun floatingOrbVisibilityHidesOnBackgroundMuteCloseAndToggleOff() {
+        val policy = com.example.overlay.FloatingOrbVisibilityPolicy
+        // Shown ONLY when enabled + permission granted + foreground + unmuted + not closing
+        assertTrue(
+            policy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = true,
+                isMutedOrPaused = false,
+                isAppClosing = false
+            )
+        )
+        // Hidden when overlay permission is missing
+        assertFalse(
+            policy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = false,
+                isAppInForeground = true,
+                isMutedOrPaused = false,
+                isAppClosing = false
+            )
+        )
+        // Hidden when backgrounded
+        assertFalse(
+            policy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = false,
+                isMutedOrPaused = false,
+                isAppClosing = false
+            )
+        )
+        // Hidden when muted/paused
+        assertFalse(
+            policy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = true,
+                isMutedOrPaused = true,
+                isAppClosing = false
+            )
+        )
+        // Hidden when closing
+        assertFalse(
+            policy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = true,
+                isMutedOrPaused = false,
+                isAppClosing = true
+            )
+        )
+        // Hidden when master toggle is OFF even if foreground and unmuted
+        assertFalse(
+            policy.shouldShow(
+                masterToggleEnabled = false,
+                hasOverlayPermission = true,
+                isAppInForeground = true,
+                isMutedOrPaused = false,
+                isAppClosing = false
+            )
+        )
+    }
+
+    @Test
+    fun mayaPersonaDefaultsAndHealthyBoundaries() {
+        val prefs = com.example.data.local.JarvisPreferencesSnapshot()
+        assertEquals(com.example.model.AssistantPersona.JARVIS, prefs.activePersona)
+        assertEquals(com.example.model.MayaMoodPreset.WARM_CARING, prefs.mayaConfig.moodPreset)
+        assertEquals(com.example.model.MayaTtsProvider.GOOGLE_TTS, prefs.mayaConfig.ttsProvider)
+
+        val repo = JarvisRepository(FakeJarvisDao())
+        val sharedNote = MemoryNoteEntity(id = 1, content = "Prefers black coffee")
+        val recurring = listOf(
+            com.example.data.local.RecurringRequestItem(text = "Check weather every morning", scheduleHint = "daily_morning")
+        )
+        val jarvisPrompt = repo.buildSystemPrompt(
+            language = AppLanguage.ENGLISH,
+            notes = listOf(sharedNote),
+            persona = com.example.model.AssistantPersona.JARVIS,
+            recurringRequests = recurring
+        )
+        val mayaPrompt = repo.buildSystemPrompt(
+            language = AppLanguage.BENGALI,
+            notes = listOf(sharedNote),
+            persona = com.example.model.AssistantPersona.MAYA,
+            mayaMood = com.example.model.MayaMoodPreset.WARM_CARING,
+            recurringRequests = recurring
+        )
+        // Both personas share identical memory notes and recurring requests
+        assertTrue(jarvisPrompt.contains("Prefers black coffee"))
+        assertTrue(mayaPrompt.contains("Prefers black coffee"))
+        assertTrue(jarvisPrompt.contains("Check weather every morning"))
+        assertTrue(mayaPrompt.contains("Check weather every morning"))
+        // Healthy boundary guardrails present in Maya prompt
+        assertTrue(mayaPrompt.contains("HEALTHY BOUNDARIES"))
+        assertTrue(mayaPrompt.contains("অপমান"))
+        assertTrue(mayaPrompt.contains("নিয়ন্ত্রণ"))
+        assertTrue(mayaPrompt.contains("guilt-trip"))
+        assertTrue(mayaPrompt.contains("আমাকে ছাড়া চলবে না"))
+        assertTrue(mayaPrompt.contains("খেয়েছো?"))
+        assertTrue(mayaPrompt.contains("অভিমান"))
+    }
+
+    @Test
+    fun memoryConfirmationDetectionMatchesPreferencesAndRecurringRequests() {
+        // Confirmation detection for preferences and recurring requests
+        val likeCand = com.example.data.local.MemoryFileCodec.detectConfirmationCandidate("আমার খুব পছন্দ চা")
+        assertEquals(com.example.data.local.PendingMemoryKind.PREFERENCE_LIKE, likeCand?.kind)
+        val dislikeCand = com.example.data.local.MemoryFileCodec.detectConfirmationCandidate("I dislike cold soup")
+        assertEquals(com.example.data.local.PendingMemoryKind.PREFERENCE_DISLIKE, dislikeCand?.kind)
+        val recCand = com.example.data.local.MemoryFileCodec.detectConfirmationCandidate("প্রতিদিন সকালে আবহাওয়া বলো")
+        assertEquals(com.example.data.local.PendingMemoryKind.RECURRING_REQUEST, recCand?.kind)
     }
 }
 

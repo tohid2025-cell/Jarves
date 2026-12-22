@@ -16,11 +16,17 @@ import com.example.data.local.ExternalApiConfig
 import com.example.data.local.JarvisDatabase
 import com.example.data.local.JarvisPreferencesSnapshot
 import com.example.data.local.JarvisRepository
+import com.example.data.local.MemoryFileCodec
+import com.example.data.local.MemoryFileStore
+import com.example.data.local.MemoryJsonSnapshot
 import com.example.data.local.MemoryNoteEntity
+import com.example.data.local.PendingMemoryConfirmRequest
+import com.example.data.local.PendingMemoryKind
 import com.example.data.local.PersonalMemoryEntity
 import com.example.data.local.PersonalMemoryListType
 import com.example.data.local.PhoneControlPreferences
 import com.example.data.local.PreferencesRepository
+import com.example.data.local.RecurringRequestItem
 import com.example.data.local.SecureKeyVault
 import com.example.data.network.AiProviderClient
 import com.example.data.network.ApkUpdateUiState
@@ -44,12 +50,18 @@ import com.example.domain.RecallQueryKind
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.AssistantPersona
 import com.example.model.CatalogModel
 import com.example.model.JarvisVoice
+import com.example.model.MayaConfig
+import com.example.model.MayaMoodPreset
+import com.example.model.MayaTtsProvider
 import com.example.model.TopModelsCatalog
 import com.example.model.VoiceSessionState
 import com.example.overlay.FloatingOrbBus
 import com.example.overlay.FloatingOrbState
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import com.example.phone.ContactEntry
 import com.example.phone.JarvisLockAccessibilityService
@@ -59,6 +71,7 @@ import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneCommandParser
 import com.example.vision.ScreenFrameBus
 import com.example.voice.BengaliCommandDictionary
+import com.example.voice.ElevenLabsTtsClient
 import com.example.voice.LiveVoiceController
 import com.example.voice.LiveVoiceServiceBus
 import com.example.voice.MicOwnershipManager
@@ -178,7 +191,13 @@ data class JarvisUiState(
     val pendingListPicker: PendingListSaveRequest? = null,
     val pendingFirstTimeConfirm: PendingListSaveRequest? = null,
     val pendingEmotionHint: PendingEmotionHintPrompt? = null,
-    val pendingOnlineNewsConfirm: String? = null
+    val pendingOnlineNewsConfirm: String? = null,
+    val activePersona: AssistantPersona = AssistantPersona.JARVIS,
+    val mayaConfig: MayaConfig = MayaConfig(),
+    val mayaElevenLabsKeyMask: String = "",
+    val recurringRequests: List<RecurringRequestItem> = emptyList(),
+    val memoryJsonCount: Int = 0,
+    val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null
 ) {
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
@@ -233,6 +252,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     appendDiagnostic(note)
                     // Cut TTS immediately and transition straight to listening
+                    elevenLabsTtsClient.stop()
                     voiceController.stopSpeaking()
                     runtimeState.update {
                         it.copy(
@@ -268,6 +288,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val customModelDownloader = CustomModelDownloader(application)
     private val offlinePackManager = OfflineTextPackManager(application)
     private val phoneActionExecutor = PhoneActionExecutor(application)
+    private val memoryFileStore = MemoryFileStore(application)
+    private val elevenLabsTtsClient by lazy {
+        ElevenLabsTtsClient(
+            context = getApplication(),
+            onSpeakingStateChanged = { speaking ->
+                runtimeState.update { cur ->
+                    val nextVoice = when {
+                        speaking -> VoiceSessionState.SPEAKING
+                        cur.voiceState == VoiceSessionState.SPEAKING -> VoiceSessionState.IDLE
+                        else -> cur.voiceState
+                    }
+                    cur.copy(voiceState = nextVoice)
+                }
+            },
+            onStatusEvent = { msg -> appendDiagnostic(msg) }
+        )
+    }
+    @Volatile
+    private var memoryFileHydrated = false
     private var wikiBuildJob: Job? = null
 
     val apkUpdateState: StateFlow<ApkUpdateUiState> = apkUpdater.state
@@ -330,7 +369,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val pendingFirstTimeConfirm: PendingListSaveRequest? = null,
         val pendingEmotionHint: PendingEmotionHintPrompt? = null,
         val pendingOnlineNewsConfirm: String? = null,
-        val externalApiKeyMasks: Map<String, String> = emptyMap()
+        val externalApiKeyMasks: Map<String, String> = emptyMap(),
+        val mayaElevenLabsKeyMask: String = "",
+        val recurringRequests: List<RecurringRequestItem> = emptyList(),
+        val memoryJsonCount: Int = 0,
+        val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -431,7 +474,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             pendingListPicker = runtime.pendingListPicker,
             pendingFirstTimeConfirm = runtime.pendingFirstTimeConfirm,
             pendingEmotionHint = runtime.pendingEmotionHint,
-            pendingOnlineNewsConfirm = runtime.pendingOnlineNewsConfirm
+            pendingOnlineNewsConfirm = runtime.pendingOnlineNewsConfirm,
+            activePersona = prefs.activePersona,
+            mayaConfig = prefs.mayaConfig,
+            mayaElevenLabsKeyMask = runtime.mayaElevenLabsKeyMask,
+            recurringRequests = runtime.recurringRequests,
+            memoryJsonCount = runtime.memoryJsonCount,
+            pendingMemoryConfirm = runtime.pendingMemoryConfirm
         )
     }.stateIn(
         scope = viewModelScope,
@@ -562,6 +611,74 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         refreshAccessibilityLockStatus()
+        // Hydrate Room and UI from persistent filesDir/memory.json on startup
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val disk = memoryFileStore.load()
+                val existingNotes = repository.getAllNotesSnapshot()
+                val existingNoteKeys = existingNotes.mapTo(mutableSetOf()) { it.content.trim().lowercase(Locale.ROOT) }
+                disk.notes.forEach { n ->
+                    if (existingNoteKeys.add(n.content.trim().lowercase(Locale.ROOT))) {
+                        repository.addNote(n.content, source = n.source)
+                    }
+                }
+                val existingPersonal = repository.getAllPersonalMemorySnapshot()
+                val existingPersonalKeys = existingPersonal.mapTo(mutableSetOf()) {
+                    "${it.listName}|${it.text.trim().lowercase(Locale.ROOT)}"
+                }
+                disk.personalItems.forEach { p ->
+                    val k = "${p.listName}|${p.text.trim().lowercase(Locale.ROOT)}"
+                    if (existingPersonalKeys.add(k)) {
+                        repository.addPersonalMemoryItem(
+                            text = p.text,
+                            listType = PersonalMemoryListType.fromKey(p.listName),
+                            polarity = p.polarity,
+                            source = p.source,
+                            language = p.language,
+                            optionalLink = p.optionalLink
+                        )
+                    }
+                }
+                val mergedNotes = repository.getAllNotesSnapshot()
+                val mergedPersonal = repository.getAllPersonalMemorySnapshot()
+                val mergedSnapshot = MemoryJsonSnapshot(
+                    notes = mergedNotes,
+                    personalItems = mergedPersonal,
+                    recurringRequests = disk.recurringRequests
+                )
+                memoryFileStore.saveAtomic(mergedSnapshot)
+                memoryFileHydrated = true
+                runtimeState.update {
+                    it.copy(
+                        recurringRequests = disk.recurringRequests,
+                        memoryJsonCount = mergedSnapshot.totalCount
+                    )
+                }
+            } catch (_: Throwable) {
+                memoryFileHydrated = true
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                combine(
+                    repository.allNotesFlow,
+                    repository.allPersonalMemoryFlow
+                ) { notes, personal ->
+                    notes to personal
+                }.collect { (notes, personal) ->
+                    if (!memoryFileHydrated) return@collect
+                    val recurring = runtimeState.value.recurringRequests
+                    val snapshot = MemoryJsonSnapshot(
+                        notes = notes,
+                        personalItems = personal,
+                        recurringRequests = recurring
+                    )
+                    memoryFileStore.saveAtomic(snapshot)
+                    runtimeState.update { it.copy(memoryJsonCount = snapshot.totalCount) }
+                }
+            } catch (_: Throwable) {
+            }
+        }
         LiveVoiceServiceBus.onStopLiveRequested = {
             viewModelScope.launch(Dispatchers.Main) {
                 prefsRepo.setWakeWordEnabled(false)
@@ -1215,7 +1332,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { keyVault.getSavedKeyMaskForSlot(it) },
                 githubTokenMask = keyVault.getGithubTokenMask(),
                 networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app),
-                isOnline = EthernetAwareHttpFactory.isInternetAvailable(app)
+                isOnline = EthernetAwareHttpFactory.isInternetAvailable(app),
+                mayaElevenLabsKeyMask = keyVault.getSavedKeyMaskForSlot(ELEVENLABS_KEY_SLOT)
             )
         } catch (_: Throwable) {
             RuntimeState()
@@ -1229,7 +1347,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 maskedKeysByProvider = AiProvider.entries.associateWith { p -> keyVault.getSavedKeyMask(p) },
                 hasKeyBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { s -> keyVault.hasApiKeyForSlot(s) },
                 maskedKeysBySlot = TopModelsCatalog.allPlatformSlotIds.associateWith { s -> keyVault.getSavedKeyMaskForSlot(s) },
-                githubTokenMask = keyVault.getGithubTokenMask()
+                githubTokenMask = keyVault.getGithubTokenMask(),
+                mayaElevenLabsKeyMask = keyVault.getSavedKeyMaskForSlot(ELEVENLABS_KEY_SLOT)
             )
         }
     }
@@ -1452,6 +1571,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         when (state.voiceState) {
             VoiceSessionState.LISTENING -> {
+                FloatingOrbBus.setMutedState(getApplication(), muted = true)
                 voiceController.stopListening()
                 runtimeState.update {
                     it.copy(
@@ -1470,6 +1590,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             VoiceSessionState.LIVE_CONNECTING,
             VoiceSessionState.LIVE_ACTIVE -> {
+                FloatingOrbBus.setMutedState(getApplication(), muted = true)
                 runtimeState.update { it.copy(isHandsFreeSession = false) }
                 liveVoiceController.stopSession(notifyEnded = true)
                 runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
@@ -1627,11 +1748,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     statusBanner = strings.connectingLive
                 )
             }
+            FloatingOrbBus.setMutedState(getApplication(), muted = false)
             scheduleVoiceStartupWatchdog()
             val baseSysPrompt = repository.buildSystemPrompt(
                 language = state.language,
                 notes = state.memoryNotes,
-                recentCrossProviderContext = state.chatMessages.takeLast(12)
+                recentCrossProviderContext = state.chatMessages.takeLast(12),
+                personalItems = state.personalMemoryItems,
+                persona = state.activePersona,
+                mayaMood = state.mayaConfig.moodPreset,
+                recurringRequests = state.recurringRequests
             )
             val wakeHint = if (state.wakeWordEnabled) {
                 "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
@@ -1663,6 +1789,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = null
                 )
             }
+            FloatingOrbBus.setMutedState(getApplication(), muted = false)
             scheduleVoiceStartupWatchdog()
             voiceController.startListening(
                 state.language,
@@ -1673,6 +1800,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun stopSpeaking() {
         bargeInListener.stop()
+        elevenLabsTtsClient.stop()
         voiceController.stopSpeaking()
         runtimeState.update {
             if (it.voiceState == VoiceSessionState.SPEAKING) {
@@ -1689,14 +1817,63 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun stopSpeechOnly() {
         bargeInListener.stop()
+        elevenLabsTtsClient.stop()
         voiceController.stopSpeaking()
         if (liveVoiceController.isLiveActive()) {
             liveVoiceController.interruptCurrentPlayback()
         }
+        FloatingOrbBus.setMutedState(getApplication(), muted = true)
         runtimeState.update {
             it.copy(
                 voiceState = if (it.voiceState == VoiceSessionState.SPEAKING) VoiceSessionState.IDLE else it.voiceState,
                 isLiveSpeaking = false
+            )
+        }
+    }
+
+    private fun speakAsActivePersona(
+        text: String,
+        state: JarvisUiState,
+        flushExisting: Boolean = true
+    ) {
+        if (state.activePersona == AssistantPersona.MAYA) {
+            val mayaCfg = state.mayaConfig
+            val elevenKey = keyVault.getApiKeyForSlot(ELEVENLABS_KEY_SLOT)
+            if (mayaCfg.ttsProvider == MayaTtsProvider.ELEVENLABS &&
+                elevenKey.isNotBlank() &&
+                mayaCfg.elevenLabsVoiceId.isNotBlank()
+            ) {
+                elevenLabsTtsClient.speakOrFallback(
+                    text = text,
+                    apiKey = elevenKey,
+                    voiceId = mayaCfg.elevenLabsVoiceId,
+                    onFallbackNeeded = {
+                        voiceController.speak(
+                            text = text,
+                            language = state.language,
+                            voice = state.selectedVoice,
+                            flushExisting = flushExisting,
+                            speechRateOverride = mayaCfg.speechRate,
+                            pitchOverride = mayaCfg.pitch
+                        )
+                    }
+                )
+            } else {
+                voiceController.speak(
+                    text = text,
+                    language = state.language,
+                    voice = state.selectedVoice,
+                    flushExisting = flushExisting,
+                    speechRateOverride = mayaCfg.speechRate,
+                    pitchOverride = mayaCfg.pitch
+                )
+            }
+        } else {
+            voiceController.speak(
+                text = text,
+                language = state.language,
+                voice = state.selectedVoice,
+                flushExisting = flushExisting
             )
         }
     }
@@ -1748,7 +1925,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val sysPrompt = repository.buildSystemPrompt(
             language = state.language,
             notes = state.memoryNotes,
-            recentCrossProviderContext = state.chatMessages.takeLast(12)
+            recentCrossProviderContext = state.chatMessages.takeLast(12),
+            personalItems = state.personalMemoryItems,
+            persona = state.activePersona,
+            mayaMood = state.mayaConfig.moodPreset,
+            recurringRequests = state.recurringRequests
         )
         liveVoiceController.startSession(
             apiKey = geminiKey,
@@ -1818,7 +1999,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val recentHistory = repository.getRecentMessages(limit = 18)
                 val basePrompt = repository.buildSystemPrompt(
                     language = state.language,
-                    notes = allNotes
+                    notes = allNotes,
+                    personalItems = repository.getAllPersonalMemorySnapshot(),
+                    persona = state.activePersona,
+                    mayaMood = state.mayaConfig.moodPreset,
+                    recurringRequests = state.recurringRequests
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt) +
                     "\nIf the spoken audio asks to end/stop the conversation (e.g. 'Bye Jarvis' or 'বাই জারভিস'), respond starting with [BYE_JARVIS]. " +
@@ -1942,7 +2127,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         val shouldSpeakFull = state.autoSpeakReplies && !spokeStreamingSentence.get() && cleanReply.isNotEmpty()
                         if (shouldSpeakFull) {
-                            voiceController.speak(cleanReply, state.language, state.selectedVoice)
+                            speakAsActivePersona(cleanReply, state, flushExisting = true)
                         }
                         val keepSpeakingState = shouldSpeakFull || voiceController.isSpeaking()
                         runtimeState.update {
@@ -2067,6 +2252,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     )
                 }
+            }
+
+            // 1b. Detect preference (like/dislike) or recurring request for "Should I remember this?" confirmation
+            val confirmCandidate = MemoryFileCodec.detectConfirmationCandidate(
+                input = text,
+                source = if (fromVoice) "spoken" else "typed",
+                language = state.language.code
+            )
+            if (confirmCandidate != null) {
+                runtimeState.update { it.copy(pendingMemoryConfirm = confirmCandidate) }
             }
 
             // 2. Personal memory list intent ("এটা পছন্দ", "এটা শেখো", etc.): ask with 4 buttons if unclear
@@ -2220,7 +2415,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val basePrompt = repository.buildSystemPrompt(
                     language = state.language,
                     notes = allNotes,
-                    personalItems = allPersonalItems
+                    personalItems = allPersonalItems,
+                    persona = state.activePersona,
+                    mayaMood = state.mayaConfig.moodPreset,
+                    recurringRequests = state.recurringRequests
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt)
 
@@ -2265,7 +2463,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         )
                         val shouldSpeakFull = state.autoSpeakReplies && !spokeStreamingSentence.get() && reply.isNotBlank()
                         if (shouldSpeakFull) {
-                            voiceController.speak(reply, state.language, state.selectedVoice)
+                            speakAsActivePersona(reply, state, flushExisting = true)
                         }
                         val keepSpeakingState = shouldSpeakFull || voiceController.isSpeaking()
                         runtimeState.update {
@@ -2690,7 +2888,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val basePrompt = repository.buildSystemPrompt(
                 language = state.language,
                 notes = repository.getAllNotesSnapshot(),
-                personalItems = repository.getAllPersonalMemorySnapshot()
+                personalItems = repository.getAllPersonalMemorySnapshot(),
+                persona = state.activePersona,
+                mayaMood = state.mayaConfig.moodPreset,
+                recurringRequests = state.recurringRequests
             )
             val result = aiClient.sendMessage(
                 provider = state.activeProvider,
@@ -2857,7 +3058,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 languageCode = state.language.code
             )
             if (state.autoSpeakReplies && reply.isNotBlank()) {
-                voiceController.speak(reply, state.language, state.selectedVoice)
+                speakAsActivePersona(reply, state, flushExisting = true)
             }
             runtimeState.update {
                 it.copy(
@@ -2987,6 +3188,249 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshFloatingOrbPermission() {
         FloatingOrbBus.syncService(getApplication(), latestPrefsSnapshot.floatingOrbEnabled)
+    }
+
+    fun setActivePersona(persona: AssistantPersona) {
+        viewModelScope.launch {
+            prefsRepo.setActivePersona(persona)
+            val lang = uiState.value.language
+            val subtitle = if (persona == AssistantPersona.MAYA) {
+                AppStrings.get(lang, R.string.str_persona_maya_subtitle)
+            } else {
+                AppStrings.get(lang, R.string.str_persona_jarvis_subtitle)
+            }
+            runtimeState.update {
+                it.copy(statusBanner = subtitle)
+            }
+        }
+    }
+
+    fun setMayaMoodPreset(preset: MayaMoodPreset) {
+        viewModelScope.launch { prefsRepo.setMayaMoodPreset(preset) }
+    }
+
+    fun setMayaTtsProvider(provider: MayaTtsProvider) {
+        viewModelScope.launch { prefsRepo.setMayaTtsProvider(provider) }
+    }
+
+    fun saveMayaVoiceSettings(
+        speechRate: Float,
+        pitch: Float,
+        elevenLabsVoiceId: String,
+        elevenLabsApiKey: String
+    ) {
+        viewModelScope.launch {
+            prefsRepo.setMayaSpeechSettings(speechRate, pitch, elevenLabsVoiceId)
+            if (elevenLabsApiKey.isNotBlank()) {
+                keyVault.saveApiKeyForSlot(ELEVENLABS_KEY_SLOT, elevenLabsApiKey)
+            }
+            refreshKeyMetadata()
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(statusBanner = AppStrings.get(lang, R.string.str_maya_voice_saved_toast))
+            }
+        }
+    }
+
+    fun removeMayaElevenLabsKey() {
+        keyVault.removeApiKeyForSlot(ELEVENLABS_KEY_SLOT)
+        refreshKeyMetadata()
+    }
+
+    fun previewMayaVoice() {
+        val state = uiState.value
+        val sample = AppStrings.get(state.language, R.string.str_maya_preview_sample)
+        val previewState = state.copy(activePersona = AssistantPersona.MAYA)
+        speakAsActivePersona(sample, previewState, flushExisting = true)
+    }
+
+    fun saveMayaPortraitFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val app = getApplication<Application>()
+                val target = File(app.filesDir, "maya_portrait.jpg")
+                val input = app.contentResolver.openInputStream(uri) ?: return@launch
+                input.use { src ->
+                    FileOutputStream(target).use { dst ->
+                        src.copyTo(dst)
+                    }
+                }
+                prefsRepo.setMayaPortraitPath(target.absolutePath)
+                runtimeState.update {
+                    it.copy(statusBanner = AppStrings.get(uiState.value.language, R.string.str_maya_portrait_updated_toast))
+                }
+            } catch (e: Exception) {
+                runtimeState.update {
+                    it.copy(errorMessage = e.message ?: "Portrait update failed")
+                }
+            }
+        }
+    }
+
+    fun resetMayaPortrait() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val app = getApplication<Application>()
+                val target = File(app.filesDir, "maya_portrait.jpg")
+                if (target.exists()) target.delete()
+            } catch (_: Exception) {
+            }
+            prefsRepo.setMayaPortraitPath("")
+            runtimeState.update {
+                it.copy(statusBanner = AppStrings.get(uiState.value.language, R.string.str_maya_portrait_reset_toast))
+            }
+        }
+    }
+
+    fun confirmPendingMemorySave() {
+        val pending = runtimeState.value.pendingMemoryConfirm ?: return
+        runtimeState.update { it.copy(pendingMemoryConfirm = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            when (pending.kind) {
+                PendingMemoryKind.PREFERENCE_LIKE -> {
+                    repository.addPersonalMemoryItem(
+                        text = pending.text,
+                        listType = PersonalMemoryListType.LIKES_DISLIKES,
+                        polarity = "like",
+                        source = pending.source,
+                        language = pending.language
+                    )
+                }
+                PendingMemoryKind.PREFERENCE_DISLIKE -> {
+                    repository.addPersonalMemoryItem(
+                        text = pending.text,
+                        listType = PersonalMemoryListType.LIKES_DISLIKES,
+                        polarity = "dislike",
+                        source = pending.source,
+                        language = pending.language
+                    )
+                }
+                PendingMemoryKind.RECURRING_REQUEST -> {
+                    val updated = runtimeState.value.recurringRequests + RecurringRequestItem(
+                        text = pending.text,
+                        scheduleHint = pending.scheduleHint,
+                        source = pending.source,
+                        language = pending.language
+                    )
+                    val snapshot = MemoryJsonSnapshot(
+                        notes = repository.getAllNotesSnapshot(),
+                        personalItems = repository.getAllPersonalMemorySnapshot(),
+                        recurringRequests = updated
+                    )
+                    memoryFileStore.saveAtomic(snapshot)
+                    runtimeState.update {
+                        it.copy(
+                            recurringRequests = updated,
+                            memoryJsonCount = snapshot.totalCount
+                        )
+                    }
+                }
+                PendingMemoryKind.NOTE -> {
+                    repository.addNote(pending.text, source = pending.source)
+                }
+            }
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(statusBanner = AppStrings.get(lang, R.string.str_memory_saved_toast))
+            }
+        }
+    }
+
+    fun dismissPendingMemorySave() {
+        runtimeState.update { it.copy(pendingMemoryConfirm = null) }
+    }
+
+    fun deleteRecurringRequest(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = runtimeState.value.recurringRequests.filterNot { it.id == id }
+            val snapshot = MemoryJsonSnapshot(
+                notes = repository.getAllNotesSnapshot(),
+                personalItems = repository.getAllPersonalMemorySnapshot(),
+                recurringRequests = updated
+            )
+            memoryFileStore.saveAtomic(snapshot)
+            runtimeState.update {
+                it.copy(
+                    recurringRequests = updated,
+                    memoryJsonCount = snapshot.totalCount
+                )
+            }
+        }
+    }
+
+    fun exportMemoryToUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = MemoryJsonSnapshot(
+                notes = repository.getAllNotesSnapshot(),
+                personalItems = repository.getAllPersonalMemorySnapshot(),
+                recurringRequests = runtimeState.value.recurringRequests
+            )
+            memoryFileStore.saveAtomic(snapshot)
+            val lang = uiState.value.language
+            memoryFileStore.exportToUri(uri, snapshot).fold(
+                onSuccess = { count ->
+                    runtimeState.update {
+                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_memory_export_success, count))
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(errorMessage = AppStrings.get(lang, R.string.str_memory_export_failed, err.message ?: "error"))
+                    }
+                }
+            )
+        }
+    }
+
+    fun importMemoryFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val lang = uiState.value.language
+            memoryFileStore.importFromUri(uri).fold(
+                onSuccess = { incoming ->
+                    val current = MemoryJsonSnapshot(
+                        notes = repository.getAllNotesSnapshot(),
+                        personalItems = repository.getAllPersonalMemorySnapshot(),
+                        recurringRequests = runtimeState.value.recurringRequests
+                    )
+                    val merged = MemoryFileCodec.merge(current, incoming)
+                    val existingNoteKeys = current.notes.mapTo(mutableSetOf()) { it.content.trim().lowercase(Locale.ROOT) }
+                    merged.notes.forEach { n ->
+                        if (existingNoteKeys.add(n.content.trim().lowercase(Locale.ROOT))) {
+                            repository.addNote(n.content, source = n.source)
+                        }
+                    }
+                    val existingPersonalKeys = current.personalItems.mapTo(mutableSetOf()) {
+                        "${it.listName}|${it.text.trim().lowercase(Locale.ROOT)}"
+                    }
+                    merged.personalItems.forEach { p ->
+                        val k = "${p.listName}|${p.text.trim().lowercase(Locale.ROOT)}"
+                        if (existingPersonalKeys.add(k)) {
+                            repository.addPersonalMemoryItem(
+                                text = p.text,
+                                listType = PersonalMemoryListType.fromKey(p.listName),
+                                polarity = p.polarity,
+                                source = p.source,
+                                language = p.language,
+                                optionalLink = p.optionalLink
+                            )
+                        }
+                    }
+                    memoryFileStore.saveAtomic(merged)
+                    runtimeState.update {
+                        it.copy(
+                            recurringRequests = merged.recurringRequests,
+                            memoryJsonCount = merged.totalCount,
+                            statusBanner = AppStrings.get(lang, R.string.str_memory_import_success, incoming.totalCount)
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    runtimeState.update {
+                        it.copy(errorMessage = AppStrings.get(lang, R.string.str_memory_import_failed, err.message ?: "error"))
+                    }
+                }
+            )
+        }
     }
 
     fun startInAppUpdate(downloadUrl: String) {
@@ -3847,10 +4291,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         ScreenFrameBus.onFrameCaptured = null
         ScreenFrameBus.stopSharing(getApplication())
         bargeInListener.release()
+        elevenLabsTtsClient.stop()
         wakeWordController.release()
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()
         speakerVerifier.release()
+    }
+
+    companion object {
+        const val ELEVENLABS_KEY_SLOT = "elevenlabs"
     }
 }

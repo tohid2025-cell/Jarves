@@ -59,10 +59,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -72,6 +74,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,6 +141,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import androidx.compose.material.icons.filled.Menu
+import com.example.model.AssistantPersona
+import com.example.ui.components.MayaAnimatedPortrait
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TalkScreen(
     uiState: JarvisUiState,
@@ -181,6 +189,9 @@ fun TalkScreen(
     onDismissEmotionHint: () -> Unit = {},
     onConfirmOnlineNewsSearch: () -> Unit = {},
     onDismissOnlineNewsConfirm: () -> Unit = {},
+    onSelectPersona: (AssistantPersona) -> Unit = {},
+    onConfirmMemorySave: () -> Unit = {},
+    onDismissMemoryConfirm: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -202,6 +213,7 @@ fun TalkScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var showTextInput by rememberSaveable { mutableStateOf(false) }
+    var showActionMenuSheet by remember { mutableStateOf(false) }
     var showVoicePicker by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -447,36 +459,6 @@ fun TalkScreen(
                         }
 
                         Surface(
-                            onClick = onOpenMemory,
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("memory_count_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = JarvisIcons.Psychology,
-                                    contentDescription = strings.navMemory,
-                                    tint = VioletAccent,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "${uiState.memoryNotes.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
-                        Surface(
                             shape = RoundedCornerShape(50),
                             color = Color.White.copy(alpha = 0.14f),
                             border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
@@ -529,66 +511,128 @@ fun TalkScreen(
                 )
             }
 
-            // Quick Provider, Top 50 Models & Voice Switcher Row
+            // Compact Jarvis | Maya Persona Switch + Short Active Model Chip + Voice Chip + Provider Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 6.dp),
+                    .padding(top = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                    modifier = Modifier.testTag("persona_switch_row")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            AssistantPersona.JARVIS to com.example.R.string.str_persona_jarvis,
+                            AssistantPersona.MAYA to com.example.R.string.str_persona_maya
+                        ).forEach { (persona, labelRes) ->
+                            val selected = uiState.activePersona == persona
+                            Surface(
+                                onClick = { onSelectPersona(persona) },
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) {
+                                    if (persona == AssistantPersona.MAYA) Color(0xFFFF8AA6) else CyanPulse
+                                } else {
+                                    Color.Transparent
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("persona_${persona.id}")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, labelRes),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) BgObsidian else TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Short active model chip (tapping still opens Top 50 Models dialog)
+                val shortActiveModel = remember(uiState.activeModel) {
+                    uiState.activeModel
+                        .substringAfterLast('/')
+                        .removePrefix("models/")
+                        .removeSuffix("-preview")
+                        .let { if (it.length > 18) it.take(16) + "…" else it }
+                }
                 Surface(
                     onClick = { showTop50Dialog = true },
                     shape = RoundedCornerShape(14.dp),
                     color = CyanPulse.copy(alpha = 0.16f),
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
                     modifier = Modifier
+                        .weight(1f)
                         .minimumInteractiveComponentSize()
                         .testTag("quick_50_models_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = JarvisIcons.AutoAwesome,
                             contentDescription = strings.top50SectionTitle,
                             tint = CyanPulse,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = strings.quickModelsChip,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CyanPulse
+                            text = shortActiveModel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyanPulse,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
 
+            // Slim scrollable voice + provider strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Surface(
                     onClick = { showVoicePicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    color = SurfaceCard.copy(alpha = 0.62f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceCard.copy(alpha = 0.56f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse.copy(alpha = 0.40f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("quick_voice_picker_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = JarvisIcons.RecordVoiceOver,
                             contentDescription = strings.voiceStyleLabel,
                             tint = CyanPulse,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = uiState.selectedVoice.apiVoiceName,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = CyanPulse
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyanPulse,
+                            maxLines = 1
                         )
                     }
                 }
@@ -602,10 +646,10 @@ fun TalkScreen(
                     }
                     Surface(
                         onClick = { onSelectProvider(provider) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) CyanPulse.copy(alpha = 0.16f) else SurfaceCard.copy(alpha = 0.60f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) CyanPulse.copy(alpha = 0.16f) else SurfaceCard.copy(alpha = 0.54f),
                         border = androidx.compose.foundation.BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
+                            width = if (isSelected) 1.3.dp else 1.dp,
                             color = if (isSelected) CyanPulse else BorderSubtle
                         ),
                         modifier = Modifier
@@ -613,192 +657,142 @@ fun TalkScreen(
                             .testTag("quick_provider_${provider.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(if (hasKey) EmeraldOk else TextMuted)
                             )
                             Text(
                                 text = provider.displayName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) CyanPulse else TextPrimary
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) CyanPulse else TextPrimary,
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
 
-            // Live / Offline Voice Mode + Hands-Free Wake Word Switches (stacked cleanly in Column)
+            // Compact side-by-side Live & Hands-free toggle pills
             AnimatedVisibility(visible = !isImeVisible) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    val isLiveEffective = uiState.useGeminiLive && uiState.isOnline
-                    val statusDotColor = when {
-                        !uiState.useGeminiLive -> TextMuted
-                        uiState.isOnline -> EmeraldOk
-                        else -> AmberWarn
+                val isLiveEffective = uiState.useGeminiLive && uiState.isOnline
+                val statusDotColor = when {
+                    !uiState.useGeminiLive -> TextMuted
+                    uiState.isOnline -> EmeraldOk
+                    else -> AmberWarn
+                }
+                val toggleHandsFreeAction = { enabled: Boolean ->
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    onToggleWakeWord(enabled, granted) {
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
-                    val modeBadgeText = when {
-                        !uiState.useGeminiLive -> strings.switchOffFallbackBadge
-                        uiState.isOnline -> strings.liveModeOnlineBadge
-                        else -> strings.offlineFallbackBadge
-                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Surface(
                         onClick = { onToggleLiveVoice(!uiState.useGeminiLive) },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color.Transparent,
-                        border = null,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .weight(1f)
                             .glassPanel(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 borderColor = if (isLiveEffective) CyanPulse.copy(alpha = 0.65f) else JarvisGlass.BorderLight,
                                 tint = if (isLiveEffective) CyanPulse.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.25f),
-                                elevation = 8.dp
+                                elevation = 4.dp
                             )
-                            .heightIn(min = 58.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("talk_live_voice_switch")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 58.dp)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(CircleShape)
-                                        .background(statusDotColor)
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = strings.liveModeSwitchLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = modeBadgeText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusDotColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = uiState.useGeminiLive,
-                                onCheckedChange = onToggleLiveVoice,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = BgObsidian,
-                                    checkedTrackColor = CyanPulse
-                                ),
+                            Box(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("talk_live_voice_switch")
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(statusDotColor)
+                            )
+                            Text(
+                                text = AppStrings.get(uiState.language, com.example.R.string.str_live_short),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (uiState.useGeminiLive) TextPrimary else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (uiState.useGeminiLive) "ON" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusDotColor,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    // Hands-Free Wake Word ("Hey Jarvis" / "Bye Jarvis") Switch (58dp+ glass row)
-                    val toggleHandsFreeAction = { enabled: Boolean ->
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        onToggleWakeWord(enabled, granted) {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
                     Surface(
                         onClick = { toggleHandsFreeAction(!uiState.wakeWordEnabled) },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = Color.Transparent,
-                        border = null,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .weight(1f)
                             .glassPanel(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 borderColor = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.65f) else JarvisGlass.BorderLight,
                                 tint = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.14f) else SurfaceCard.copy(alpha = 0.25f),
-                                elevation = 8.dp
+                                elevation = 4.dp
                             )
-                            .heightIn(min = 58.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("talk_wake_word_switch")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 58.dp)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                uiState.isWakeWordStandby -> EmeraldOk
-                                                uiState.wakeWordEnabled -> CyanPulse
-                                                else -> TextMuted
-                                            }
-                                        )
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = strings.wakeWordLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (uiState.isWakeWordStandby) strings.wakeStandbyBadge else strings.handsFreeShortHint,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (uiState.isWakeWordStandby) EmeraldOk else TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = uiState.wakeWordEnabled,
-                                onCheckedChange = toggleHandsFreeAction,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = BgObsidian,
-                                    checkedTrackColor = EmeraldOk
-                                ),
+                            Box(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("talk_wake_word_switch")
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            uiState.isWakeWordStandby -> EmeraldOk
+                                            uiState.wakeWordEnabled -> CyanPulse
+                                            else -> TextMuted
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = AppStrings.get(uiState.language, com.example.R.string.str_hands_free_short),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (uiState.wakeWordEnabled) TextPrimary else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (uiState.wakeWordEnabled) "ON" else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (uiState.wakeWordEnabled) EmeraldOk else TextMuted,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -1683,24 +1677,24 @@ fun TalkScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = Color.Transparent,
                         border = null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .glassPanel(
-                                shape = RoundedCornerShape(20.dp),
-                                borderColor = verdictColor.copy(alpha = 0.62f),
+                                shape = RoundedCornerShape(16.dp),
+                                borderColor = verdictColor.copy(alpha = 0.56f),
                                 tint = verdictColor.copy(alpha = 0.08f),
-                                elevation = 10.dp
+                                elevation = 6.dp
                             )
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable(onClick = onOpenOnlyMyVoiceSettings)
                             .testTag("voice_recognition_monitor_card")
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1708,8 +1702,9 @@ fun TalkScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = strings.recognitionStatusTitle,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_voice_status_short),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1958,32 +1953,111 @@ fun TalkScreen(
                         }
                     }
 
-                    // Centerpiece Living Iron Man J.A.R.V.I.S. Holographic Orb
+                    // Pending "Should I remember this?" confirmation card
+                    uiState.pendingMemoryConfirm?.let { pending ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassPanel(
+                                    shape = RoundedCornerShape(16.dp),
+                                    borderColor = AmberWarn.copy(alpha = 0.60f),
+                                    tint = AmberWarn.copy(alpha = 0.12f),
+                                    elevation = 6.dp
+                                )
+                                .testTag("pending_memory_confirm_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_memory_confirm_question),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AmberWarn
+                                )
+                                Text(
+                                    text = "“${pending.text}”",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Button(
+                                        onClick = onConfirmMemorySave,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = EmeraldOk,
+                                            contentColor = BgObsidian
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("confirm_memory_save_button")
+                                    ) {
+                                        Text(AppStrings.get(uiState.language, com.example.R.string.str_memory_confirm_save))
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDismissMemoryConfirm,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dismiss_memory_save_button")
+                                    ) {
+                                        Text(
+                                            AppStrings.get(uiState.language, com.example.R.string.str_memory_confirm_skip),
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Centerpiece: Jarvis Hologram Orb OR Animated Maya Portrait
                     AnimatedVisibility(visible = !isImeVisible) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp)
+                                .padding(vertical = 2.dp)
                         ) {
-                            JarvisHologramOrb(
-                                voiceState = uiState.voiceState,
-                                audioAmplitude = uiState.audioAmplitude,
-                                isWakeWordStandby = uiState.isWakeWordStandby,
-                                isLiveSpeaking = uiState.isLiveSpeaking,
-                                strangerRejectedSeq = uiState.strangerRejectedSeq,
-                                contentDescription = statusLabel,
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    onMicTapped(granted) {
-                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
+                            val orbTapAction = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                onMicTapped(granted) {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
-                            )
+                            }
+                            if (uiState.activePersona == AssistantPersona.MAYA) {
+                                MayaAnimatedPortrait(
+                                    voiceState = uiState.voiceState,
+                                    amplitude = uiState.audioAmplitude,
+                                    customPortraitPath = uiState.mayaConfig.portraitPath,
+                                    contentDescriptionText = AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_desc),
+                                    isStrangerRejected = uiState.isStrangerRejected,
+                                    onClick = orbTapAction
+                                )
+                            } else {
+                                JarvisHologramOrb(
+                                    voiceState = uiState.voiceState,
+                                    audioAmplitude = uiState.audioAmplitude,
+                                    isWakeWordStandby = uiState.isWakeWordStandby,
+                                    isLiveSpeaking = uiState.isLiveSpeaking,
+                                    strangerRejectedSeq = uiState.strangerRejectedSeq,
+                                    contentDescription = statusLabel,
+                                    onClick = orbTapAction
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .glassPanel(
@@ -2000,7 +2074,7 @@ fun TalkScreen(
                                         },
                                         elevation = 6.dp
                                     )
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = statusLabel,
@@ -2029,52 +2103,10 @@ fun TalkScreen(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .glassPanel(shape = RoundedCornerShape(18.dp))
-                            .testTag("hidden_chat_stage_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(CyanPulse.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = strings.hiddenChatStageTitle,
-                                    tint = CyanPulse,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.hiddenChatStageTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = strings.hiddenChatStageSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-                    }
-
                     if (uiState.voiceState == VoiceSessionState.IDLE && !isImeVisible) {
                         Text(
                             text = strings.starterTitle,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = TextSecondary
                         )
                         listOf(
@@ -2090,8 +2122,8 @@ fun TalkScreen(
                                         onOpenSettings()
                                     }
                                 },
-                                shape = RoundedCornerShape(16.dp),
-                                color = SurfaceCard.copy(alpha = 0.58f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = SurfaceCard.copy(alpha = 0.56f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2099,165 +2131,23 @@ fun TalkScreen(
                             ) {
                                 Text(
                                     text = "“$prompt”",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
                             }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 10.dp),
+                    .padding(top = 4.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-
-                // Gemini-style Live Vision Dock (Camera, Screen Share, Screenshot/Photo)
-                AnimatedVisibility(visible = !isImeVisible) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = {
-                                if (uiState.isCameraLiveActive) {
-                                    onToggleCamera(false)
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        onToggleCamera(true)
-                                    } else {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (uiState.isCameraLiveActive) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (uiState.isCameraLiveActive) CyanPulse else BorderSubtle
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("live_camera_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (uiState.isCameraLiveActive) {
-                                        JarvisIcons.VideocamOff
-                                    } else {
-                                        JarvisIcons.Videocam
-                                    },
-                                    contentDescription = strings.liveCameraLabel,
-                                    tint = if (uiState.isCameraLiveActive) CyanPulse else TextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = strings.liveCameraLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (uiState.isCameraLiveActive) CyanPulse else TextPrimary
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        Surface(
-                            onClick = {
-                                if (uiState.isScreenSharing) {
-                                    ScreenFrameBus.stopSharing(context)
-                                } else {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationThenScreenLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-                                            as MediaProjectionManager
-                                        screenShareLauncher.launch(mgr.createScreenCaptureIntent())
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(50),
-                            color = if (uiState.isScreenSharing) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (uiState.isScreenSharing) CyanPulse else BorderSubtle
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("live_screen_share_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (uiState.isScreenSharing) {
-                                        JarvisIcons.StopScreenShare
-                                    } else {
-                                        JarvisIcons.ScreenShare
-                                    },
-                                    contentDescription = strings.liveScreenLabel,
-                                    tint = if (uiState.isScreenSharing) CyanPulse else TextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = strings.liveScreenLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (uiState.isScreenSharing) CyanPulse else TextPrimary
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.width(8.dp))
-
-                        Surface(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            shape = CircleShape,
-                            color = if (attachedImageBase64 != null) CyanPulse.copy(alpha = 0.22f) else SurfaceCard.copy(alpha = 0.62f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (attachedImageBase64 != null) CyanPulse else BorderSubtle
-                            ),
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("attach_photo_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = JarvisIcons.AddPhotoAlternate,
-                                    contentDescription = strings.attachPhotoDesc,
-                                    tint = if (attachedImageBase64 != null) CyanPulse else TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
 
                 // Optional quick text input bar
                 AnimatedVisibility(visible = showTextInput) {
@@ -2358,100 +2248,92 @@ fun TalkScreen(
                     }
                 }
 
-                // Bottom utility bar (Keyboard toggle + Stop Speaking / Settings)
+                // Bottom grouped Menu button + Stop Speaking controls
                 AnimatedVisibility(visible = !isImeVisible) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
                     ) {
-                        // Keyboard toggle button
+                        // Single frosted-glass "Menu / মেনু" button opening ModalBottomSheet
                         Surface(
-                            onClick = { showTextInput = !showTextInput },
-                            shape = CircleShape,
-                            color = if (showTextInput) CyanPulse.copy(alpha = 0.2f) else SurfaceCard.copy(alpha = 0.62f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (showTextInput) CyanPulse else BorderSubtle
-                            ),
+                            onClick = { showActionMenuSheet = true },
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.Transparent,
                             modifier = Modifier
-                                .size(50.dp)
-                                .testTag("toggle_keyboard_button")
+                                .glassPanel(
+                                    shape = RoundedCornerShape(24.dp),
+                                    borderColor = JarvisGlass.BorderLight,
+                                    tint = Color.White.copy(alpha = 0.14f),
+                                    elevation = 8.dp
+                                )
+                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_menu_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Icon(
-                                    imageVector = JarvisIcons.Keyboard,
-                                    contentDescription = strings.typeMessageHint,
-                                    tint = if (showTextInput) CyanPulse else TextSecondary
+                                    imageVector = Icons.Filled.Menu,
+                                    contentDescription = AppStrings.get(uiState.language, com.example.R.string.str_menu_button),
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_menu_button),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        // Stop Speaking (mute/stop) + clear "থামো" / "Stop" button (stops Jarvis speech only)
+                        // Stop Speaking (mute/stop) + clear "থামো" / "Stop" button (stops speech only)
                         if (uiState.voiceState == VoiceSessionState.SPEAKING || uiState.isLiveSpeaking) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                onClick = onStopSpeechOnly,
+                                shape = RoundedCornerShape(24.dp),
+                                color = AmberWarn.copy(alpha = 0.22f),
+                                border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("stop_speech_only_button")
                             ) {
-                                Surface(
-                                    onClick = onStopSpeechOnly,
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = AmberWarn.copy(alpha = 0.22f),
-                                    border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("stop_speech_only_button")
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = AppStrings.get(
-                                                uiState.language,
-                                                com.example.R.string.str_stop_speech_button
-                                            ),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = AmberWarn,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    onClick = onStopSpeaking,
-                                    shape = CircleShape,
-                                    color = RoseAlert.copy(alpha = 0.2f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .testTag("stop_speaking_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = JarvisIcons.VolumeOff,
-                                            contentDescription = strings.stopSpeaking,
-                                            tint = RoseAlert
-                                        )
-                                    }
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            com.example.R.string.str_stop_speech_button
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AmberWarn,
+                                        maxLines = 1
+                                    )
                                 }
                             }
-                        } else {
                             Surface(
-                                onClick = onOpenSettings,
+                                onClick = onStopSpeaking,
                                 shape = CircleShape,
-                                color = SurfaceCard.copy(alpha = 0.62f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                                color = RoseAlert.copy(alpha = 0.2f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
                                 modifier = Modifier
-                                    .size(50.dp)
-                                    .testTag("quick_settings_button")
+                                    .size(48.dp)
+                                    .testTag("stop_speaking_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Filled.Settings,
-                                        contentDescription = strings.navSettings,
-                                        tint = TextSecondary
+                                        imageVector = JarvisIcons.VolumeOff,
+                                        contentDescription = strings.stopSpeaking,
+                                        tint = RoseAlert
                                     )
                                 }
                             }
@@ -2589,6 +2471,136 @@ fun TalkScreen(
                 }
             }
         )
+    }
+
+    if (showActionMenuSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showActionMenuSheet = false },
+            sheetState = sheetState,
+            containerColor = SurfaceNavy.copy(alpha = 0.94f),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_menu_sheet_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+
+                val menuItems = listOf(
+                    Triple(
+                        AppStrings.get(uiState.language, com.example.R.string.str_menu_camera),
+                        if (uiState.isCameraLiveActive) JarvisIcons.VideocamOff else JarvisIcons.Videocam,
+                        "menu_action_camera"
+                    ) to {
+                        showActionMenuSheet = false
+                        if (uiState.isCameraLiveActive) {
+                            onToggleCamera(false)
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) onToggleCamera(true)
+                            else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    Triple(
+                        AppStrings.get(uiState.language, com.example.R.string.str_menu_screen),
+                        if (uiState.isScreenSharing) JarvisIcons.StopScreenShare else JarvisIcons.ScreenShare,
+                        "menu_action_screen"
+                    ) to {
+                        showActionMenuSheet = false
+                        if (uiState.isScreenSharing) {
+                            ScreenFrameBus.stopSharing(context)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationThenScreenLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                as MediaProjectionManager
+                            screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                        }
+                    },
+                    Triple(
+                        AppStrings.get(uiState.language, com.example.R.string.str_menu_photo),
+                        JarvisIcons.AddPhotoAlternate,
+                        "menu_action_photo"
+                    ) to {
+                        showActionMenuSheet = false
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    Triple(
+                        AppStrings.get(uiState.language, com.example.R.string.str_menu_keyboard),
+                        JarvisIcons.Keyboard,
+                        "menu_action_keyboard"
+                    ) to {
+                        showActionMenuSheet = false
+                        showTextInput = !showTextInput
+                    },
+                    Triple(
+                        AppStrings.get(uiState.language, com.example.R.string.str_menu_settings),
+                        Icons.Filled.Settings,
+                        "menu_action_settings"
+                    ) to {
+                        showActionMenuSheet = false
+                        onOpenSettings()
+                    }
+                )
+
+                menuItems.forEach { (meta, action) ->
+                    Surface(
+                        onClick = action,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPanel(
+                                shape = RoundedCornerShape(16.dp),
+                                borderColor = JarvisGlass.BorderLight,
+                                tint = Color.White.copy(alpha = 0.12f),
+                                elevation = 4.dp
+                            )
+                            .heightIn(min = 52.dp)
+                            .testTag(meta.third)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = meta.second,
+                                contentDescription = meta.first,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = meta.first,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
     }
 
     if (showTop50Dialog) {

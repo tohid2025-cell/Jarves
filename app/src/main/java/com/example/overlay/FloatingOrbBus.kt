@@ -10,11 +10,38 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
+ * Pure deterministic visibility policy for the Floating Orb overlay (v2.24).
+ *
+ * The orb is shown ONLY when:
+ * 1. The Settings master toggle ("Floating Orb") is ON,
+ * 2. Overlay permission is granted,
+ * 3. Jarvis/Maya is actively in the foreground,
+ * 4. The assistant is not muted/stopped, and
+ * 5. The app is not closing.
+ */
+object FloatingOrbVisibilityPolicy {
+    fun shouldShow(
+        masterToggleEnabled: Boolean,
+        hasOverlayPermission: Boolean,
+        isAppInForeground: Boolean,
+        isMutedOrPaused: Boolean,
+        isAppClosing: Boolean
+    ): Boolean {
+        return masterToggleEnabled &&
+            hasOverlayPermission &&
+            isAppInForeground &&
+            !isMutedOrPaused &&
+            !isAppClosing
+    }
+}
+
+/**
  * Shared state and event bus between [com.example.ui.JarvisViewModel],
  * [com.example.MainActivity], and [FloatingOrbOverlayService].
  */
 data class FloatingOrbState(
     val enabled: Boolean = false,
+    val visible: Boolean = false,
     val sizeDp: Float = DEFAULT_SIZE_DP,
     val xFraction: Float = DEFAULT_X_FRACTION,
     val yOffsetDp: Float = DEFAULT_Y_OFFSET_DP,
@@ -63,6 +90,12 @@ object FloatingOrbBus {
     var isAppInForeground: Boolean = false
 
     @Volatile
+    var isMutedOrPaused: Boolean = false
+
+    @Volatile
+    var isAppClosing: Boolean = false
+
+    @Volatile
     var onOrbTapped: (() -> Unit)? = null
 
     @Volatile
@@ -88,17 +121,51 @@ object FloatingOrbBus {
         }
     }
 
-    fun syncService(context: Context, enabled: Boolean) {
+    fun setLifecycleState(
+        context: Context,
+        isForeground: Boolean,
+        isClosing: Boolean = false
+    ) {
+        isAppInForeground = isForeground
+        isAppClosing = isClosing
+        syncService(context, _state.value.enabled)
+    }
+
+    fun setMutedState(context: Context, muted: Boolean) {
+        isMutedOrPaused = muted
+        syncService(context, _state.value.enabled)
+    }
+
+    fun syncService(context: Context, masterEnabled: Boolean) {
         val appContext = context.applicationContext
-        val shouldRun = enabled && canDrawOverlays(appContext)
-        updateState { it.copy(enabled = shouldRun) }
+        val hasPerm = canDrawOverlays(appContext)
+        val shouldShow = FloatingOrbVisibilityPolicy.shouldShow(
+            masterToggleEnabled = masterEnabled,
+            hasOverlayPermission = hasPerm,
+            isAppInForeground = isAppInForeground,
+            isMutedOrPaused = isMutedOrPaused,
+            isAppClosing = isAppClosing
+        )
+        updateState { it.copy(enabled = masterEnabled, visible = shouldShow) }
         val intent = Intent(appContext, FloatingOrbOverlayService::class.java)
         try {
-            if (shouldRun) {
+            if (shouldShow) {
                 appContext.startService(intent)
             } else {
                 appContext.stopService(intent)
             }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun forceHide(context: Context) {
+        isAppInForeground = false
+        isAppClosing = true
+        updateState { it.copy(visible = false) }
+        try {
+            context.applicationContext.stopService(
+                Intent(context.applicationContext, FloatingOrbOverlayService::class.java)
+            )
         } catch (_: Exception) {
         }
     }

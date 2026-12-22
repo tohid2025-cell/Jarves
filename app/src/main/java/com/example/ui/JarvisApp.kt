@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Settings
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -210,37 +214,51 @@ fun JarvisApp(
             },
             bottomBar = {
                 if (!useRail && !isImeVisible) {
-                    NavigationBar(
-                        containerColor = Color.Transparent,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.glassPanel(
-                            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                            borderColor = JarvisGlass.BorderLight,
-                            tint = SurfaceNavy.copy(alpha = 0.45f),
-                            elevation = 12.dp
-                        )
-                    ) {
-                        destinations.forEach { item ->
-                            val selected = currentRoute == item.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(item.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = item.label
-                                    )
-                                },
-                                label = { Text(item.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = BgObsidian,
-                                    selectedTextColor = CyanPulse,
-                                    indicatorColor = CyanPulse,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                ),
-                                modifier = Modifier.testTag(item.testTag)
+                    Box(
+                        modifier = Modifier
+                            .glassPanel(
+                                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                                borderColor = JarvisGlass.BorderLight,
+                                tint = SurfaceNavy.copy(alpha = 0.58f),
+                                elevation = 12.dp
                             )
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    ) {
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            destinations.forEach { item ->
+                                val selected = currentRoute == item.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    alwaysShowLabel = true,
+                                    onClick = { navigateTo(item.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = item.label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = item.label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = BgObsidian,
+                                        selectedTextColor = CyanPulse,
+                                        indicatorColor = CyanPulse,
+                                        unselectedIconColor = TextSecondary,
+                                        unselectedTextColor = TextSecondary
+                                    ),
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -347,6 +365,9 @@ fun JarvisApp(
                                 onDismissEmotionHint = viewModel::dismissEmotionHint,
                                 onConfirmOnlineNewsSearch = viewModel::confirmOnlineNewsSearch,
                                 onDismissOnlineNewsConfirm = viewModel::dismissOnlineNewsConfirm,
+                                onSelectPersona = viewModel::setActivePersona,
+                                onConfirmMemorySave = viewModel::confirmPendingMemorySave,
+                                onDismissMemoryConfirm = viewModel::dismissPendingMemorySave,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -360,7 +381,8 @@ fun JarvisApp(
                                 onClearChatHistory = viewModel::clearChatHistory,
                                 onOpenPersonalList = { listType ->
                                     navController.navigate(JarvisRoutes.personalListRoute(listType))
-                                }
+                                },
+                                onDeleteRecurringRequest = viewModel::deleteRecurringRequest
                             )
                         }
                         composable(JarvisRoutes.PERSONAL_LIST) { entry ->
@@ -455,6 +477,15 @@ fun JarvisApp(
                                 onAddExternalApi = viewModel::addExternalApi,
                                 onToggleExternalApiEnabled = viewModel::toggleExternalApiEnabled,
                                 onDeleteExternalApi = viewModel::deleteExternalApi,
+                                onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
+                                onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,
+                                onSaveMayaVoiceSettings = viewModel::saveMayaVoiceSettings,
+                                onRemoveMayaElevenLabsKey = viewModel::removeMayaElevenLabsKey,
+                                onPreviewMayaVoice = viewModel::previewMayaVoice,
+                                onSaveMayaPortraitUri = viewModel::saveMayaPortraitFromUri,
+                                onResetMayaPortrait = viewModel::resetMayaPortrait,
+                                onExportMemoryUri = viewModel::exportMemoryToUri,
+                                onImportMemoryUri = viewModel::importMemoryFromUri,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                                 scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )

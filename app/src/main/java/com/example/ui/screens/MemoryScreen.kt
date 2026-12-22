@@ -69,6 +69,7 @@ import java.util.Locale
 
 import com.example.R
 import com.example.data.local.PersonalMemoryListType
+import com.example.data.local.RecurringRequestItem
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.JarvisGlass
@@ -83,6 +84,7 @@ fun MemoryScreen(
     onDeleteNote: (Long) -> Unit,
     onClearChatHistory: () -> Unit,
     onOpenPersonalList: (PersonalMemoryListType) -> Unit = {},
+    onDeleteRecurringRequest: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
@@ -90,6 +92,8 @@ fun MemoryScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     var editingNote by remember { mutableStateOf<MemoryNoteEntity?>(null) }
+    var noteToDelete by remember { mutableStateOf<MemoryNoteEntity?>(null) }
+    var recurringToDelete by remember { mutableStateOf<RecurringRequestItem?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var noteDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -117,11 +121,36 @@ fun MemoryScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(14.dp))
-            Text(
-                text = strings.memoryPageTitle,
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.memoryPageTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = EmeraldOk.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("memory_json_count_badge")
+                ) {
+                    Text(
+                        text = AppStrings.get(
+                            uiState.language,
+                            R.string.str_memory_file_count_badge,
+                            uiState.memoryJsonCount
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldOk,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
 
             // Cross-provider continuity banner
@@ -345,8 +374,65 @@ fun MemoryScreen(
                                     editingNote = note
                                     noteDraft = note.content
                                 },
-                                onDelete = { onDeleteNote(note.id) }
+                                onDelete = { noteToDelete = note }
                             )
+                        }
+                        if (uiState.recurringRequests.isNotEmpty()) {
+                            item(key = "recurring_header") {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = AppStrings.get(uiState.language, R.string.str_memory_recurring_section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AmberWarn
+                                )
+                            }
+                            items(uiState.recurringRequests, key = { "rec_${it.id}" }) { req ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.Transparent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .glassPanel(
+                                            shape = RoundedCornerShape(14.dp),
+                                            borderColor = AmberWarn.copy(alpha = 0.42f),
+                                            tint = AmberWarn.copy(alpha = 0.08f),
+                                            elevation = 4.dp
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = req.text,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = TextPrimary
+                                            )
+                                            if (req.scheduleHint.isNotBlank()) {
+                                                Text(
+                                                    text = req.scheduleHint,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AmberWarn
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { recurringToDelete = req },
+                                            modifier = Modifier.testTag("delete_recurring_${req.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = strings.delete,
+                                                tint = RoseAlert
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -392,6 +478,63 @@ fun MemoryScreen(
                 }
             }
         }
+    }
+
+    // Delete confirmation dialogs for memory notes and recurring requests
+    noteToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { noteToDelete = null },
+            containerColor = SurfaceNavy,
+            title = { Text(strings.delete, color = TextPrimary) },
+            text = { Text(target.content, color = TextSecondary) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteNote(target.id)
+                        noteToDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_note_button")
+                ) {
+                    Text(
+                        AppStrings.get(uiState.language, R.string.str_memory_delete_confirm_button),
+                        color = RoseAlert
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { noteToDelete = null }) {
+                    Text(strings.cancel, color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    recurringToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { recurringToDelete = null },
+            containerColor = SurfaceNavy,
+            title = { Text(strings.delete, color = TextPrimary) },
+            text = { Text(target.text, color = TextSecondary) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteRecurringRequest(target.id)
+                        recurringToDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_recurring_button")
+                ) {
+                    Text(
+                        AppStrings.get(uiState.language, R.string.str_memory_delete_confirm_button),
+                        color = RoseAlert
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { recurringToDelete = null }) {
+                    Text(strings.cancel, color = TextSecondary)
+                }
+            }
+        )
     }
 
     // Add or Edit Note Dialog

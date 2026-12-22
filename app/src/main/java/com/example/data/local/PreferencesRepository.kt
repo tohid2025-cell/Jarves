@@ -11,7 +11,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AiProvider
 import com.example.model.AppLanguage
+import com.example.model.AssistantPersona
 import com.example.model.JarvisVoice
+import com.example.model.MayaConfig
+import com.example.model.MayaMoodPreset
+import com.example.model.MayaTtsProvider
 import com.example.overlay.FloatingOrbState
 import com.example.voice.verification.SpeakerVerificationSnapshot
 import kotlinx.coroutines.flow.Flow
@@ -60,7 +64,9 @@ data class JarvisPreferencesSnapshot(
     val onlineSearchPersonNewsEnabled: Boolean = false,
     val onlineSearchGeneralEnabled: Boolean = false,
     val confirmedMemoryCategories: Set<String> = emptySet(),
-    val externalApis: List<ExternalApiConfig> = emptyList()
+    val externalApis: List<ExternalApiConfig> = emptyList(),
+    val activePersona: AssistantPersona = AssistantPersona.JARVIS,
+    val mayaConfig: MayaConfig = MayaConfig()
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -105,6 +111,13 @@ class PreferencesRepository(private val context: Context) {
     private val onlineGeneralKey = booleanPreferencesKey("online_search_general")
     private val confirmedCategoriesKey = stringPreferencesKey("confirmed_memory_categories")
     private val externalApisJsonKey = stringPreferencesKey("external_apis_metadata_json")
+    private val activePersonaKey = stringPreferencesKey("active_persona")
+    private val mayaMoodPresetKey = stringPreferencesKey("maya_mood_preset")
+    private val mayaTtsProviderKey = stringPreferencesKey("maya_tts_provider")
+    private val mayaSpeechRateKey = floatPreferencesKey("maya_speech_rate")
+    private val mayaPitchKey = floatPreferencesKey("maya_pitch")
+    private val mayaElevenLabsVoiceIdKey = stringPreferencesKey("maya_elevenlabs_voice_id")
+    private val mayaPortraitPathKey = stringPreferencesKey("maya_portrait_path")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -163,7 +176,20 @@ class PreferencesRepository(private val context: Context) {
                     ?.filter { it.isNotEmpty() }
                     ?.toSet()
                     ?: emptySet(),
-                externalApis = ExternalApiConfig.decodeList(prefs[externalApisJsonKey])
+                externalApis = ExternalApiConfig.decodeList(prefs[externalApisJsonKey]),
+                activePersona = AssistantPersona.fromId(prefs[activePersonaKey]),
+                mayaConfig = MayaConfig(
+                    moodPreset = MayaMoodPreset.fromId(prefs[mayaMoodPresetKey]),
+                    ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
+                    speechRate = MayaConfig.sanitizeRate(
+                        prefs[mayaSpeechRateKey] ?: MayaConfig.DEFAULT_SPEECH_RATE
+                    ),
+                    pitch = MayaConfig.sanitizePitch(
+                        prefs[mayaPitchKey] ?: MayaConfig.DEFAULT_PITCH
+                    ),
+                    elevenLabsVoiceId = prefs[mayaElevenLabsVoiceIdKey].orEmpty(),
+                    portraitPath = prefs[mayaPortraitPathKey].orEmpty()
+                )
             )
         }
 
@@ -312,5 +338,29 @@ class PreferencesRepository(private val context: Context) {
         context.jarvisPrefsDataStore.edit {
             it[externalApisJsonKey] = ExternalApiConfig.encodeList(apis)
         }
+    }
+
+    suspend fun setActivePersona(persona: AssistantPersona) {
+        context.jarvisPrefsDataStore.edit { it[activePersonaKey] = persona.id }
+    }
+
+    suspend fun setMayaMoodPreset(preset: MayaMoodPreset) {
+        context.jarvisPrefsDataStore.edit { it[mayaMoodPresetKey] = preset.id }
+    }
+
+    suspend fun setMayaTtsProvider(provider: MayaTtsProvider) {
+        context.jarvisPrefsDataStore.edit { it[mayaTtsProviderKey] = provider.id }
+    }
+
+    suspend fun setMayaSpeechSettings(speechRate: Float, pitch: Float, elevenLabsVoiceId: String) {
+        context.jarvisPrefsDataStore.edit {
+            it[mayaSpeechRateKey] = MayaConfig.sanitizeRate(speechRate)
+            it[mayaPitchKey] = MayaConfig.sanitizePitch(pitch)
+            it[mayaElevenLabsVoiceIdKey] = elevenLabsVoiceId.trim()
+        }
+    }
+
+    suspend fun setMayaPortraitPath(path: String) {
+        context.jarvisPrefsDataStore.edit { it[mayaPortraitPathKey] = path.trim() }
     }
 }

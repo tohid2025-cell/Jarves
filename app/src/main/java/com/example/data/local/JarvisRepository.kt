@@ -1,6 +1,9 @@
 package com.example.data.local
 
 import com.example.model.AppLanguage
+import com.example.model.AssistantPersona
+import com.example.model.MayaMoodPreset
+import com.example.model.PersonaPromptBuilder
 import com.example.voice.BengaliCommandDictionary
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
@@ -263,22 +266,11 @@ class JarvisRepository(private val dao: JarvisDao) {
         language: AppLanguage,
         notes: List<MemoryNoteEntity>,
         recentCrossProviderContext: List<ChatMessageEntity> = emptyList(),
-        personalItems: List<PersonalMemoryEntity> = emptyList()
+        personalItems: List<PersonalMemoryEntity> = emptyList(),
+        persona: AssistantPersona = AssistantPersona.JARVIS,
+        mayaMood: MayaMoodPreset = MayaMoodPreset.DEFAULT,
+        recurringRequests: List<RecurringRequestItem> = emptyList()
     ): String {
-        val langInstruction = when (language) {
-            AppLanguage.ENGLISH ->
-                "Respond immediately in natural, concise spoken English (1-3 short sentences unless more detail is requested)."
-            AppLanguage.BENGALI ->
-                "Always respond immediately in natural, conversational Bengali (বাংলা), keeping spoken replies short and direct (1-3 sentences unless more detail is requested)."
-        }
-
-        val identityRule = when (language) {
-            AppLanguage.ENGLISH ->
-                "STRICT IDENTITY RULE: Your ONLY name and identity is Jarvis, the user's personal assistant (never a generic API). NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If you cannot do something, say 'Sir, I could not keep/do that because:' and give the honest reason. Never fabricate details about past events or news."
-            AppLanguage.BENGALI ->
-                "STRICT IDENTITY RULE: তোমার একমাত্র নাম জারভিস (Jarvis), ব্যবহারকারীর ব্যক্তিগত সহকারী (কোনো সাধারণ API নয়)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে বলবে: 'স্যার, আমি এই কারণে রাখতে পারিনি:' এবং সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।"
-        }
-
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val notesBlock = if (notes.isEmpty()) {
             "No saved memory notes yet."
@@ -289,13 +281,30 @@ class JarvisRepository(private val dao: JarvisDao) {
             }.joinToString("\n")
         }
 
+        val personaLabel = if (persona == AssistantPersona.MAYA) "Maya" else "Jarvis"
         val builder = StringBuilder()
-        builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant on the user's Android phone.")
-        builder.appendLine(identityRule)
-        builder.appendLine(langInstruction)
+        if (persona == AssistantPersona.MAYA) {
+            builder.appendLine(PersonaPromptBuilder.buildMayaInstructions(language, mayaMood))
+        } else {
+            val langInstruction = when (language) {
+                AppLanguage.ENGLISH ->
+                    "Respond immediately in natural, concise spoken English (1-3 short sentences unless more detail is requested)."
+                AppLanguage.BENGALI ->
+                    "Always respond immediately in natural, conversational Bengali (বাংলা), keeping spoken replies short and direct (1-3 sentences unless more detail is requested)."
+            }
+            val identityRule = when (language) {
+                AppLanguage.ENGLISH ->
+                    "STRICT IDENTITY RULE: Your ONLY name and identity is Jarvis, the user's personal assistant (never a generic API). NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If you cannot do something, say 'Sir, I could not keep/do that because:' and give the honest reason. Never fabricate details about past events or news."
+                AppLanguage.BENGALI ->
+                    "STRICT IDENTITY RULE: তোমার একমাত্র নাম জারভিস (Jarvis), ব্যবহারকারীর ব্যক্তিগত সহকারী (কোনো সাধারণ API নয়)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে বলবে: 'স্যার, আমি এই কারণে রাখতে পারিনি:' এবং সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।"
+            }
+            builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant on the user's Android phone.")
+            builder.appendLine(identityRule)
+            builder.appendLine(langInstruction)
+        }
         builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
         builder.appendLine()
-        builder.appendLine("=== USER'S SAVED MEMORY NOTES (ALWAYS CONSULT BEFORE ANSWERING) ===")
+        builder.appendLine("=== USER'S SAVED MEMORY NOTES (SHARED ACROSS JARVIS & MAYA) ===")
         builder.appendLine(notesBlock)
         if (personalItems.isNotEmpty()) {
             builder.appendLine()
@@ -306,14 +315,22 @@ class JarvisRepository(private val dao: JarvisDao) {
                 builder.appendLine("- [${item.listName}$pol | $dateStr | ${item.source}] ${item.text}")
             }
         }
+        if (recurringRequests.isNotEmpty()) {
+            builder.appendLine()
+            builder.appendLine("=== USER'S RECURRING REQUESTS (SAVED IN memory.json) ===")
+            recurringRequests.take(25).forEach { req ->
+                val hint = if (req.scheduleHint.isNotBlank()) " (${req.scheduleHint})" else ""
+                builder.appendLine("- ${req.text}$hint")
+            }
+        }
         builder.appendLine("==================================================================")
-        builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it as Jarvis and answer naturally.")
+        builder.appendLine("If the user asks you to remember, save, or bookmark something, briefly confirm you saved it as $personaLabel and answer naturally.")
 
         if (recentCrossProviderContext.isNotEmpty()) {
             builder.appendLine()
-            builder.appendLine("=== RECENT CONVERSATION CONTEXT (CONTINUE SEAMLESSLY AS JARVIS) ===")
+            builder.appendLine("=== RECENT CONVERSATION CONTEXT (CONTINUE SEAMLESSLY AS ${personaLabel.uppercase(Locale.ENGLISH)}) ===")
             recentCrossProviderContext.takeLast(12).forEach { msg ->
-                val speaker = if (msg.role == "user") "User" else "Jarvis"
+                val speaker = if (msg.role == "user") "User" else personaLabel
                 builder.appendLine("$speaker: ${msg.content}")
             }
         }
