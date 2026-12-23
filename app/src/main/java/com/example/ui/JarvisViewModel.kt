@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.diagnostics.ActiveFeatureTracker
+
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
@@ -577,15 +579,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             onTranscribeFallbackWav = { wavBytes, lang ->
-                val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
-                if (geminiKey.isNotBlank() && EthernetAwareHttpFactory.isInternetAvailable(getApplication())) {
-                    runBlocking(Dispatchers.IO) {
-                        withTimeoutOrNull(7500L) {
-                            aiClient.transcribeVoiceCommandAudio(geminiKey, wavBytes, lang.code).getOrNull()
-                        }
-                    }
-                } else {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
                     null
+                } else {
+                    val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
+                    if (geminiKey.isNotBlank() && EthernetAwareHttpFactory.isInternetAvailable(getApplication())) {
+                        runBlocking(Dispatchers.IO) {
+                            withTimeoutOrNull(7500L) {
+                                aiClient.transcribeVoiceCommandAudio(geminiKey, wavBytes, lang.code).getOrNull()
+                            }
+                        }
+                    } else {
+                        null
+                    }
                 }
             },
             onError = { err ->
@@ -3370,8 +3376,45 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setMayaStylePreset(style: com.example.model.MayaStylePreset) {
+        val currentState = uiState.value
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setMayaStylePreset(style)
+        }
+        val labelRes = when (style) {
+            com.example.model.MayaStylePreset.WARM_CARING -> R.string.str_maya_mood_warm
+            com.example.model.MayaStylePreset.WARM_AFFECTIONATE -> R.string.str_maya_mood_affectionate
+            com.example.model.MayaStylePreset.PLAYFUL_CHEERFUL -> R.string.str_maya_mood_playful
+            com.example.model.MayaStylePreset.CALM_THOUGHTFUL -> R.string.str_maya_mood_calm
+            com.example.model.MayaStylePreset.SUPPORTIVE_HONEST -> R.string.str_maya_mood_supportive
+        }
+        val styleLabel = AppStrings.get(currentState.language, labelRes)
+        runtimeState.update {
+            it.copy(
+                statusBanner = AppStrings.get(
+                    currentState.language,
+                    R.string.str_maya_style_saved_toast,
+                    "$styleLabel • ${style.voice.apiVoiceName}"
+                )
+            )
+        }
+        ActiveFeatureTracker.set("MayaStyle:${style.id}")
+        appendDiagnostic("Maya style set to ${style.id} (${style.voice.apiVoiceName})")
+    }
+
+    fun showBannerMessage(message: String) {
+        runtimeState.update { it.copy(statusBanner = message) }
+    }
+
     fun setMayaMoodPreset(preset: MayaMoodPreset) {
-        viewModelScope.launch { prefsRepo.setMayaMoodPreset(preset) }
+        setMayaStylePreset(com.example.model.MayaStylePreset.fromMoodAndVoice(preset))
     }
 
     fun setMayaTtsProvider(provider: MayaTtsProvider) {

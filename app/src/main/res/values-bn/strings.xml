@@ -545,4 +545,52 @@
     <string name="str_maya_voice_engine_note">দ্রষ্টব্য: Aoede হলো Gemini Live-এর নারী ভয়েস প্রিসেট। মায়া যখন ফোনের Google TTS ব্যবহার করবে, তখন ডিভাইসে ইনস্টল থাকা সেরা নারী কণ্ঠ (ও মায়ার গতি/পিচ টিউনিং) শোনা যাবে।</string>
     <string name="str_maya_character_title">মায়ার চরিত্রের ছবি</string>
     <string name="str_maya_character_hint">মুখ থাকা জরুরি নয় — আলতো নড়াচড়া করা চরিত্রের ছবি। চাইলে যেকোনো ছবি বদলাতে বা রিসেট করতে পারবেন।</string>
+
+    <!-- v2.26: Maya Style (1-button Mood + Voice), Warm & Affectionate, Diagnostics, Battery/MIUI -->
+    <string name="str_maya_mood_affectionate">উষ্ণ ও স্নেহশীল</string>
+    <string name="str_maya_style_button_label">মায়া স্টাইল</string>
+    <string name="str_maya_style_picker_title">মায়ার স্টাইল বাছুন</string>
+    <string name="str_maya_style_picker_desc">প্রতিটি প্রিসেটে মায়ার মেজাজ ও Gemini Live ভয়েস একসাথে থাকে — বাছাই করলে দুটোই একসাথে সেভ হবে।</string>
+    <string name="str_maya_style_saved_toast">মায়া স্টাইল আপডেট হয়েছে: %1$s</string>
+    <string name="str_maya_style_warm_caring_desc">আন্তরিক যত্ন ও মনোযোগী কথাবার্তা (Aoede ভয়েস)</string>
+    <string name="str_maya_style_warm_affectionate_desc">মিষ্টি ও স্নেহশীল খোঁজখবর, সুস্থ সীমারেখাসহ (Aoede ভয়েস)</string>
+    <string name="str_maya_style_playful_cheerful_desc">প্রাণবন্ত ও হালকা মজার আড্ডা (Zephyr ভয়েস)</string>
+    <string name="str_maya_style_calm_thoughtful_desc">শান্ত ও ভাবুক কথোপকথন (Leda ভয়েস)</string>
+    <string name="str_maya_style_supportive_honest_desc">সহায়তামূলক ও স্পষ্ট কথা (Kore ভয়েস)</string>
+
+    <string name="str_diagnostics_page_title">ডায়াগনোসটিক</string>
+    <string name="str_diagnostics_open_button">ডায়াগনোসটিক খুলুন (ক্র্যাশ ও ANR)</string>
+    <string name="str_diagnostics_open_summary_clean">কোনো ক্র্যাশ বা ফ্রিজ পাওয়া যায়নি</string>
+    <string name="str_diagnostics_open_summary_count">%1$dটি ক্র্যাশ/ANR তথ্য সেভ আছে</string>
+    <string name="str_diagnostics_last_event_title">শেষ ক্র্যাশ / ANR</string>
+    <string name="str_diagnostics_no_crash_title">কোনো ক্র্যাশ বা ANR নেই</string>
+    <string name="str_diagnostics_no_crash_desc">অ্যাপ কখনো বন্ধ বা ফ্রিজ হলে তার সময়, থ্রেড, চালু থাকা ফিচার ও স্ট্যাক ট্রেস এখানে দেখা যাবে।</string>
+    <string name="str_diagnostics_type_crash">ক্র্যাশ</string>
+    <string name="str_diagnostics_type_anr">ANR</string>
+    <string name="str_diagnostics_time_label">সময়: %1$s</string>
+    <string name="str_diagnostics_thread_label">থ্রেড: %1$s</string>
+    <string name="str_diagnostics_feature_label">চালু ফিচার: %1$s</string>
+    <string name="str_diagnostics_stack_label">স্ট্যাক ট্রেস</string>
+    <string name="str_diagnostics_exit_history_title">অ্যাপ বন্ধ হওয়ার তালিকা</string>
+    <string name="str_diagnostics_exit_history_empty">এখনো কোনো বন্ধ হওয়ার তথ্য নেই।</string>
+    <string name="str_diagnostics_copy_button">Copy</string>
+    <string name="str_diagnostics_copied_toast">ডায়াগনোসটিক রিপোর্ট কপি হয়েছে</string>
+    <string name="str_diagnostics_clear_button">লগ মুছুন</string>
+    <string name="str_diagnostics_clear_confirm_title">ডায়াগনোসটিক লগ মুছবেন?</string>
+    <string name="str_diagnostics_clear_confirm_desc">এটি অ্যাপে সেভ থাকা ক্র্যাশ ও ANR লগ মুছে দেবে। Android-এর নিজের এক্সিট হিস্ট্রি তখনও দেখাতে পারে।</string>
+    <string name="str_diagnostics_cleared_toast">ডায়াগনোসটিক লগ মুছে ফেলা হয়েছে</string>
+    <string name="str_diagnostics_loading">ডায়াগনোসটিক লোড হচ্ছে…</string>
+    <string name="str_diagnostics_source_app">অ্যাপ</string>
+    <string name="str_diagnostics_source_os">OS</string>
+
+    <string name="str_battery_section_title">ব্যাটারি ও ব্যাকগ্রাউন্ড (MIUI)</string>
+    <string name="str_battery_section_intro">Xiaomi / Redmi / POCO (MIUI ও HyperOS) ব্যাকগ্রাউন্ডে ভয়েস শোনা বন্ধ বা অ্যাপ কিল করতে পারে। ঠিকমতো চালানোর জন্য এই ধাপগুলো অনুসরণ করুন:</string>
+    <string name="str_battery_miui_detected_badge">MIUI / Xiaomi ডিভাইস শনাক্ত হয়েছে</string>
+    <string name="str_battery_step_1">১. Autostart খুলে Jarvis-এর সুইচ চালু (ON) করুন।</string>
+    <string name="str_battery_step_2">২. Jarvis-এর ব্যাটারি সেভারে গিয়ে \"No restrictions\" সিলেক্ট করুন।</string>
+    <string name="str_battery_step_3">৩. ঐচ্ছিক: Recents স্ক্রিনে Jarvis লক করে রাখুন যাতে হ্যান্ডস-ফ্রি চালু থাকে।</string>
+    <string name="str_battery_open_autostart_button">Autostart খুলুন</string>
+    <string name="str_battery_open_saver_button">ব্যাটারি সেভার খুলুন</string>
+    <string name="str_battery_open_app_info_button">অ্যাপ তথ্য</string>
+    <string name="str_battery_settings_unavailable_toast">এই ডিভাইসে ওই সেটিংস স্ক্রিনটি খোলা যায়নি।</string>
 </resources>

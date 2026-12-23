@@ -733,20 +733,20 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 36,
-              "versionName": "2.25",
+              "versionCode": 37,
+              "versionName": "2.26",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Crowd Mode, separate persona voices, voice switching & Share Memory",
-              "changelog_bn": "ভিড় মোড, আলাদা পার্সোনা ভয়েস, কণ্ঠে বদল ও মেমোরি শেয়ার"
+              "changelog_en": "Maya Style presets, Crash/ANR Diagnostics & MIUI battery guide",
+              "changelog_bn": "মায়া স্টাইল প্রিসেট, ক্র্যাশ/ANR ডায়াগনোসটিক ও MIUI ব্যাটারি গাইড"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(36, parsed!!.versionCode)
-        assertEquals("2.25", parsed.versionName)
+        assertEquals(37, parsed!!.versionCode)
+        assertEquals("2.26", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Crowd Mode, separate persona voices, voice switching & Share Memory", parsed.changelogEn)
-        assertEquals("ভিড় মোড, আলাদা পার্সোনা ভয়েস, কণ্ঠে বদল ও মেমোরি শেয়ার", parsed.changelogBn)
+        assertEquals("Maya Style presets, Crash/ANR Diagnostics & MIUI battery guide", parsed.changelogEn)
+        assertEquals("মায়া স্টাইল প্রিসেট, ক্র্যাশ/ANR ডায়াগনোসটিক ও MIUI ব্যাটারি গাইড", parsed.changelogBn)
     }
 
     @Test
@@ -1099,6 +1099,85 @@ class ExampleUnitTest {
         assertTrue(filter.isVisible("maya", com.example.model.AssistantPersona.MAYA, false))
         assertTrue(filter.isVisible(null, com.example.model.AssistantPersona.MAYA, false))
         assertFalse(filter.isVisible("jarvis", com.example.model.AssistantPersona.MAYA, false))
+    }
+
+    @Test
+    fun mayaStylePresetsPairMoodAndVoiceWithWarmCaringDefault() {
+        val styles = com.example.model.MayaStylePreset.entries
+        assertEquals(5, styles.size)
+        assertEquals(com.example.model.MayaStylePreset.WARM_CARING, com.example.model.MayaStylePreset.DEFAULT)
+        assertEquals(com.example.model.JarvisVoice.AOEDE, com.example.model.MayaStylePreset.WARM_CARING.voice)
+        assertEquals(com.example.model.JarvisVoice.AOEDE, com.example.model.MayaStylePreset.WARM_AFFECTIONATE.voice)
+        assertEquals(com.example.model.JarvisVoice.ZEPHYR, com.example.model.MayaStylePreset.PLAYFUL_CHEERFUL.voice)
+        assertEquals(com.example.model.JarvisVoice.LEDA, com.example.model.MayaStylePreset.CALM_THOUGHTFUL.voice)
+        assertEquals(com.example.model.JarvisVoice.KORE, com.example.model.MayaStylePreset.SUPPORTIVE_HONEST.voice)
+        assertTrue(styles.all { it.voice.isFemale })
+
+        // Legacy migration resolves by mood first, then voice, then default
+        assertEquals(
+            com.example.model.MayaStylePreset.CALM_THOUGHTFUL,
+            com.example.model.MayaStylePreset.fromMoodAndVoice(com.example.model.MayaMoodPreset.CALM_THOUGHTFUL)
+        )
+        assertEquals(
+            com.example.model.MayaStylePreset.WARM_AFFECTIONATE,
+            com.example.model.MayaStylePreset.fromId("warm_affectionate")
+        )
+        assertEquals(
+            com.example.model.MayaStylePreset.WARM_CARING,
+            com.example.model.MayaStylePreset.fromId("unknown_style")
+        )
+    }
+
+    @Test
+    fun warmAffectionateMoodIncludesTenderCheckInsAndHealthyBoundaries() {
+        val bnPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = AppLanguage.BENGALI,
+            moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
+        )
+        assertTrue(bnPrompt.contains("ঘুমিয়েছো?"))
+        assertTrue(bnPrompt.contains("অভিমান করবে না"))
+        assertTrue(bnPrompt.contains("অধিকারবোধ"))
+        assertTrue(bnPrompt.contains("কার সাথে ছিলে?"))
+        assertTrue(bnPrompt.contains("আমাকে ছাড়া চলবে না"))
+        assertTrue(bnPrompt.contains("বাস্তব সম্পর্কের বিকল্প নও"))
+
+        val enPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = AppLanguage.ENGLISH,
+            moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
+        )
+        assertTrue(enPrompt.contains("Did you sleep well?"))
+        assertTrue(enPrompt.contains("Do NOT pout"))
+        assertTrue(enPrompt.contains("possessiveness"))
+        assertTrue(enPrompt.contains("who were you with?"))
+        assertTrue(enPrompt.contains("cannot replace real human relationships"))
+    }
+
+    @Test
+    fun batteryHelperDetectsMiuiAndActiveFeatureTrackerIsBounded() {
+        val helper = com.example.diagnostics.BatteryOptimizationHelper
+        assertTrue(helper.isMiuiManufacturer("Xiaomi", "Redmi"))
+        assertTrue(helper.isMiuiManufacturer("Xiaomi", "POCO"))
+        assertFalse(helper.isMiuiManufacturer("Google", "Pixel"))
+        assertFalse(helper.isMiuiManufacturer("Samsung", "samsung"))
+
+        com.example.diagnostics.ActiveFeatureTracker.set("DiagnosticsTest")
+        assertEquals("DiagnosticsTest", com.example.diagnostics.ActiveFeatureTracker.current())
+
+        val capped = com.example.diagnostics.DiagnosticsCodec.capEvents(
+            (1..25).map { idx ->
+                com.example.diagnostics.DiagnosticEvent(
+                    id = "e$idx",
+                    type = com.example.diagnostics.DiagnosticEventType.CRASH,
+                    timestampMillis = idx.toLong(),
+                    threadName = "main",
+                    activeFeature = "Talk",
+                    summary = "Err $idx",
+                    stackTrace = "trace"
+                )
+            }
+        )
+        assertEquals(com.example.diagnostics.DiagnosticsCodec.MAX_EVENTS, capped.size)
+        assertEquals("e25", capped.first().id)
     }
 }
 

@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +40,8 @@ import com.example.R
 import com.example.model.VoiceSessionState
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.RoseAlert
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -64,19 +66,16 @@ fun MayaAnimatedPortrait(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val customBitmap = remember(customPortraitPath) {
-        if (customPortraitPath.isBlank()) {
+    // Decode custom user image off the main thread with safe downsampling to avoid jank/ANRs
+    val customBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        key1 = customPortraitPath
+    ) {
+        value = if (customPortraitPath.isBlank()) {
             null
         } else {
-            val file = File(customPortraitPath)
-            if (file.exists() && file.length() > 0L) {
-                try {
-                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                } catch (_: Exception) {
-                    null
-                }
-            } else {
-                null
+            withContext(Dispatchers.IO) {
+                decodeDownsampledPortrait(customPortraitPath, maxDimPx = 512)
             }
         }
     }
@@ -194,9 +193,10 @@ fun MayaAnimatedPortrait(
                     shape = CircleShape
                 )
         ) {
-            if (customBitmap != null) {
+            val localCustomBitmap = customBitmap
+            if (localCustomBitmap != null) {
                 Image(
-                    bitmap = customBitmap,
+                    bitmap = localCustomBitmap,
                     contentDescription = contentDescriptionText,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -229,5 +229,31 @@ fun MayaAnimatedPortrait(
                 )
             }
         }
+    }
+}
+
+private fun decodeDownsampledPortrait(
+    path: String,
+    maxDimPx: Int
+): androidx.compose.ui.graphics.ImageBitmap? {
+    val file = File(path)
+    if (!file.exists() || file.length() <= 0L) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val outW = bounds.outWidth
+        val outH = bounds.outHeight
+        var sampleSize = 1
+        if (outW > maxDimPx || outH > maxDimPx) {
+            val halfW = outW / 2
+            val halfH = outH / 2
+            while ((halfW / sampleSize) >= maxDimPx && (halfH / sampleSize) >= maxDimPx) {
+                sampleSize *= 2
+            }
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize.coerceAtLeast(1) }
+        BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+    } catch (_: Throwable) {
+        null
     }
 }

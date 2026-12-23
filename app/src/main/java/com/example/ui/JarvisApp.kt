@@ -57,6 +57,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.i18n.AppStrings
 import com.example.model.VoiceSessionState
+import com.example.diagnostics.ActiveFeatureTracker
+import com.example.diagnostics.DiagnosticsStore
+import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.PhoneControlScreen
@@ -64,6 +67,8 @@ import com.example.ui.screens.ResourceManagerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
 import com.example.ui.screens.VoiceEnrollmentScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.JarvisGlass
@@ -82,6 +87,7 @@ object JarvisRoutes {
     const val VOICE_ENROLLMENT = "voice_enrollment"
     const val RESOURCE_MANAGER = "resource_manager"
     const val PHONE_CONTROL = "phone_control"
+    const val DIAGNOSTICS = "diagnostics"
     const val PERSONAL_LIST = "personal_list/{listType}"
     fun personalListRoute(listType: com.example.data.local.PersonalMemoryListType): String =
         "personal_list/${listType.storageKey}"
@@ -116,6 +122,31 @@ fun JarvisApp(
     val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
     val snackbarHostState = remember { SnackbarHostState() }
     var scrollToSpeakerTrigger by remember { mutableIntStateOf(0) }
+    var crashAnrEventCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(currentRoute, uiState.activePersona, uiState.voiceState) {
+        val feature = when {
+            currentRoute == JarvisRoutes.DIAGNOSTICS -> "Diagnostics"
+            currentRoute == JarvisRoutes.SETTINGS -> "Settings"
+            currentRoute == JarvisRoutes.MEMORY -> "Memory"
+            currentRoute == JarvisRoutes.GUIDE -> "Guide"
+            currentRoute == JarvisRoutes.VOICE_ENROLLMENT -> "VoiceEnrollment"
+            currentRoute == JarvisRoutes.RESOURCE_MANAGER -> "ResourceManager"
+            currentRoute == JarvisRoutes.PHONE_CONTROL -> "PhoneControl"
+            currentRoute.startsWith("personal_list") -> "PersonalList"
+            else -> "Talk:${uiState.activePersona.id}:${uiState.voiceState.name}"
+        }
+        ActiveFeatureTracker.set(feature)
+    }
+
+    LaunchedEffect(currentRoute, context) {
+        if (currentRoute == JarvisRoutes.SETTINGS || currentRoute == JarvisRoutes.DIAGNOSTICS) {
+            val count = withContext(Dispatchers.IO) {
+                DiagnosticsStore(context.applicationContext).loadEvents().size
+            }
+            crashAnrEventCount = count
+        }
+    }
 
     // Keep screen awake only while actively listening, thinking, or talking; release immediately when stopped.
     val keepScreenOn = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
@@ -477,11 +508,15 @@ fun JarvisApp(
                                 onAddExternalApi = viewModel::addExternalApi,
                                 onToggleExternalApiEnabled = viewModel::toggleExternalApiEnabled,
                                 onDeleteExternalApi = viewModel::deleteExternalApi,
+                                onSelectMayaStylePreset = viewModel::setMayaStylePreset,
                                 onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,
                                 onSelectMayaVoice = viewModel::setMayaVoice,
                                 onToggleCrowdMode = viewModel::setCrowdModeEnabled,
                                 onToggleSharedMemory = viewModel::setSharedMemoryEnabled,
+                                onOpenDiagnostics = { navController.navigate(JarvisRoutes.DIAGNOSTICS) },
+                                crashAnrEventCount = crashAnrEventCount,
+                                onShowMessage = viewModel::showBannerMessage,
                                 onSaveMayaVoiceSettings = viewModel::saveMayaVoiceSettings,
                                 onRemoveMayaElevenLabsKey = viewModel::removeMayaElevenLabsKey,
                                 onPreviewMayaVoice = viewModel::previewMayaVoice,
@@ -538,6 +573,15 @@ fun JarvisApp(
                                 onToggleOpenApps = viewModel::setPhoneOpenAppsEnabled,
                                 onRefreshAccessibilityStatus = viewModel::refreshAccessibilityLockStatus,
                                 onOpenAccessibilitySettings = viewModel::openAccessibilityLockSettings,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(JarvisRoutes.DIAGNOSTICS) {
+                            DiagnosticsScreen(
+                                uiState = uiState,
+                                onRunConnectionDiagnostics = viewModel::runDiagnostics,
+                                onShowMessage = viewModel::showBannerMessage,
+                                onLogsChanged = { crashAnrEventCount = it },
                                 onBack = { navController.popBackStack() }
                             )
                         }

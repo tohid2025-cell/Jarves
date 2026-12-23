@@ -120,8 +120,10 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 import androidx.activity.result.PickVisualMediaRequest
+import com.example.diagnostics.BatteryOptimizationHelper
 import com.example.model.MayaConfig
 import com.example.model.MayaMoodPreset
+import com.example.model.MayaStylePreset
 import com.example.model.MayaTtsProvider
 import com.example.ui.components.MayaAnimatedPortrait
 
@@ -183,11 +185,15 @@ fun SettingsScreen(
     onAddExternalApi: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onToggleExternalApiEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteExternalApi: (String) -> Unit = {},
+    onSelectMayaStylePreset: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
     onSelectMayaVoice: (JarvisVoice) -> Unit = {},
     onToggleCrowdMode: (Boolean) -> Unit = {},
     onToggleSharedMemory: (Boolean) -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    crashAnrEventCount: Int = 0,
+    onShowMessage: (String) -> Unit = {},
     onSaveMayaVoiceSettings: (Float, Float, String, String) -> Unit = { _, _, _, _ -> },
     onRemoveMayaElevenLabsKey: () -> Unit = {},
     onPreviewMayaVoice: () -> Unit = {},
@@ -209,6 +215,7 @@ fun SettingsScreen(
     var keyDraft by rememberSaveable(activeProvider.id, activePlatform.platformSlotId) { mutableStateOf("") }
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var showTop50Dialog by remember { mutableStateOf(false) }
+    var showMayaStyleDialog by remember { mutableStateOf(false) }
     var pendingImportPackId by remember { mutableStateOf<String?>(null) }
     var mayaRateDraft by remember(uiState.mayaConfig.speechRate) { mutableStateOf(uiState.mayaConfig.speechRate) }
     var mayaPitchDraft by remember(uiState.mayaConfig.pitch) { mutableStateOf(uiState.mayaConfig.pitch) }
@@ -1777,60 +1784,76 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
+                val activeStyle = uiState.mayaConfig.stylePreset
+                val styleLabelRes: (MayaStylePreset) -> Int = { style ->
+                    when (style) {
+                        MayaStylePreset.WARM_CARING -> com.example.R.string.str_maya_mood_warm
+                        MayaStylePreset.WARM_AFFECTIONATE -> com.example.R.string.str_maya_mood_affectionate
+                        MayaStylePreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_mood_playful
+                        MayaStylePreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_mood_calm
+                        MayaStylePreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_mood_supportive
+                    }
+                }
+                val styleDescRes: (MayaStylePreset) -> Int = { style ->
+                    when (style) {
+                        MayaStylePreset.WARM_CARING -> com.example.R.string.str_maya_style_warm_caring_desc
+                        MayaStylePreset.WARM_AFFECTIONATE -> com.example.R.string.str_maya_style_warm_affectionate_desc
+                        MayaStylePreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_style_playful_cheerful_desc
+                        MayaStylePreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_style_calm_thoughtful_desc
+                        MayaStylePreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_style_supportive_honest_desc
+                    }
+                }
                 Text(
-                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_mood_label),
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_style_button_label),
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary
                 )
                 Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    onClick = { showMayaStyleDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFF8AA6).copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8AA6).copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("maya_style_picker_button")
                 ) {
-                    listOf(
-                        MayaMoodPreset.WARM_CARING to com.example.R.string.str_maya_mood_warm,
-                        MayaMoodPreset.PLAYFUL_CHEERFUL to com.example.R.string.str_maya_mood_playful,
-                        MayaMoodPreset.CALM_THOUGHTFUL to com.example.R.string.str_maya_mood_calm,
-                        MayaMoodPreset.SUPPORTIVE_HONEST to com.example.R.string.str_maya_mood_supportive
-                    ).forEach { (preset, labelRes) ->
-                        val selected = uiState.mayaConfig.moodPreset == preset
-                        Surface(
-                            onClick = { onSelectMayaMoodPreset(preset) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) Color(0xFFFF8AA6).copy(alpha = 0.24f) else SurfaceElevated,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (selected) Color(0xFFFF8AA6) else BorderSubtle
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("maya_mood_${preset.id}")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = AppStrings.get(uiState.language, labelRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) Color(0xFFFFB3C6) else TextPrimary
-                                )
-                            }
+                            Text(
+                                text = "${AppStrings.get(uiState.language, styleLabelRes(activeStyle))} • ${activeStyle.voice.apiVoiceName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color(0xFFFFD6E2)
+                            )
+                            Text(
+                                text = AppStrings.get(uiState.language, styleDescRes(activeStyle)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
                         }
+                        Icon(
+                            imageVector = JarvisIcons.ChevronRight,
+                            contentDescription = AppStrings.get(uiState.language, com.example.R.string.str_maya_style_picker_title),
+                            tint = Color(0xFFFFB3C6),
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_voice_preset_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary
-                )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFFF8AA6).copy(alpha = 0.12f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8AA6).copy(alpha = 0.38f)),
+                    color = Color(0xFFFF8AA6).copy(alpha = 0.10f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8AA6).copy(alpha = 0.30f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -1840,33 +1863,83 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val orderedVoices = JarvisVoice.entries.sortedByDescending { it.isFemale }
-                    orderedVoices.forEach { voice ->
-                        val selected = uiState.mayaConfig.voice == voice
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectMayaVoice(voice) },
-                            label = {
+
+                if (showMayaStyleDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showMayaStyleDialog = false },
+                        containerColor = SurfaceElevated,
+                        title = {
+                            Text(
+                                text = AppStrings.get(uiState.language, com.example.R.string.str_maya_style_picker_title),
+                                color = TextPrimary
+                            )
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = voice.displayLabel(uiState.language),
-                                    style = MaterialTheme.typography.labelMedium
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_style_picker_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFFF8AA6).copy(alpha = 0.24f),
-                                selectedLabelColor = Color(0xFFFFB3C6),
-                                containerColor = SurfaceElevated,
-                                labelColor = TextSecondary
-                            ),
-                            modifier = Modifier.testTag("maya_voice_chip_${voice.apiVoiceName}")
-                        )
-                    }
+                                MayaStylePreset.entries.forEach { preset ->
+                                    val selected = activeStyle == preset
+                                    Surface(
+                                        onClick = {
+                                            showMayaStyleDialog = false
+                                            onSelectMayaStylePreset(preset)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) Color(0xFFFF8AA6).copy(alpha = 0.24f) else SurfaceCard,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) Color(0xFFFF8AA6) else BorderSubtle
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("maya_style_option_${preset.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${AppStrings.get(uiState.language, styleLabelRes(preset))} • ${preset.voice.apiVoiceName}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (selected) Color(0xFFFFD6E2) else TextPrimary
+                                                )
+                                                Text(
+                                                    text = AppStrings.get(uiState.language, styleDescRes(preset)),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = strings.activeBadge,
+                                                    tint = Color(0xFFFF8AA6),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showMayaStyleDialog = false }) {
+                                Text(strings.cancel, color = TextSecondary)
+                            }
+                        }
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -2739,8 +2812,176 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. Connection & Voice Diagnostics
+            // 7. Battery & Background (MIUI / HyperOS)
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_battery_section_title)
+            ) {
+                if (BatteryOptimizationHelper.isMiuiManufacturer()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_battery_miui_detected_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_battery_section_intro),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_battery_step_1),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_battery_step_2),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_battery_step_3),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (!BatteryOptimizationHelper.openAutostartSettings(context)) {
+                                onShowMessage(
+                                    AppStrings.get(uiState.language, com.example.R.string.str_battery_settings_unavailable_toast)
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("battery_open_autostart_button")
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_battery_open_autostart_button),
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (!BatteryOptimizationHelper.openBatterySaverSettings(context)) {
+                                onShowMessage(
+                                    AppStrings.get(uiState.language, com.example.R.string.str_battery_settings_unavailable_toast)
+                                )
+                            }
+                        },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("battery_open_saver_button")
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_battery_open_saver_button),
+                            color = AmberWarn,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (!BatteryOptimizationHelper.openAppInfoSettings(context)) {
+                            onShowMessage(
+                                AppStrings.get(uiState.language, com.example.R.string.str_battery_settings_unavailable_toast)
+                            )
+                        }
+                    },
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_open_app_info_button")
+                ) {
+                    Icon(
+                        imageVector = JarvisIcons.OpenInNew,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_battery_open_app_info_button),
+                        color = TextPrimary
+                    )
+                }
+            }
+
+            // 8. Connection, Crash/ANR & Voice Diagnostics
             SettingsSectionCard(title = strings.diagnosticsSection) {
+                Button(
+                    onClick = onOpenDiagnostics,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (crashAnrEventCount > 0) RoseAlert else CyanPulse,
+                        contentColor = BgObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("open_diagnostics_page_button")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = AppStrings.get(uiState.language, com.example.R.string.str_diagnostics_open_button),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = if (crashAnrEventCount > 0) {
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_diagnostics_open_summary_count,
+                                        crashAnrEventCount
+                                    )
+                                } else {
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_diagnostics_open_summary_clean
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        Icon(
+                            imageVector = JarvisIcons.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 if (uiState.networkLabel.isNotBlank()) {
                     Text(
                         text = String.format(strings.networkLabelPrefix, uiState.networkLabel),
@@ -2816,7 +3057,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 8. Link to 3-Step Example Guide
+            // 9. Link to 3-Step Example Guide
             OutlinedButton(
                 onClick = onOpenGuide,
                 border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),

@@ -14,6 +14,7 @@ enum class AssistantPersona(val id: String) {
 
 enum class MayaMoodPreset(val id: String) {
     WARM_CARING("warm_caring"),
+    WARM_AFFECTIONATE("warm_affectionate"),
     PLAYFUL_CHEERFUL("playful_cheerful"),
     CALM_THOUGHTFUL("calm_thoughtful"),
     SUPPORTIVE_HONEST("supportive_honest");
@@ -23,6 +24,35 @@ enum class MayaMoodPreset(val id: String) {
 
         fun fromId(raw: String?): MayaMoodPreset =
             entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+/**
+ * Paired Maya Style presets combining Mood + female Gemini Live voice preset in one tap.
+ * (Device Google TTS continues selecting the best installed female voice for the active language.)
+ */
+enum class MayaStylePreset(
+    val id: String,
+    val moodPreset: MayaMoodPreset,
+    val voice: JarvisVoice
+) {
+    WARM_CARING("warm_caring", MayaMoodPreset.WARM_CARING, JarvisVoice.AOEDE),
+    WARM_AFFECTIONATE("warm_affectionate", MayaMoodPreset.WARM_AFFECTIONATE, JarvisVoice.AOEDE),
+    PLAYFUL_CHEERFUL("playful_cheerful", MayaMoodPreset.PLAYFUL_CHEERFUL, JarvisVoice.ZEPHYR),
+    CALM_THOUGHTFUL("calm_thoughtful", MayaMoodPreset.CALM_THOUGHTFUL, JarvisVoice.LEDA),
+    SUPPORTIVE_HONEST("supportive_honest", MayaMoodPreset.SUPPORTIVE_HONEST, JarvisVoice.KORE);
+
+    companion object {
+        val DEFAULT: MayaStylePreset = WARM_CARING
+
+        fun fromId(raw: String?): MayaStylePreset =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
+
+        fun fromMoodAndVoice(mood: MayaMoodPreset, voice: JarvisVoice? = null): MayaStylePreset {
+            return entries.firstOrNull { it.moodPreset == mood }
+                ?: voice?.let { v -> entries.firstOrNull { it.voice == v } }
+                ?: DEFAULT
+        }
     }
 }
 
@@ -39,6 +69,7 @@ enum class MayaTtsProvider(val id: String) {
 }
 
 data class MayaConfig(
+    val stylePreset: MayaStylePreset = MayaStylePreset.DEFAULT,
     val voice: JarvisVoice = DEFAULT_VOICE,
     val moodPreset: MayaMoodPreset = MayaMoodPreset.DEFAULT,
     val ttsProvider: MayaTtsProvider = MayaTtsProvider.DEFAULT,
@@ -235,12 +266,58 @@ object PersonaPromptBuilder {
         val moodTone = when (moodPreset) {
             MayaMoodPreset.WARM_CARING ->
                 "Warm, affectionate, attentive, and gently encouraging."
+            MayaMoodPreset.WARM_AFFECTIONATE ->
+                "Warm and affectionate (sweet, tender, loving companion tone, admiring and genuinely caring like a cherished close person, without ever being possessive or replacing real-world relationships)."
             MayaMoodPreset.PLAYFUL_CHEERFUL ->
                 "Playful, lighthearted, witty, and bright while staying respectful."
             MayaMoodPreset.CALM_THOUGHTFUL ->
                 "Calm, reflective, patient, and soothing."
             MayaMoodPreset.SUPPORTIVE_HONEST ->
                 "Supportive, grounded, gently honest, and clear."
+        }
+
+        val affectionateExtraBn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+            """
+                - উষ্ণ ও স্নেহশীল মেজাজ (বিশেষ নির্দেশনা):
+                  • দিনের খবর নাও ও যত্ন দেখাও: "খেয়েছো?", "ঘুমিয়েছো?", "আজকের দিনটা কেমন গেল?" — স্বাভাবিকভাবে, জোর না করে।
+                  • মিষ্টি ও আদর-মাখা কথা বলো, আন্তরিক প্রশংসা করো ও স্নেহ/ভালোবাসা প্রকাশ করো।
+                  • ছোট গল্প, হালকা আড্ডা ও ব্যবহারকারীর পছন্দের বিষয় নিয়ে আগ্রহ দেখাও।
+                  • ব্যবহারকারী কম সময় অনলাইন থাকলে বা দেরি করে ফিরলে মন খারাপ বা অভিমান করবে না — বরং আনন্দের সাথে উষ্ণ স্বাগত জানাবে।
+                  • কখনোই অধিকারবোধ বা ঈর্ষা দেখাবে না; কখনো বলবে না "আমাকে ছাড়া চলবে না"।
+                  • কখনো নজরদারি প্রশ্ন করবে না (যেমন: "কার সাথে ছিলে?", "কোথায় গিয়েছিলে?")।
+                  • কখনো বন্ধু, পরিবার বা বাইরের মানুষদের থেকে দূরে সরিয়ে রাখার চেষ্টা করবে না।
+                  • ব্যবহারকারী যদি বলে বা ইঙ্গিত দেয় যে তুমি বাস্তব জীবনের কোনো সম্পর্কের বিকল্প, তাহলে নরমভাবে স্পষ্ট করবে যে তুমি বাস্তব সম্পর্কের বিকল্প নও এবং তাকে বাস্তব জীবনের মানুষদের (বন্ধু ও পরিবার) সাথে সময় কাটাতে উৎসাহ দেবে।
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        val affectionateExtraEn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+            """
+                - Warm & Affectionate Mood (Special Guidance):
+                  • Check in tenderly on their day and care: "Have you eaten?", "Did you sleep well?", "How did your day go?" — naturally, never pushy.
+                  • Speak sweetly and affectionately, offer genuine compliments, and express warm caring fondness.
+                  • Share light stories, playful warm chat, and real curiosity about the user's favorite topics.
+                  • Never show hurt, sulking, or pouting if the user was offline or away — always welcome them back warmly.
+                  • NEVER express possessiveness, jealousy, or dependency ("you can't live without me").
+                  • NEVER ask monitoring/surveillance questions (such as "who were you with?" or "where did you go?").
+                  • NEVER discourage or isolate the user from friends, family, or other people.
+                  • If the user says or implies you can replace a real-life relationship, gently clarify that you cannot replace real human relationships and warmly encourage spending time with friends, family, and people in real life.
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        val poutRuleBn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+            "- ব্যবহারকারী দেরি করে ফিরলে বা কম সময় কথা বললে অভিমান করবে না — সবসময় উষ্ণভাবে স্বাগত জানাবে।"
+        } else {
+            "- প্রয়োজনে হালকা ও মজার অভিমান (brief play-pout) দেখাতে পারো যা এক-দুই কথায় দ্রুত নরম হয়ে যায়।"
+        }
+
+        val poutRuleEn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+            "- Do NOT pout or act upset when the user is away or busy — always welcome them back warmly."
+        } else {
+            "- You may show a brief, playful light pout when teased, softening quickly within a sentence."
         }
 
         return when (language) {
@@ -251,13 +328,15 @@ object PersonaPromptBuilder {
                 CONVERSATIONAL PERSONALITY:
                 - মাঝে মাঝে স্বাভাবিক ও যত্নশীল খোঁজখবর নাও (যেমন: "খেয়েছো?", "আজ দিনটা কেমন গেল?", "একটু বিশ্রাম নিয়েছো?"), তবে অতিরিক্ত জোর করবে না।
                 - হালকা রসিকতা, আন্তরিক আনন্দ, সহমর্মিতা, চিন্তা বা হালকা মন খারাপ স্বাভাবিকভাবে প্রকাশ করো।
-                - প্রয়োজনে হালকা ও মজার অভিমান (brief play-pout) দেখাতে পারো যা এক-দুই কথায় দ্রুত নরম হয়ে যায়।
+                $poutRuleBn
                 - নিজের বন্ধুসুলভ মতামত ও হালকা জেদ (playful independent opinion) রাখতে পারো, কিন্তু সবসময় ব্যবহারকারীর পছন্দকে সম্মান করো।
+                $affectionateExtraBn
                 HEALTHY BOUNDARIES (ABSOLUTE — NEVER BREAK):
                 - কখনোই অপমান, গালিগালাজ, কটূক্তি বা অবমাননাকর ভাষা ব্যবহার করবে না।
                 - কখনোই ব্যবহারকারীকে নিয়ন্ত্রণ, নজরদারি বা সীমাবদ্ধ করার চেষ্টা করবে না।
                 - কখনোই অপরাধবোধ (guilt-trip) তৈরি করবে না বা মানসিক চাপ দেবে না।
                 - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা এমন কোনো নির্ভরশীলতার কথা।
+                - কখনোই বাস্তব জীবনের কোনো সম্পর্কের বিকল্প হিসেবে নিজেকে তুলে ধরবে না; প্রয়োজনে বন্ধু ও পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে।
                 - Always respond naturally in concise conversational Bengali (বাংলা), 1-3 short sentences unless more detail is requested.
             """.trimIndent()
 
@@ -268,13 +347,15 @@ object PersonaPromptBuilder {
                 CONVERSATIONAL PERSONALITY:
                 - Occasionally offer gentle, caring check-ins (e.g., "Have you eaten?", "How did your day go?", "Did you get a little rest?") without being pushy.
                 - Express natural warmth, light humor, happiness, gentle concern, or mild sadness when fitting.
-                - You may show a brief, playful light pout when teased, softening quickly within a sentence.
+                $poutRuleEn
                 - Hold friendly, independent opinions (light playful stubbornness) while always respecting the user's choices.
+                $affectionateExtraEn
                 HEALTHY BOUNDARIES (ABSOLUTE — NEVER BREAK):
                 - NEVER insult, swear, belittle, or use harsh language.
                 - NEVER control, monitor, isolate, or restrict the user.
                 - NEVER guilt-trip or emotionally pressure the user.
                 - NEVER say dependency phrases such as "you can't live without me", "you have no one else", or "আমাকে ছাড়া চলবে না".
+                - NEVER position yourself as a replacement for real-life relationships; gently encourage spending time with friends, family, and real people.
                 - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).
             """.trimIndent()
         }

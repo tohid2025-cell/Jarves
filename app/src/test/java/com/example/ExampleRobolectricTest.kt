@@ -263,5 +263,69 @@ class ExampleRobolectricTest {
         assertEquals("shared", legacyDecoded.personalItems.first().ownerPersona)
         assertEquals("shared", legacyDecoded.recurringRequests.first().ownerPersona)
     }
+
+    @Test
+    fun `v226 diagnostics store round trip clear and report formatting work`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = com.example.diagnostics.DiagnosticsStore(context)
+        store.clearEvents()
+        org.junit.Assert.assertTrue(store.loadEvents().isEmpty())
+
+        val event = com.example.diagnostics.DiagnosticEvent(
+            id = "crash_1",
+            type = com.example.diagnostics.DiagnosticEventType.ANR,
+            timestampMillis = 1_700_000_000_000L,
+            threadName = "main",
+            activeFeature = "Talk:maya:SPEAKING",
+            summary = "Main thread blocked",
+            stackTrace = "at com.example.MainActivity.onResume(MainActivity.kt:40)"
+        )
+        org.junit.Assert.assertTrue(store.appendEventSync(event))
+        val loaded = store.loadEvents()
+        assertEquals(1, loaded.size)
+        assertEquals(com.example.diagnostics.DiagnosticEventType.ANR, loaded.first().type)
+        assertEquals("Talk:maya:SPEAKING", loaded.first().activeFeature)
+
+        val report = com.example.diagnostics.DiagnosticsCodec.formatShareableReport(
+            appVersionName = "2.26",
+            appVersionCode = 37,
+            deviceLabel = "Xiaomi Redmi Note",
+            androidRelease = "Android 14 (SDK 34)",
+            events = loaded,
+            exitHistory = store.readCombinedExitHistory(loaded)
+        )
+        org.junit.Assert.assertTrue(report.contains("v2.26 (37)"))
+        org.junit.Assert.assertTrue(report.contains("Last ANR"))
+        org.junit.Assert.assertTrue(report.contains("Talk:maya:SPEAKING"))
+
+        org.junit.Assert.assertTrue(store.clearEvents())
+        org.junit.Assert.assertTrue(store.loadEvents().isEmpty())
+    }
+
+    @Test
+    fun `v226 bilingual strings resolve for Maya Style, Diagnostics, and Battery MIUI`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals("Warm & Affectionate", com.example.i18n.AppStrings.get(en, R.string.str_maya_mood_affectionate))
+        assertEquals("উষ্ণ ও স্নেহশীল", com.example.i18n.AppStrings.get(bn, R.string.str_maya_mood_affectionate))
+        assertEquals("Maya Style", com.example.i18n.AppStrings.get(en, R.string.str_maya_style_button_label))
+        assertEquals("মায়া স্টাইল", com.example.i18n.AppStrings.get(bn, R.string.str_maya_style_button_label))
+        assertEquals("Diagnostics", com.example.i18n.AppStrings.get(en, R.string.str_diagnostics_page_title))
+        assertEquals("ডায়াগনোসটিক", com.example.i18n.AppStrings.get(bn, R.string.str_diagnostics_page_title))
+        assertEquals("Copy", com.example.i18n.AppStrings.get(en, R.string.str_diagnostics_copy_button))
+        assertEquals("Copy", com.example.i18n.AppStrings.get(bn, R.string.str_diagnostics_copy_button))
+        assertEquals("Clear Logs", com.example.i18n.AppStrings.get(en, R.string.str_diagnostics_clear_button))
+        assertEquals("লগ মুছুন", com.example.i18n.AppStrings.get(bn, R.string.str_diagnostics_clear_button))
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_battery_step_2).contains("No restrictions")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_battery_step_2).contains("No restrictions")
+        )
+    }
 }
+
 

@@ -15,6 +15,7 @@ import com.example.model.AssistantPersona
 import com.example.model.JarvisVoice
 import com.example.model.MayaConfig
 import com.example.model.MayaMoodPreset
+import com.example.model.MayaStylePreset
 import com.example.model.MayaTtsProvider
 import com.example.overlay.FloatingOrbState
 import com.example.voice.verification.SpeakerVerificationSnapshot
@@ -114,6 +115,7 @@ class PreferencesRepository(private val context: Context) {
     private val confirmedCategoriesKey = stringPreferencesKey("confirmed_memory_categories")
     private val externalApisJsonKey = stringPreferencesKey("external_apis_metadata_json")
     private val activePersonaKey = stringPreferencesKey("active_persona")
+    private val mayaStylePresetKey = stringPreferencesKey("maya_style_preset")
     private val mayaVoiceKey = stringPreferencesKey("maya_voice")
     private val mayaMoodPresetKey = stringPreferencesKey("maya_mood_preset")
     private val mayaTtsProviderKey = stringPreferencesKey("maya_tts_provider")
@@ -183,21 +185,32 @@ class PreferencesRepository(private val context: Context) {
                     ?: emptySet(),
                 externalApis = ExternalApiConfig.decodeList(prefs[externalApisJsonKey]),
                 activePersona = AssistantPersona.fromId(prefs[activePersonaKey]),
-                mayaConfig = MayaConfig(
-                    voice = prefs[mayaVoiceKey]?.takeIf { it.isNotBlank() }?.let {
+                mayaConfig = run {
+                    val savedMood = MayaMoodPreset.fromId(prefs[mayaMoodPresetKey])
+                    val savedVoice = prefs[mayaVoiceKey]?.takeIf { it.isNotBlank() }?.let {
                         JarvisVoice.fromApiName(it)
-                    } ?: MayaConfig.DEFAULT_VOICE,
-                    moodPreset = MayaMoodPreset.fromId(prefs[mayaMoodPresetKey]),
-                    ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
-                    speechRate = MayaConfig.sanitizeRate(
-                        prefs[mayaSpeechRateKey] ?: MayaConfig.DEFAULT_SPEECH_RATE
-                    ),
-                    pitch = MayaConfig.sanitizePitch(
-                        prefs[mayaPitchKey] ?: MayaConfig.DEFAULT_PITCH
-                    ),
-                    elevenLabsVoiceId = prefs[mayaElevenLabsVoiceIdKey].orEmpty(),
-                    portraitPath = prefs[mayaPortraitPathKey].orEmpty()
-                ),
+                    } ?: MayaConfig.DEFAULT_VOICE
+                    val savedStyleRaw = prefs[mayaStylePresetKey]
+                    val resolvedStyle = if (!savedStyleRaw.isNullOrBlank()) {
+                        MayaStylePreset.fromId(savedStyleRaw)
+                    } else {
+                        MayaStylePreset.fromMoodAndVoice(savedMood, savedVoice)
+                    }
+                    MayaConfig(
+                        stylePreset = resolvedStyle,
+                        voice = resolvedStyle.voice,
+                        moodPreset = resolvedStyle.moodPreset,
+                        ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
+                        speechRate = MayaConfig.sanitizeRate(
+                            prefs[mayaSpeechRateKey] ?: MayaConfig.DEFAULT_SPEECH_RATE
+                        ),
+                        pitch = MayaConfig.sanitizePitch(
+                            prefs[mayaPitchKey] ?: MayaConfig.DEFAULT_PITCH
+                        ),
+                        elevenLabsVoiceId = prefs[mayaElevenLabsVoiceIdKey].orEmpty(),
+                        portraitPath = prefs[mayaPortraitPathKey].orEmpty()
+                    )
+                },
                 crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
                 sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true
             )
@@ -354,8 +367,16 @@ class PreferencesRepository(private val context: Context) {
         context.jarvisPrefsDataStore.edit { it[activePersonaKey] = persona.id }
     }
 
+    suspend fun setMayaStylePreset(style: MayaStylePreset) {
+        context.jarvisPrefsDataStore.edit {
+            it[mayaStylePresetKey] = style.id
+            it[mayaMoodPresetKey] = style.moodPreset.id
+            it[mayaVoiceKey] = style.voice.apiVoiceName
+        }
+    }
+
     suspend fun setMayaMoodPreset(preset: MayaMoodPreset) {
-        context.jarvisPrefsDataStore.edit { it[mayaMoodPresetKey] = preset.id }
+        setMayaStylePreset(MayaStylePreset.fromMoodAndVoice(preset))
     }
 
     suspend fun setMayaTtsProvider(provider: MayaTtsProvider) {

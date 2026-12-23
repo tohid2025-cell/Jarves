@@ -545,4 +545,52 @@
     <string name="str_maya_voice_engine_note">Note: Aoede is a Gemini Live voice preset (female default). When Maya uses on-device Google TTS, Android plays the best installed female voice for your language (with Maya\'s speed and pitch tuning).</string>
     <string name="str_maya_character_title">Maya Character Visual</string>
     <string name="str_maya_character_hint">No face required — gently moving character artwork. You can pick any image or reset to default.</string>
+
+    <!-- v2.26: Maya Style (1-button Mood + Voice), Warm & Affectionate, Diagnostics, Battery/MIUI -->
+    <string name="str_maya_mood_affectionate">Warm &amp; Affectionate</string>
+    <string name="str_maya_style_button_label">Maya Style</string>
+    <string name="str_maya_style_picker_title">Choose Maya Style</string>
+    <string name="str_maya_style_picker_desc">Each preset updates both Maya\'s mood and Gemini Live voice together (saved automatically).</string>
+    <string name="str_maya_style_saved_toast">Maya style updated: %1$s</string>
+    <string name="str_maya_style_warm_caring_desc">Attentive, gentle care with warm Aoede voice</string>
+    <string name="str_maya_style_warm_affectionate_desc">Sweet, tender daily check-ins with healthy boundaries (Aoede)</string>
+    <string name="str_maya_style_playful_cheerful_desc">Bright, lighthearted chat with Zephyr voice</string>
+    <string name="str_maya_style_calm_thoughtful_desc">Soothing, reflective talks with Leda voice</string>
+    <string name="str_maya_style_supportive_honest_desc">Grounded, clear support with Kore voice</string>
+
+    <string name="str_diagnostics_page_title">Diagnostics</string>
+    <string name="str_diagnostics_open_button">Open Diagnostics (Crash &amp; ANR)</string>
+    <string name="str_diagnostics_open_summary_clean">No crashes or freezes recorded</string>
+    <string name="str_diagnostics_open_summary_count">%1$d crash/ANR event(s) saved</string>
+    <string name="str_diagnostics_last_event_title">Last Crash / ANR</string>
+    <string name="str_diagnostics_no_crash_title">No Crashes or ANRs Recorded</string>
+    <string name="str_diagnostics_no_crash_desc">If the app ever crashes or freezes, the time, thread, active feature, and stack trace will appear here.</string>
+    <string name="str_diagnostics_type_crash">CRASH</string>
+    <string name="str_diagnostics_type_anr">ANR</string>
+    <string name="str_diagnostics_time_label">Time: %1$s</string>
+    <string name="str_diagnostics_thread_label">Thread: %1$s</string>
+    <string name="str_diagnostics_feature_label">Active feature: %1$s</string>
+    <string name="str_diagnostics_stack_label">Stack trace</string>
+    <string name="str_diagnostics_exit_history_title">App Exit History</string>
+    <string name="str_diagnostics_exit_history_empty">No exit history available yet.</string>
+    <string name="str_diagnostics_copy_button">Copy</string>
+    <string name="str_diagnostics_copied_toast">Diagnostics report copied</string>
+    <string name="str_diagnostics_clear_button">Clear Logs</string>
+    <string name="str_diagnostics_clear_confirm_title">Clear diagnostic logs?</string>
+    <string name="str_diagnostics_clear_confirm_desc">This removes saved in-app crash and ANR logs. System exit history managed by Android may still appear.</string>
+    <string name="str_diagnostics_cleared_toast">Diagnostic logs cleared</string>
+    <string name="str_diagnostics_loading">Loading diagnostics…</string>
+    <string name="str_diagnostics_source_app">App</string>
+    <string name="str_diagnostics_source_os">OS</string>
+
+    <string name="str_battery_section_title">Battery &amp; Background (MIUI)</string>
+    <string name="str_battery_section_intro">Xiaomi / Redmi / POCO (MIUI &amp; HyperOS) may pause voice listening or close Jarvis in the background. Follow these steps for reliable background operation:</string>
+    <string name="str_battery_miui_detected_badge">MIUI / Xiaomi device detected</string>
+    <string name="str_battery_step_1">1. Open Autostart and turn ON the switch for Jarvis.</string>
+    <string name="str_battery_step_2">2. Open Battery Saver for Jarvis and choose \"No restrictions\".</string>
+    <string name="str_battery_step_3">3. Optional: Lock Jarvis in the Recents screen so it stays alive while hands-free is on.</string>
+    <string name="str_battery_open_autostart_button">Open Autostart</string>
+    <string name="str_battery_open_saver_button">Open Battery Saver</string>
+    <string name="str_battery_open_app_info_button">App Info</string>
+    <string name="str_battery_settings_unavailable_toast">Could not open that settings screen on this device.</string>
 </resources>
