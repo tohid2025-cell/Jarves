@@ -66,7 +66,9 @@ data class JarvisPreferencesSnapshot(
     val confirmedMemoryCategories: Set<String> = emptySet(),
     val externalApis: List<ExternalApiConfig> = emptyList(),
     val activePersona: AssistantPersona = AssistantPersona.JARVIS,
-    val mayaConfig: MayaConfig = MayaConfig()
+    val mayaConfig: MayaConfig = MayaConfig(),
+    val crowdModeEnabled: Boolean = false,
+    val sharedMemoryEnabled: Boolean = true
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -112,12 +114,15 @@ class PreferencesRepository(private val context: Context) {
     private val confirmedCategoriesKey = stringPreferencesKey("confirmed_memory_categories")
     private val externalApisJsonKey = stringPreferencesKey("external_apis_metadata_json")
     private val activePersonaKey = stringPreferencesKey("active_persona")
+    private val mayaVoiceKey = stringPreferencesKey("maya_voice")
     private val mayaMoodPresetKey = stringPreferencesKey("maya_mood_preset")
     private val mayaTtsProviderKey = stringPreferencesKey("maya_tts_provider")
     private val mayaSpeechRateKey = floatPreferencesKey("maya_speech_rate")
     private val mayaPitchKey = floatPreferencesKey("maya_pitch")
     private val mayaElevenLabsVoiceIdKey = stringPreferencesKey("maya_elevenlabs_voice_id")
     private val mayaPortraitPathKey = stringPreferencesKey("maya_portrait_path")
+    private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
+    private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -179,6 +184,9 @@ class PreferencesRepository(private val context: Context) {
                 externalApis = ExternalApiConfig.decodeList(prefs[externalApisJsonKey]),
                 activePersona = AssistantPersona.fromId(prefs[activePersonaKey]),
                 mayaConfig = MayaConfig(
+                    voice = prefs[mayaVoiceKey]?.takeIf { it.isNotBlank() }?.let {
+                        JarvisVoice.fromApiName(it)
+                    } ?: MayaConfig.DEFAULT_VOICE,
                     moodPreset = MayaMoodPreset.fromId(prefs[mayaMoodPresetKey]),
                     ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
                     speechRate = MayaConfig.sanitizeRate(
@@ -189,7 +197,9 @@ class PreferencesRepository(private val context: Context) {
                     ),
                     elevenLabsVoiceId = prefs[mayaElevenLabsVoiceIdKey].orEmpty(),
                     portraitPath = prefs[mayaPortraitPathKey].orEmpty()
-                )
+                ),
+                crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
+                sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true
             )
         }
 
@@ -362,5 +372,17 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMayaPortraitPath(path: String) {
         context.jarvisPrefsDataStore.edit { it[mayaPortraitPathKey] = path.trim() }
+    }
+
+    suspend fun setMayaVoice(voice: JarvisVoice) {
+        context.jarvisPrefsDataStore.edit { it[mayaVoiceKey] = voice.apiVoiceName }
+    }
+
+    suspend fun setCrowdModeEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[crowdModeEnabledKey] = enabled }
+    }
+
+    suspend fun setSharedMemoryEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[sharedMemoryEnabledKey] = enabled }
     }
 }

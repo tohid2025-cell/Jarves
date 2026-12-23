@@ -27,7 +27,8 @@ data class PersonalMemoryEntity(
     val dateAdded: Long = System.currentTimeMillis(),
     val source: String = "typed", // "typed" or "spoken"
     val language: String = "bn", // "en" or "bn"
-    val optionalLink: String = ""
+    val optionalLink: String = "",
+    val ownerPersona: String = com.example.model.MemoryScopeFilter.OWNER_SHARED
 )
 
 /**

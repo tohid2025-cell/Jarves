@@ -3,6 +3,7 @@ package com.example.data.local
 import com.example.model.AppLanguage
 import com.example.model.AssistantPersona
 import com.example.model.MayaMoodPreset
+import com.example.model.MemoryScopeFilter
 import com.example.model.PersonaPromptBuilder
 import com.example.voice.BengaliCommandDictionary
 import kotlinx.coroutines.flow.Flow
@@ -26,7 +27,8 @@ class JarvisRepository(private val dao: JarvisDao) {
         polarity: String = "",
         source: String = "typed",
         language: String = "bn",
-        optionalLink: String = ""
+        optionalLink: String = "",
+        ownerPersona: String = MemoryScopeFilter.OWNER_SHARED
     ): Long {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return -1L
@@ -38,7 +40,8 @@ class JarvisRepository(private val dao: JarvisDao) {
                 dateAdded = System.currentTimeMillis(),
                 source = if (source == "spoken") "spoken" else "typed",
                 language = if (language == "en") "en" else "bn",
-                optionalLink = optionalLink.trim()
+                optionalLink = optionalLink.trim(),
+                ownerPersona = MemoryScopeFilter.normalizeOwner(ownerPersona)
             )
         )
     }
@@ -67,7 +70,11 @@ class JarvisRepository(private val dao: JarvisDao) {
     suspend fun getRecentMessages(limit: Int = 20): List<ChatMessageEntity> =
         dao.getRecentMessages(limit)
 
-    suspend fun addNote(content: String, source: String = "manual"): Long {
+    suspend fun addNote(
+        content: String,
+        source: String = "manual",
+        ownerPersona: String = MemoryScopeFilter.OWNER_SHARED
+    ): Long {
         val cleaned = content.trim()
         if (cleaned.isEmpty()) return -1L
         val now = System.currentTimeMillis()
@@ -76,7 +83,8 @@ class JarvisRepository(private val dao: JarvisDao) {
                 content = cleaned,
                 source = source,
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                ownerPersona = MemoryScopeFilter.normalizeOwner(ownerPersona)
             )
         )
     }
@@ -269,13 +277,23 @@ class JarvisRepository(private val dao: JarvisDao) {
         personalItems: List<PersonalMemoryEntity> = emptyList(),
         persona: AssistantPersona = AssistantPersona.JARVIS,
         mayaMood: MayaMoodPreset = MayaMoodPreset.DEFAULT,
-        recurringRequests: List<RecurringRequestItem> = emptyList()
+        recurringRequests: List<RecurringRequestItem> = emptyList(),
+        sharedMemoryEnabled: Boolean = true
     ): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        val notesBlock = if (notes.isEmpty()) {
+        val scopedNotes = notes.filter {
+            MemoryScopeFilter.isVisible(it.ownerPersona, persona, sharedMemoryEnabled)
+        }
+        val scopedPersonal = personalItems.filter {
+            MemoryScopeFilter.isVisible(it.ownerPersona, persona, sharedMemoryEnabled)
+        }
+        val scopedRecurring = recurringRequests.filter {
+            MemoryScopeFilter.isVisible(it.ownerPersona, persona, sharedMemoryEnabled)
+        }
+        val notesBlock = if (scopedNotes.isEmpty()) {
             "No saved memory notes yet."
         } else {
-            notes.mapIndexed { idx, note ->
+            scopedNotes.mapIndexed { idx, note ->
                 val dateStr = formatter.format(Date(note.updatedAt))
                 "${idx + 1}. [$dateStr] ${note.content}"
             }.joinToString("\n")
@@ -304,21 +322,26 @@ class JarvisRepository(private val dao: JarvisDao) {
         }
         builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
         builder.appendLine()
-        builder.appendLine("=== USER'S SAVED MEMORY NOTES (SHARED ACROSS JARVIS & MAYA) ===")
+        val scopeHeader = if (sharedMemoryEnabled) {
+            "SHARED ACROSS JARVIS & MAYA"
+        } else {
+            "SEPARATE SCOPE FOR ${personaLabel.uppercase(Locale.ENGLISH)}"
+        }
+        builder.appendLine("=== USER'S SAVED MEMORY NOTES ($scopeHeader) ===")
         builder.appendLine(notesBlock)
-        if (personalItems.isNotEmpty()) {
+        if (scopedPersonal.isNotEmpty()) {
             builder.appendLine()
             builder.appendLine("=== USER'S PERSONAL MEMORY LISTS (Likes/Dislikes, Knowledge, Learn Mode) ===")
-            personalItems.take(40).forEach { item ->
+            scopedPersonal.take(40).forEach { item ->
                 val dateStr = formatter.format(Date(item.dateAdded))
                 val pol = if (item.polarity.isNotBlank()) " [${item.polarity}]" else ""
                 builder.appendLine("- [${item.listName}$pol | $dateStr | ${item.source}] ${item.text}")
             }
         }
-        if (recurringRequests.isNotEmpty()) {
+        if (scopedRecurring.isNotEmpty()) {
             builder.appendLine()
             builder.appendLine("=== USER'S RECURRING REQUESTS (SAVED IN memory.json) ===")
-            recurringRequests.take(25).forEach { req ->
+            scopedRecurring.take(25).forEach { req ->
                 val hint = if (req.scheduleHint.isNotBlank()) " (${req.scheduleHint})" else ""
                 builder.appendLine("- ${req.text}$hint")
             }

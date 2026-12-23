@@ -185,6 +185,9 @@ fun SettingsScreen(
     onDeleteExternalApi: (String) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
+    onSelectMayaVoice: (JarvisVoice) -> Unit = {},
+    onToggleCrowdMode: (Boolean) -> Unit = {},
+    onToggleSharedMemory: (Boolean) -> Unit = {},
     onSaveMayaVoiceSettings: (Float, Float, String, String) -> Unit = { _, _, _, _ -> },
     onRemoveMayaElevenLabsKey: () -> Unit = {},
     onPreviewMayaVoice: () -> Unit = {},
@@ -939,7 +942,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = strings.voiceStyleLabel,
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_jarvis_voice_section_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary
                 )
@@ -1366,6 +1369,36 @@ fun SettingsScreen(
                                     .testTag("barge_in_switch")
                             )
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_crowd_mode_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (uiState.crowdModeEnabled) AmberWarn else TextPrimary
+                                )
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_crowd_mode_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = uiState.crowdModeEnabled,
+                                onCheckedChange = onToggleCrowdMode,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = AmberWarn
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("crowd_mode_switch")
+                            )
+                        }
                     }
                 }
 
@@ -1695,9 +1728,14 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_title),
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_maya_character_title),
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_maya_character_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
@@ -1779,6 +1817,55 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_voice_preset_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFFF8AA6).copy(alpha = 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFF8AA6).copy(alpha = 0.38f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_maya_voice_engine_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFFD6E2),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val orderedVoices = JarvisVoice.entries.sortedByDescending { it.isFemale }
+                    orderedVoices.forEach { voice ->
+                        val selected = uiState.mayaConfig.voice == voice
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectMayaVoice(voice) },
+                            label = {
+                                Text(
+                                    text = voice.displayLabel(uiState.language),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFFFF8AA6).copy(alpha = 0.24f),
+                                selectedLabelColor = Color(0xFFFFB3C6),
+                                containerColor = SurfaceElevated,
+                                labelColor = TextSecondary
+                            ),
+                            modifier = Modifier.testTag("maya_voice_chip_${voice.apiVoiceName}")
+                        )
                     }
                 }
 
@@ -1962,7 +2049,37 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_memory_share_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_memory_share_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = uiState.sharedMemoryEnabled,
+                        onCheckedChange = onToggleSharedMemory,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BgObsidian,
+                            checkedTrackColor = CyanPulse
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("shared_memory_switch")
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = EmeraldOk.copy(alpha = 0.14f),

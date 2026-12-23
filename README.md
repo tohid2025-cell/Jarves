@@ -25,11 +25,15 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Cyan orb theme and orb animation that reacts to voice
 - Frosted glass UI cards, bottom navigation, Settings sections, Guide cards, and orb area
 - Personal memory lists (Likes/Dislikes, Knowledge, Learn Mode) with search, edit, delete confirmation, and recall
-- Instant barge-in while Jarvis speaks: speaking cancels the ongoing reply and immediately starts listening, with `AcousticEchoCanceler` + `NoiseSuppressor` and voice-check temporarily paused during speech (resumed automatically afterwards)
+- Instant barge-in while Jarvis or Maya speaks, with **`AcousticEchoCanceler` + `NoiseSuppressor`** and a manual **Crowd Mode (`ভিড় মোড`)** toggle in Settings (persisted in DataStore):
+  - **Crowd Mode ON**: Voiceprint check pauses during playback and uses higher noise/RMS thresholds so light ambient sound does not trigger false interruptions; shows a compact **`Crowd` / `ভিড়`** badge in the Home top bar.
+  - **Crowd Mode OFF**: When voiceprint lock is enrolled and active, on-device voiceprint verification runs during speaking barge-in so unmatched voices cannot interrupt.
 - Phone-mic-only voice enrollment (8–10 sentences, earphone check, score range preview) and dedicated Stop (`থামো`) button
 - Draggable holographic floating overlay orb (`SYSTEM_ALERT_WINDOW`) shown **only while Jarvis is open and unmuted**, hidden immediately in the background, when muted, or when closed, with a persisted master toggle in Settings
 - Compact Home screen layout with fixed bottom navigation bar safe-area insets, Memory status card removed from Home, short active model chip, slim Live/Hands-free toggles, and grouped frosted-glass **`Menu`** bottom sheet (Camera, Screen, Photo, Keyboard, Settings)
-- **Maya** companion persona (`Jarvis | Maya` switch) sharing the exact same memory, with an animated customizable portrait, **Google TTS default** (speed & pitch sliders) + optional encrypted **ElevenLabs** voice with safe fallback, default **Warm & caring** mood preset, and strict healthy boundaries (no insults, control, guilt-trips, or dependency phrases)
+- **Maya** companion persona (`Jarvis | Maya` switch) with voice-triggered switching (`"call Maya"` / `"মায়াকে ডাকো"` and `"give me Jarvis"` / `"জার্ভিসকে দাও"`), gently moving **faceless-friendly character visual** (customizable via Photo Picker + Reset), default **Warm & caring** mood preset, and strict healthy boundaries (no insults, control, guilt-trips, or dependency phrases)
+- **Independent Jarvis & Maya Voices**: Saved separately in DataStore (`Puck` default for Jarvis; `Aoede` female default for Maya) and loaded automatically on persona switch without mixing. **Engine note**: `Aoede` is a **Gemini Live** voice preset, while on-device **Google TTS** automatically picks the best installed **female voice** for the active language (falling back to Maya's pitch/rate tuning if only one voice exists). Optional encrypted **ElevenLabs** voice with safe fallback is also supported.
+- **Share Memory (`মেমোরি শেয়ার`)** toggle in Settings (persisted in DataStore, default **ON**): ON shares all notes, personal lists, recurring requests, and `memory.json` across both personas; OFF keeps new items separate per persona while safely preserving existing shared items
 - Persistent atomic **`memory.json`** file in app private storage (`filesDir/memory.json`) that survives Clear Cache and app updates, with **Export Memory** / **Import Memory**, delete confirmation, and **`"Should I remember this?"`** confirmation before saving preferences or recurring requests
 - In-app update check (see [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG.bn.md](CHANGELOG.bn.md))
 
@@ -47,4 +51,4 @@ Jarvis checks `config/version.json` on GitHub (`tohid2025-cell/Jarves`) first an
 
 - API keys and optional GitHub / ElevenLabs tokens entered in Settings are encrypted on-device via `AndroidKeyStore` (AES-GCM).
 - Signing keys and local secret files (`*.jks`, `*.keystore`, `*.keystore.base64`, `keystore.properties`, `local.properties`, `.env`, `debug.keystore`) are excluded in `.gitignore`.
-- Current repository version: **v2.24** (`versionCode = 35`).
+- Current repository version: **v2.25** (`versionCode = 36`).

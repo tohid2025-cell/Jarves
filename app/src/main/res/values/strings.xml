@@ -522,4 +522,27 @@
     <string name="str_memory_recurring_section">Recurring Requests</string>
     <string name="str_memory_recurring_empty">No recurring requests saved yet.</string>
     <string name="str_memory_delete_confirm_button">Delete</string>
+
+    <!-- v2.25: Crowd Mode, Persona Voice Separation, Voice Handoff, Memory Share, Character Visual -->
+    <string name="str_crowd_mode_title">Crowd Mode</string>
+    <string name="str_crowd_mode_desc">When ON, pauses voice-check while speaking and raises noise thresholds so light ambient sound will not interrupt Jarvis or Maya. When OFF, verifies your voiceprint during speaking barge-in when voice lock is active.</string>
+    <string name="str_crowd_mode_badge">Crowd</string>
+    <string name="str_crowd_mode_on_toast">Crowd Mode ON — higher noise protection</string>
+    <string name="str_crowd_mode_off_toast">Crowd Mode OFF — voiceprint check active while speaking</string>
+    <string name="str_memory_share_title">Share Memory</string>
+    <string name="str_memory_share_desc">When ON, Jarvis and Maya use the same shared memory. When OFF, new items are saved separately for each persona (existing saved data stays intact).</string>
+    <string name="str_memory_share_on_toast">Shared memory ON — Jarvis &amp; Maya see all items</string>
+    <string name="str_memory_share_off_toast">Shared memory OFF — Jarvis &amp; Maya keep separate memories</string>
+    <string name="str_memory_scope_shared_badge">Shared</string>
+    <string name="str_memory_scope_jarvis_badge">Jarvis</string>
+    <string name="str_memory_scope_maya_badge">Maya</string>
+    <string name="str_persona_switched_maya_toast">Switched to Maya (her saved voice loaded)</string>
+    <string name="str_persona_switched_jarvis_toast">Switched to Jarvis (his saved voice loaded)</string>
+    <string name="str_persona_maya_greeting">Hey, I am Maya. I am here with you.</string>
+    <string name="str_persona_jarvis_greeting">Yes, I am Jarvis. Ready whenever you are.</string>
+    <string name="str_jarvis_voice_section_title">Jarvis Voice (Gemini Live &amp; TTS)</string>
+    <string name="str_maya_voice_preset_title">Maya Voice Preset (Gemini Live)</string>
+    <string name="str_maya_voice_engine_note">Note: Aoede is a Gemini Live voice preset (female default). When Maya uses on-device Google TTS, Android plays the best installed female voice for your language (with Maya\'s speed and pitch tuning).</string>
+    <string name="str_maya_character_title">Maya Character Visual</string>
+    <string name="str_maya_character_hint">No face required — gently moving character artwork. You can pick any image or reset to default.</string>
 </resources>

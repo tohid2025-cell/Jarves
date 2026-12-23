@@ -3,6 +3,15 @@
 All notable changes to **Jarvis** are documented here.
 Bangla changelog: [CHANGELOG.bn.md](CHANGELOG.bn.md)
 
+## v2.25 (versionCode 36)
+- **Crowd Mode (`ভিড় মোড`)**: Added a manual DataStore-persisted **Crowd Mode** toggle in Settings. When **ON**, voiceprint checking pauses while Jarvis or Maya speaks and higher noise/RMS thresholds ignore light ambient sound so only clear user speech interrupts; a compact **`Crowd` / `ভিড়`** badge appears in the Home top bar. When **OFF**, on-device voiceprint verification runs during speaking barge-in whenever voice lock is enrolled and active.
+- **Separate Persona Voice Save & Load**: Jarvis (`selected_voice`, default `Puck`) and Maya (`maya_voice`, default female `Aoede`) now save and load independently without ever mixing. Switching to Jarvis loads Jarvis's voice; switching to Maya loads Maya's voice.
+- **Aoede vs. Google TTS Clarification**: Clearly noted in Settings and docs that **`Aoede`** is a **Gemini Live** voice preset, while on-device **Google TTS** selects the best installed **female voice** for the active language (using Maya's pitch/rate tuning as fallback if only one voice exists). Optional ElevenLabs voice remains supported.
+- **Voice-Triggered Persona Switching**: Say `"call Maya"` / `"মায়াকে ডাকো"` to hand off to Maya, or `"give me Jarvis"` / `"জার্ভিসকে দাও"` to return to Jarvis, automatically loading the target persona's saved voice.
+- **Share Memory Switch**: Added a persisted **Share Memory / মেমোরি শেয়ার** toggle in Settings (default **ON**). ON shares all memory across both personas; OFF scopes new notes, personal lists, and recurring requests per persona (`ownerPersona` in Room v3 & `memory.json`), safely defaulting legacy items to `"shared"`.
+- **Maya Faceless-Friendly Character Visual**: Replaced Maya's portrait with a gently floating, breathing character artwork that does not require a face (still customizable via Photo Picker + Reset).
+- **Automated Tests**: Added unit and Robolectric tests covering Crowd Mode ON/OFF barge-in policy, separate persona voice storage/resolution, bilingual voice handoff matching, Share Memory ON/OFF scoping, `memory.json` backwards compatibility, and v2.25 EN/BN strings.
+
 ## v2.24 (versionCode 35)
 - **Bottom Navigation Insets & Compact Home**: Fixed bottom navigation bar safe-area insets so labels (`Talk / Memory / Guide / Settings` & `কথা / মেমোরি / গাইড / সেটিংস`) never clip behind system bars. Removed the Home Memory status card, tightened spacing, replaced `"50 Models"` chip with the short active model name, compacted Live/Hands-free toggles and Voice Recognition status (keeping the full red mismatch box when rejected).
 - **Grouped `Menu` Bottom Sheet**: Moved Camera, Screen, Photo, Keyboard, and Settings into a single frosted-glass **`Menu / মেনু`** button opening a swipeable glass bottom sheet.

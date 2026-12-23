@@ -1,5 +1,7 @@
 package com.example.model
 
+import java.util.Locale
+
 enum class AssistantPersona(val id: String) {
     JARVIS("jarvis"),
     MAYA("maya");
@@ -37,6 +39,7 @@ enum class MayaTtsProvider(val id: String) {
 }
 
 data class MayaConfig(
+    val voice: JarvisVoice = DEFAULT_VOICE,
     val moodPreset: MayaMoodPreset = MayaMoodPreset.DEFAULT,
     val ttsProvider: MayaTtsProvider = MayaTtsProvider.DEFAULT,
     val speechRate: Float = DEFAULT_SPEECH_RATE,
@@ -45,6 +48,12 @@ data class MayaConfig(
     val portraitPath: String = ""
 ) {
     companion object {
+        /**
+         * Default Gemini Live voice preset for Maya (warm female).
+         * Note: When Maya speaks via on-device Google TTS, the engine selects the best
+         * installed female voice for the active language (falling back to Maya's pitch/rate).
+         */
+        val DEFAULT_VOICE: JarvisVoice = JarvisVoice.AOEDE
         const val DEFAULT_SPEECH_RATE = 1.0f
         const val DEFAULT_PITCH = 1.08f
         const val MIN_SPEECH_RATE = 0.70f
@@ -57,6 +66,163 @@ data class MayaConfig(
 
         fun sanitizePitch(value: Float): Float =
             if (value.isFinite()) value.coerceIn(MIN_PITCH, MAX_PITCH) else DEFAULT_PITCH
+    }
+}
+
+/**
+ * Resolves the active voice profile cleanly so Jarvis and Maya never mix voice settings.
+ */
+object PersonaVoiceResolver {
+
+    val JARVIS_DEFAULT_VOICE: JarvisVoice = JarvisVoice.PUCK
+    val MAYA_DEFAULT_VOICE: JarvisVoice = MayaConfig.DEFAULT_VOICE
+
+    fun resolveVoice(
+        persona: AssistantPersona,
+        jarvisVoice: JarvisVoice,
+        mayaConfig: MayaConfig
+    ): JarvisVoice {
+        return when (persona) {
+            AssistantPersona.JARVIS -> jarvisVoice
+            AssistantPersona.MAYA -> mayaConfig.voice
+        }
+    }
+
+    fun resolveSpeechRateOverride(
+        persona: AssistantPersona,
+        mayaConfig: MayaConfig
+    ): Float? = if (persona == AssistantPersona.MAYA) mayaConfig.speechRate else null
+
+    fun resolvePitchOverride(
+        persona: AssistantPersona,
+        mayaConfig: MayaConfig
+    ): Float? = if (persona == AssistantPersona.MAYA) mayaConfig.pitch else null
+
+    fun prefersFemaleDeviceTts(
+        persona: AssistantPersona,
+        jarvisVoice: JarvisVoice,
+        mayaConfig: MayaConfig
+    ): Boolean = resolveVoice(persona, jarvisVoice, mayaConfig).isFemale
+}
+
+/**
+ * Deterministic bilingual matcher for voice-triggered persona handoffs.
+ * Matches concise commands like "মায়াকে ডাকো" / "call Maya" and "জার্ভিসকে দাও" / "switch to Jarvis"
+ * without accidentally firing on unrelated longer sentences.
+ */
+object PersonaSwitchMatcher {
+
+    private val TO_MAYA_PHRASES = listOf(
+        "মায়াকে ডাকো",
+        "মায়াকে দাও",
+        "মায়াকে আনো",
+        "মায়ার সাথে কথা বলব",
+        "মায়ার সাথে কথা বলতে চাই",
+        "মায়ার কাছে দাও",
+        "মায়া আসো",
+        "মায়া এসো",
+        "মায়াকে চালু করো",
+        "মায়াকে দেও",
+        "call maya",
+        "switch to maya",
+        "give me maya",
+        "talk to maya",
+        "bring maya",
+        "open maya",
+        "change to maya",
+        "put maya on"
+    )
+
+    private val TO_JARVIS_PHRASES = listOf(
+        "জার্ভিসকে দাও",
+        "জার্ভিসকে ডাকো",
+        "জার্ভিসকে আনো",
+        "জার্ভিসের সাথে কথা বলব",
+        "জার্ভিসের সাথে কথা বলতে চাই",
+        "জার্ভিসের কাছে দাও",
+        "জার্ভিস আসো",
+        "জার্ভিস এসো",
+        "জার্ভিসকে চালু করো",
+        "জার্ভিসকে দেও",
+        "give me jarvis",
+        "call jarvis",
+        "switch to jarvis",
+        "talk to jarvis",
+        "bring jarvis",
+        "back to jarvis",
+        "open jarvis",
+        "change to jarvis",
+        "put jarvis on"
+    )
+
+    fun detectTargetPersona(rawUtterance: String): AssistantPersona? {
+        val normalized = rawUtterance
+            .trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[।,?!.;:\"'()\\[\\]]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.isEmpty() || normalized.length > 64) return null
+
+        val wordCount = normalized.split(" ").size
+        if (wordCount > 8) return null
+
+        // Check Maya handoff phrases
+        if (TO_MAYA_PHRASES.any { phrase ->
+                normalized == phrase ||
+                    normalized.startsWith("$phrase ") ||
+                    normalized.endsWith(" $phrase")
+            }
+        ) {
+            return AssistantPersona.MAYA
+        }
+
+        // Check Jarvis handoff phrases
+        if (TO_JARVIS_PHRASES.any { phrase ->
+                normalized == phrase ||
+                    normalized.startsWith("$phrase ") ||
+                    normalized.endsWith(" $phrase")
+            }
+        ) {
+            return AssistantPersona.JARVIS
+        }
+
+        return null
+    }
+}
+
+/**
+ * Non-destructive memory scoping policy for the "Share Memory" / "মেমোরি শেয়ার" switch.
+ * Legacy entries without an owner default to [OWNER_SHARED] so upgrades never lose data.
+ */
+object MemoryScopeFilter {
+    const val OWNER_SHARED = "shared"
+    const val OWNER_JARVIS = "jarvis"
+    const val OWNER_MAYA = "maya"
+
+    fun normalizeOwner(raw: String?): String {
+        return when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            OWNER_JARVIS -> OWNER_JARVIS
+            OWNER_MAYA -> OWNER_MAYA
+            else -> OWNER_SHARED
+        }
+    }
+
+    fun ownerForNewItem(
+        activePersona: AssistantPersona,
+        sharedMemoryEnabled: Boolean
+    ): String {
+        return if (sharedMemoryEnabled) OWNER_SHARED else activePersona.id
+    }
+
+    fun isVisible(
+        ownerPersona: String?,
+        activePersona: AssistantPersona,
+        sharedMemoryEnabled: Boolean
+    ): Boolean {
+        if (sharedMemoryEnabled) return true
+        val owner = normalizeOwner(ownerPersona)
+        return owner == OWNER_SHARED || owner == activePersona.id
     }
 }
 
@@ -77,7 +243,7 @@ object PersonaPromptBuilder {
                 "Supportive, grounded, gently honest, and clear."
         }
 
-        val identityAndStyle = when (language) {
+        return when (language) {
             AppLanguage.BENGALI -> """
                 You are Maya (মায়া), a warm, caring, human-like personal companion living in the user's Android app alongside Jarvis.
                 STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।
@@ -112,7 +278,5 @@ object PersonaPromptBuilder {
                 - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).
             """.trimIndent()
         }
-
-        return identityAndStyle
     }
 }

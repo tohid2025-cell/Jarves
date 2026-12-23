@@ -48,10 +48,10 @@ private val MayaRoseAccent = Color(0xFFFF8AA6)
 private val MayaAmberGlow = Color(0xFFFFC285)
 
 /**
- * Animated portrait for Maya:
- * - Subtle breathing scale & gentle tilt/sway
+ * Gently animated character artwork for Maya (no face required):
+ * - Subtle breathing scale, soft vertical float, & gentle sway
  * - Shimmering warm aura sweep + voice-reactive outer pulse
- * - Supports custom user-selected photo stored in filesDir with fallback to bundled portrait
+ * - Supports custom user-selected image stored in filesDir with fallback to bundled character art
  */
 @Composable
 fun MayaAnimatedPortrait(
@@ -99,6 +99,15 @@ fun MayaAnimatedPortrait(
             repeatMode = RepeatMode.Reverse
         ),
         label = "maya_sway"
+    )
+    val floatOffsetPx by infinite.animateFloat(
+        initialValue = -5f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "maya_float"
     )
     val shimmerAngle by infinite.animateFloat(
         initialValue = 0f,
@@ -176,6 +185,7 @@ fun MayaAnimatedPortrait(
                 .scale(breathe + ampBoost)
                 .graphicsLayer {
                     rotationZ = swayDegrees
+                    translationY = floatOffsetPx
                 }
                 .clip(CircleShape)
                 .border(
@@ -193,7 +203,7 @@ fun MayaAnimatedPortrait(
                 )
             } else {
                 Image(
-                    painter = painterResource(id = R.drawable.img_maya_portrait_1797951982245),
+                    painter = painterResource(id = R.drawable.img_maya_character_1798016612604),
                     contentDescription = contentDescriptionText,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

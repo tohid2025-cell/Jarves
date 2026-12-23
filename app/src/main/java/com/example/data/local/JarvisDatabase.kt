@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MemoryNoteEntity::class, ChatMessageEntity::class, PersonalMemoryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class JarvisDatabase : RoomDatabase() {
@@ -39,6 +39,17 @@ abstract class JarvisDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `memory_notes` ADD COLUMN `ownerPersona` TEXT NOT NULL DEFAULT 'shared'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `personal_memory_items` ADD COLUMN `ownerPersona` TEXT NOT NULL DEFAULT 'shared'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): JarvisDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -46,7 +57,7 @@ abstract class JarvisDatabase : RoomDatabase() {
                     JarvisDatabase::class.java,
                     "jarvis_local_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

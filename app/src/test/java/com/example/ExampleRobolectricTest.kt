@@ -185,4 +185,83 @@ class ExampleRobolectricTest {
         assertEquals(4, loaded.totalCount)
         assertEquals("Doctor visit Friday", loaded.notes.last().content)
     }
+
+    @Test
+    fun `v225 bilingual strings resolve with Aoede and Google TTS clarification`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals("Crowd Mode", com.example.i18n.AppStrings.get(en, R.string.str_crowd_mode_title))
+        assertEquals("ভিড় মোড", com.example.i18n.AppStrings.get(bn, R.string.str_crowd_mode_title))
+        assertEquals("Crowd", com.example.i18n.AppStrings.get(en, R.string.str_crowd_mode_badge))
+        assertEquals("ভিড়", com.example.i18n.AppStrings.get(bn, R.string.str_crowd_mode_badge))
+        assertEquals("Share Memory", com.example.i18n.AppStrings.get(en, R.string.str_memory_share_title))
+        assertEquals("মেমোরি শেয়ার", com.example.i18n.AppStrings.get(bn, R.string.str_memory_share_title))
+
+        val enNote = com.example.i18n.AppStrings.get(en, R.string.str_maya_voice_engine_note)
+        val bnNote = com.example.i18n.AppStrings.get(bn, R.string.str_maya_voice_engine_note)
+        org.junit.Assert.assertTrue(enNote.contains("Aoede") && enNote.contains("Google TTS"))
+        org.junit.Assert.assertTrue(bnNote.contains("Aoede") && bnNote.contains("Google TTS"))
+
+        assertFalse(com.example.i18n.AppStrings.get(en, R.string.str_maya_character_hint).isBlank())
+        assertFalse(com.example.i18n.AppStrings.get(bn, R.string.str_maya_character_hint).isBlank())
+    }
+
+    @Test
+    fun `memory json preserves ownerPersona and defaults legacy entries to shared`() {
+        val snapshot = com.example.data.local.MemoryJsonSnapshot(
+            notes = listOf(
+                com.example.data.local.MemoryNoteEntity(content = "Jarvis task", ownerPersona = "jarvis"),
+                com.example.data.local.MemoryNoteEntity(content = "Maya poem", ownerPersona = "maya"),
+                com.example.data.local.MemoryNoteEntity(content = "Shared address", ownerPersona = "shared")
+            ),
+            personalItems = listOf(
+                com.example.data.local.PersonalMemoryEntity(
+                    text = "Evening walk",
+                    listName = com.example.data.local.PersonalMemoryListType.LIKES_DISLIKES.storageKey,
+                    polarity = "like",
+                    ownerPersona = "maya"
+                )
+            ),
+            recurringRequests = listOf(
+                com.example.data.local.RecurringRequestItem(
+                    text = "Water reminder",
+                    scheduleHint = "daily",
+                    ownerPersona = "jarvis"
+                )
+            )
+        )
+        val encoded = com.example.data.local.MemoryFileCodec.encode(snapshot)
+        val decoded = com.example.data.local.MemoryFileCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals("jarvis", decoded!!.notes[0].ownerPersona)
+        assertEquals("maya", decoded.notes[1].ownerPersona)
+        assertEquals("shared", decoded.notes[2].ownerPersona)
+        assertEquals("maya", decoded.personalItems[0].ownerPersona)
+        assertEquals("jarvis", decoded.recurringRequests[0].ownerPersona)
+
+        // Legacy v2.24 JSON missing ownerPersona field must safely decode as "shared"
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "notes": [
+                {"content": "Legacy note", "source": "voice", "createdAtMillis": 1000}
+              ],
+              "personalItems": [
+                {"text": "Legacy like", "listName": "likes_dislikes", "polarity": "like", "confidence": 0.9, "createdAtMillis": 1000, "updatedAtMillis": 1000}
+              ],
+              "recurringRequests": [
+                {"id": "r1", "text": "Legacy routine", "scheduleHint": "daily", "createdAtMillis": 1000}
+              ]
+            }
+        """.trimIndent()
+        val legacyDecoded = com.example.data.local.MemoryFileCodec.decode(legacyJson)
+        assertNotNull(legacyDecoded)
+        assertEquals("shared", legacyDecoded!!.notes.first().ownerPersona)
+        assertEquals("shared", legacyDecoded.personalItems.first().ownerPersona)
+        assertEquals("shared", legacyDecoded.recurringRequests.first().ownerPersona)
+    }
 }
+

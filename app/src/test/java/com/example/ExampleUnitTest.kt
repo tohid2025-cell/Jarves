@@ -733,20 +733,20 @@ class ExampleUnitTest {
     fun parseVersionJsonReadsBilingualChangelog() {
         val sample = """
             {
-              "versionCode": 35,
-              "versionName": "2.24",
+              "versionCode": 36,
+              "versionName": "2.25",
               "apk_path": "apk/Jarvis.apk",
-              "changelog_en": "Compact UI, Maya persona & memory.json",
-              "changelog_bn": "গোছানো UI, মায়া পার্সোনা ও memory.json"
+              "changelog_en": "Crowd Mode, separate persona voices, voice switching & Share Memory",
+              "changelog_bn": "ভিড় মোড, আলাদা পার্সোনা ভয়েস, কণ্ঠে বদল ও মেমোরি শেয়ার"
             }
         """.trimIndent()
         val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(sample)
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(35, parsed!!.versionCode)
-        assertEquals("2.24", parsed.versionName)
+        assertEquals(36, parsed!!.versionCode)
+        assertEquals("2.25", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertEquals("Compact UI, Maya persona & memory.json", parsed.changelogEn)
-        assertEquals("গোছানো UI, মায়া পার্সোনা ও memory.json", parsed.changelogBn)
+        assertEquals("Crowd Mode, separate persona voices, voice switching & Share Memory", parsed.changelogEn)
+        assertEquals("ভিড় মোড, আলাদা পার্সোনা ভয়েস, কণ্ঠে বদল ও মেমোরি শেয়ার", parsed.changelogBn)
     }
 
     @Test
@@ -1014,6 +1014,91 @@ class ExampleUnitTest {
         assertEquals(com.example.data.local.PendingMemoryKind.PREFERENCE_DISLIKE, dislikeCand?.kind)
         val recCand = com.example.data.local.MemoryFileCodec.detectConfirmationCandidate("প্রতিদিন সকালে আবহাওয়া বলো")
         assertEquals(com.example.data.local.PendingMemoryKind.RECURRING_REQUEST, recCand?.kind)
+    }
+
+    @Test
+    fun crowdModeBargeInPolicyOnAndOffBehavior() {
+        val policy = com.example.voice.CrowdModeBargeInPolicy
+        val prefs = com.example.data.local.JarvisPreferencesSnapshot()
+        assertFalse(prefs.crowdModeEnabled)
+
+        val crowdOnWithLock = policy.evaluate(crowdModeEnabled = true, speakerLockActive = true)
+        assertTrue(crowdOnWithLock.crowdModeEnabled)
+        assertTrue(crowdOnWithLock.pauseVoiceCheckWhileSpeaking)
+
+        val crowdOffWithLock = policy.evaluate(crowdModeEnabled = false, speakerLockActive = true)
+        assertFalse(crowdOffWithLock.crowdModeEnabled)
+        assertFalse(crowdOffWithLock.pauseVoiceCheckWhileSpeaking)
+
+        val crowdOffNoLock = policy.evaluate(crowdModeEnabled = false, speakerLockActive = false)
+        assertTrue(crowdOffNoLock.pauseVoiceCheckWhileSpeaking)
+
+        // Crowd Mode ON must raise noise/RMS thresholds above normal mode
+        assertTrue(crowdOnWithLock.onsetRms > crowdOffWithLock.onsetRms)
+        assertTrue(crowdOnWithLock.continueRms > crowdOffWithLock.continueRms)
+        assertTrue(crowdOnWithLock.minActiveVadRms > crowdOffWithLock.minActiveVadRms)
+        assertTrue(crowdOnWithLock.echoGuardMs > crowdOffWithLock.echoGuardMs)
+        assertTrue(crowdOnWithLock.minCheckBytes > crowdOffWithLock.minCheckBytes)
+    }
+
+    @Test
+    fun personaVoiceSeparationDefaultsAndResolution() {
+        val prefs = com.example.data.local.JarvisPreferencesSnapshot()
+        assertEquals(com.example.model.JarvisVoice.PUCK, prefs.selectedVoice)
+        assertEquals(com.example.model.JarvisVoice.AOEDE, prefs.mayaConfig.voice)
+        assertTrue(prefs.mayaConfig.voice.isFemale)
+        assertFalse(prefs.selectedVoice.isFemale)
+
+        val resolver = com.example.model.PersonaVoiceResolver
+        assertTrue(resolver.prefersFemaleDeviceTts(com.example.model.AssistantPersona.MAYA, prefs.selectedVoice, prefs.mayaConfig))
+        assertFalse(resolver.prefersFemaleDeviceTts(com.example.model.AssistantPersona.JARVIS, prefs.selectedVoice, prefs.mayaConfig))
+
+        // Changing Maya's voice never mutates Jarvis's voice and vice versa
+        val updatedMaya = prefs.mayaConfig.copy(voice = com.example.model.JarvisVoice.ZEPHYR)
+        assertEquals(com.example.model.JarvisVoice.PUCK, resolver.resolveVoice(com.example.model.AssistantPersona.JARVIS, prefs.selectedVoice, updatedMaya))
+        assertEquals(com.example.model.JarvisVoice.ZEPHYR, resolver.resolveVoice(com.example.model.AssistantPersona.MAYA, prefs.selectedVoice, updatedMaya))
+
+        val updatedJarvisVoice = com.example.model.JarvisVoice.FENRIR
+        assertEquals(com.example.model.JarvisVoice.FENRIR, resolver.resolveVoice(com.example.model.AssistantPersona.JARVIS, updatedJarvisVoice, updatedMaya))
+        assertEquals(com.example.model.JarvisVoice.ZEPHYR, resolver.resolveVoice(com.example.model.AssistantPersona.MAYA, updatedJarvisVoice, updatedMaya))
+    }
+
+    @Test
+    fun personaSwitchMatcherHandlesBilingualHandoffsWithoutFalsePositives() {
+        val matcher = com.example.model.PersonaSwitchMatcher
+        assertEquals(com.example.model.AssistantPersona.MAYA, matcher.detectTargetPersona("মায়াকে ডাকো"))
+        assertEquals(com.example.model.AssistantPersona.MAYA, matcher.detectTargetPersona("call Maya"))
+        assertEquals(com.example.model.AssistantPersona.MAYA, matcher.detectTargetPersona("Switch to Maya!"))
+        assertEquals(com.example.model.AssistantPersona.JARVIS, matcher.detectTargetPersona("জার্ভিসকে দাও"))
+        assertEquals(com.example.model.AssistantPersona.JARVIS, matcher.detectTargetPersona("give me Jarvis"))
+        assertEquals(com.example.model.AssistantPersona.JARVIS, matcher.detectTargetPersona("switch to Jarvis"))
+
+        // Long unrelated sentences must NOT trigger persona switch
+        assertNull(matcher.detectTargetPersona("আজকে আমি মায়া আর জার্ভিস সম্পর্কে একটি বড় গল্প শুনতে চাই এবং অনেক কিছু জানতে চাই"))
+        assertNull(matcher.detectTargetPersona("What is the weather in Dhaka tomorrow?"))
+    }
+
+    @Test
+    fun memoryScopeFilterSharedOnAndOff() {
+        val filter = com.example.model.MemoryScopeFilter
+        val prefs = com.example.data.local.JarvisPreferencesSnapshot()
+        assertTrue(prefs.sharedMemoryEnabled)
+
+        // When Share Memory is ON, everything is visible and new items are saved as "shared"
+        assertEquals(filter.OWNER_SHARED, filter.ownerForNewItem(com.example.model.AssistantPersona.JARVIS, true))
+        assertEquals(filter.OWNER_SHARED, filter.ownerForNewItem(com.example.model.AssistantPersona.MAYA, true))
+        assertTrue(filter.isVisible("jarvis", com.example.model.AssistantPersona.MAYA, true))
+        assertTrue(filter.isVisible("maya", com.example.model.AssistantPersona.JARVIS, true))
+
+        // When Share Memory is OFF, new items belong to active persona; own + legacy shared stay visible
+        assertEquals(filter.OWNER_JARVIS, filter.ownerForNewItem(com.example.model.AssistantPersona.JARVIS, false))
+        assertEquals(filter.OWNER_MAYA, filter.ownerForNewItem(com.example.model.AssistantPersona.MAYA, false))
+        assertTrue(filter.isVisible("jarvis", com.example.model.AssistantPersona.JARVIS, false))
+        assertTrue(filter.isVisible("shared", com.example.model.AssistantPersona.JARVIS, false))
+        assertFalse(filter.isVisible("maya", com.example.model.AssistantPersona.JARVIS, false))
+        assertTrue(filter.isVisible("maya", com.example.model.AssistantPersona.MAYA, false))
+        assertTrue(filter.isVisible(null, com.example.model.AssistantPersona.MAYA, false))
+        assertFalse(filter.isVisible("jarvis", com.example.model.AssistantPersona.MAYA, false))
     }
 }
 

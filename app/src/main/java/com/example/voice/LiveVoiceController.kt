@@ -115,6 +115,8 @@ class LiveVoiceController(
     var noiseSuppressionEnabled: Boolean = true
     @Volatile
     var bargeInEnabled: Boolean = true
+    @Volatile
+    var crowdModeEnabled: Boolean = false
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
@@ -834,15 +836,25 @@ class LiveVoiceController(
                             }
                             resetBargeInBuffer()
                         } else if (aiSpeakingNow && bargeInEnabled) {
-                            // v2.23 Choice 2: Pause voice-check temporarily while Jarvis speaks.
-                            // Use AEC + NoiseSuppressor + 250ms echo guard + echo-safe VAD to stop immediately.
-                            synchronized(gateLock) {
-                                preRollFrames.clear()
-                                pendingTurnFrames.clear()
-                                verifyPcmStream.reset()
-                                gateState = GateState.IDLE_SILENCE
+                            val policy = CrowdModeBargeInPolicy.evaluate(
+                                crowdModeEnabled = crowdModeEnabled,
+                                speakerLockActive = verifier?.shouldGateSpeech() == true
+                            )
+                            if (policy.pauseVoiceCheckWhileSpeaking || verifier == null) {
+                                // Crowd Mode ON (or voice lock inactive): pause voice-check while speaking
+                                // and enforce CrowdModeBargeInPolicy RMS/VAD thresholds.
+                                synchronized(gateLock) {
+                                    preRollFrames.clear()
+                                    pendingTurnFrames.clear()
+                                    verifyPcmStream.reset()
+                                    gateState = GateState.IDLE_SILENCE
+                                }
+                                handleSpeakingBargeInChunk(sessionId, chunk, policy)
+                            } else {
+                                // Crowd Mode OFF with voice lock active: verify owner voiceprint before interrupting
+                                resetBargeInBuffer()
+                                handleGatedAudioChunk(sessionId, verifier, chunk)
                             }
-                            handleSpeakingBargeInChunk(sessionId, chunk)
                         } else if (verifier?.shouldGateSpeech() == true) {
                             resetBargeInBuffer()
                             handleGatedAudioChunk(sessionId, verifier, chunk)
@@ -942,10 +954,14 @@ class LiveVoiceController(
      * When clear user speech is detected, playback stops immediately, pending output transcript
      * is cleared, [onBargeInTriggered] is posted, and buffered opening frames stream through.
      */
-    private fun handleSpeakingBargeInChunk(sessionId: Int, chunk: ByteArray) {
+    private fun handleSpeakingBargeInChunk(
+        sessionId: Int,
+        chunk: ByteArray,
+        policy: CrowdModeBargeInConfig
+    ) {
         if (!isRunning || sessionSeq.get() != sessionId) return
         val now = System.currentTimeMillis()
-        if (now - lastPlaybackStartedAtMs < BARGE_IN_ECHO_GUARD_MS) {
+        if (now - lastPlaybackStartedAtMs < policy.echoGuardMs) {
             return
         }
         val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
@@ -958,7 +974,7 @@ class LiveVoiceController(
                 while (bargeInPreRoll.size > BARGE_IN_PRE_ROLL_CHUNKS) {
                     bargeInPreRoll.removeFirst()
                 }
-                if (rms >= BARGE_IN_ONSET_RMS) {
+                if (rms >= policy.onsetRms) {
                     bargeInActive = true
                     bargeInQuietChunks = 0
                     bargeInSpeechFrames.clear()
@@ -972,18 +988,18 @@ class LiveVoiceController(
             } else {
                 bargeInSpeechFrames.add(chunk)
                 bargeInSpeechStream.write(chunk)
-                bargeInQuietChunks = if (rms >= BARGE_IN_CONTINUE_RMS) 0 else bargeInQuietChunks + 1
+                bargeInQuietChunks = if (rms >= policy.continueRms) 0 else bargeInQuietChunks + 1
 
                 if (bargeInQuietChunks >= BARGE_IN_DROP_SILENCE_CHUNKS &&
-                    bargeInSpeechStream.size() < BARGE_IN_MIN_BYTES
+                    bargeInSpeechStream.size() < policy.minCheckBytes
                 ) {
                     bargeInActive = false
                     bargeInQuietChunks = 0
                     bargeInSpeechFrames.clear()
                     bargeInSpeechStream.reset()
-                } else if (bargeInSpeechStream.size() >= BARGE_IN_CHECK_BYTES ||
+                } else if (bargeInSpeechStream.size() >= policy.checkWindowBytes ||
                     (bargeInQuietChunks >= BARGE_IN_DROP_SILENCE_CHUNKS &&
-                        bargeInSpeechStream.size() >= BARGE_IN_MIN_BYTES)
+                        bargeInSpeechStream.size() >= policy.minCheckBytes)
                 ) {
                     candidateBytes = bargeInSpeechStream.toByteArray()
                     triggerFrames = bargeInSpeechFrames.toList()
@@ -999,7 +1015,7 @@ class LiveVoiceController(
         val pcm = candidateBytes ?: return
         val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcm)
         val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(floats)
-        if (vad.hasClearSpeech && vad.meanActiveRms >= BARGE_IN_ECHO_SAFE_MIN_RMS) {
+        if (vad.hasClearSpeech && vad.meanActiveRms >= policy.minActiveVadRms) {
             flushAudioPlayback()
             lastAudioEnqueuedAtMs = 0L
             synchronized(transcriptLock) {
@@ -1011,7 +1027,8 @@ class LiveVoiceController(
             }
             postToMain {
                 if (isRunning && sessionSeq.get() == sessionId) {
-                    onDiagnosticEvent("Live barge-in triggered (voice-check paused during speech)")
+                    val modeLabel = if (policy.crowdModeEnabled) "Crowd Mode ON" else "voice lock off"
+                    onDiagnosticEvent("Live barge-in triggered ($modeLabel, voice-check paused)")
                     onBargeInTriggered?.invoke()
                 }
             }

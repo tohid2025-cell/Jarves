@@ -1362,12 +1362,29 @@ class VoiceController(
                 targetLocale.country.isBlank() || it.locale.country.equals(targetLocale.country, ignoreCase = true)
             }.ifEmpty { installedCandidates }
 
+            val femaleMarkers = listOf(
+                "female", "-f-", "_f_", "sfg", "sfb", "f00", "f01", "f02", "f03",
+                "woman", "girl", "neural2-a", "neural2-c", "neural2-e", "neural2-f",
+                "wavenet-a", "wavenet-c", "wavenet-e", "wavenet-f", "bnx", "bna"
+            )
+            val maleMarkers = listOf(
+                "male", "-m-", "_m_", "iom", "iol", "m00", "m01", "m02", "m03",
+                "man", "boy", "neural2-b", "neural2-d", "wavenet-b", "wavenet-d", "bnb", "bnd"
+            )
+
             val matched = countryMatches.firstOrNull { candidate ->
-                val lower = candidate.name.lowercase()
+                val lower = candidate.name.lowercase(Locale.ROOT)
                 if (desired.isFemale) {
-                    "female" in lower || "-f-" in lower || "sfg" in lower || "sfb" in lower
+                    femaleMarkers.any { it in lower } && !maleMarkers.any { it in lower && it != "male" }
                 } else {
-                    "male" in lower || "-m-" in lower || "iom" in lower || "iol" in lower
+                    !femaleMarkers.any { it in lower } && maleMarkers.any { it in lower }
+                }
+            } ?: countryMatches.firstOrNull { candidate ->
+                val lower = candidate.name.lowercase(Locale.ROOT)
+                if (desired.isFemale) {
+                    femaleMarkers.any { it in lower }
+                } else {
+                    maleMarkers.any { it in lower }
                 }
             } ?: countryMatches.firstOrNull()
 

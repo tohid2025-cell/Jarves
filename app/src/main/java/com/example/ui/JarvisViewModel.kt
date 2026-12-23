@@ -197,8 +197,13 @@ data class JarvisUiState(
     val mayaElevenLabsKeyMask: String = "",
     val recurringRequests: List<RecurringRequestItem> = emptyList(),
     val memoryJsonCount: Int = 0,
-    val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null
+    val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null,
+    val crowdModeEnabled: Boolean = false,
+    val sharedMemoryEnabled: Boolean = true
 ) {
+    val activeVoice: JarvisVoice
+        get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
+
     val activeModel: String
         get() = modelsByProvider[activeProvider] ?: activeProvider.defaultModel
 
@@ -480,7 +485,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaElevenLabsKeyMask = runtime.mayaElevenLabsKeyMask,
             recurringRequests = runtime.recurringRequests,
             memoryJsonCount = runtime.memoryJsonCount,
-            pendingMemoryConfirm = runtime.pendingMemoryConfirm
+            pendingMemoryConfirm = runtime.pendingMemoryConfirm,
+            crowdModeEnabled = prefs.crowdModeEnabled,
+            sharedMemoryEnabled = prefs.sharedMemoryEnabled
         )
     }.stateIn(
         scope = viewModelScope,
@@ -619,7 +626,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val existingNoteKeys = existingNotes.mapTo(mutableSetOf()) { it.content.trim().lowercase(Locale.ROOT) }
                 disk.notes.forEach { n ->
                     if (existingNoteKeys.add(n.content.trim().lowercase(Locale.ROOT))) {
-                        repository.addNote(n.content, source = n.source)
+                        repository.addNote(n.content, source = n.source, ownerPersona = n.ownerPersona)
                     }
                 }
                 val existingPersonal = repository.getAllPersonalMemorySnapshot()
@@ -635,7 +642,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             polarity = p.polarity,
                             source = p.source,
                             language = p.language,
-                            optionalLink = p.optionalLink
+                            optionalLink = p.optionalLink,
+                            ownerPersona = p.ownerPersona
                         )
                     }
                 }
@@ -728,6 +736,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     wakeWordController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
+                    liveVoiceController.crowdModeEnabled = prefs.crowdModeEnabled
                     FloatingOrbBus.updateState { current ->
                         current.copy(
                             sizeDp = prefs.floatingOrbSizeDp,
@@ -1002,6 +1011,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onSpeakingStateChanged = { speaking ->
                 viewModelScope.launch(Dispatchers.Main) {
                     val streamActive = activeSendJob?.isActive == true
+                    val bargePolicy = com.example.voice.CrowdModeBargeInPolicy.evaluate(
+                        crowdModeEnabled = latestPrefsSnapshot.crowdModeEnabled,
+                        speakerLockActive = speakerVerifier.shouldGateSpeech()
+                    )
                     runtimeState.update { state ->
                         val nextVoiceState = when {
                             speaking -> VoiceSessionState.SPEAKING
@@ -1010,7 +1023,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         state.copy(
                             voiceState = nextVoiceState,
-                            isVoiceCheckPausedForSpeech = speaking && latestPrefsSnapshot.bargeInEnabled
+                            isVoiceCheckPausedForSpeech = speaking &&
+                                latestPrefsSnapshot.bargeInEnabled &&
+                                bargePolicy.pauseVoiceCheckWhileSpeaking
                         )
                     }
                     if (speaking) {
@@ -1020,6 +1035,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             LiveVoiceServiceBus.hasMicrophonePermission(getApplication())
                         if (canBargeIn) {
                             wakeWordController.stopStandbyAndWait()
+                            bargeInListener.crowdModeEnabled = latestPrefsSnapshot.crowdModeEnabled
                             bargeInListener.start()
                         }
                     } else {
@@ -1110,6 +1126,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 recordHeardPhrase(transcript, verifiedInTurn)
                 runtimeState.update { it.copy(partialTranscript = "") }
 
+                val targetPersona = com.example.model.PersonaSwitchMatcher.detectTargetPersona(transcript)
+                if (targetPersona != null) {
+                    if (speakerVerifier.shouldGateSpeech() && verifiedInTurn != true) {
+                        return@launch
+                    }
+                    switchPersonaWithGreeting(targetPersona, fromLiveVoice = true)
+                    return@launch
+                }
+
                 when (BengaliCommandDictionary.classifyCommand(transcript)) {
                     BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
                         handleSleepPhraseTriggered(speakGoodbye = true)
@@ -1161,7 +1186,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
                 val extracted = repository.extractMemoryNoteIfPresent(transcript)
                 if (extracted != null) {
-                    repository.addNote(extracted, source = "voice_live")
+                    val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                        state.activePersona,
+                        state.sharedMemoryEnabled
+                    )
+                    repository.addNote(extracted, source = "voice_live", ownerPersona = owner)
                     runtimeState.update {
                         it.copy(statusBanner = "${AppStrings.forLanguage(state.language).memorySavedToast}: $extracted")
                     }
@@ -1757,7 +1786,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 personalItems = state.personalMemoryItems,
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
-                recurringRequests = state.recurringRequests
+                recurringRequests = state.recurringRequests,
+                sharedMemoryEnabled = state.sharedMemoryEnabled
             )
             val wakeHint = if (state.wakeWordEnabled) {
                 "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
@@ -1767,11 +1797,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val voiceLockHint = "\nIf user asks 'শুধু আমার কথায় উত্তর দাও' or 'Only respond to my voice', respond with '[ENABLE_ONLY_MY_VOICE]'. " +
                 "If user asks 'সবার কথায় উত্তর দাও' or 'Respond to everyone', respond with '[DISABLE_ONLY_MY_VOICE]'."
             val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint
+            val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
+                persona = state.activePersona,
+                jarvisVoice = state.selectedVoice,
+                mayaConfig = state.mayaConfig
+            )
             liveVoiceController.startSession(
                 apiKey = geminiKey,
                 preferredModel = state.activeModel,
                 systemInstruction = sysPrompt,
-                voiceName = state.selectedVoice.apiVoiceName
+                voiceName = resolvedVoice.apiVoiceName
             )
         } else {
             val offlineBanner = if (state.useGeminiLive && !online) {
@@ -1838,6 +1873,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (state.activePersona == AssistantPersona.MAYA) {
             val mayaCfg = state.mayaConfig
+            val mayaVoice = mayaCfg.voice // Isolated Maya voice (default Aoede -> female device TTS)
             val elevenKey = keyVault.getApiKeyForSlot(ELEVENLABS_KEY_SLOT)
             if (mayaCfg.ttsProvider == MayaTtsProvider.ELEVENLABS &&
                 elevenKey.isNotBlank() &&
@@ -1851,7 +1887,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         voiceController.speak(
                             text = text,
                             language = state.language,
-                            voice = state.selectedVoice,
+                            voice = mayaVoice,
                             flushExisting = flushExisting,
                             speechRateOverride = mayaCfg.speechRate,
                             pitchOverride = mayaCfg.pitch
@@ -1862,7 +1898,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 voiceController.speak(
                     text = text,
                     language = state.language,
-                    voice = state.selectedVoice,
+                    voice = mayaVoice,
                     flushExisting = flushExisting,
                     speechRateOverride = mayaCfg.speechRate,
                     pitchOverride = mayaCfg.pitch
@@ -1872,7 +1908,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             voiceController.speak(
                 text = text,
                 language = state.language,
-                voice = state.selectedVoice,
+                voice = state.selectedVoice, // Isolated Jarvis voice (default Puck)
                 flushExisting = flushExisting
             )
         }
@@ -1929,13 +1965,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             personalItems = state.personalMemoryItems,
             persona = state.activePersona,
             mayaMood = state.mayaConfig.moodPreset,
-            recurringRequests = state.recurringRequests
+            recurringRequests = state.recurringRequests,
+            sharedMemoryEnabled = state.sharedMemoryEnabled
+        )
+        val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
+            persona = state.activePersona,
+            jarvisVoice = state.selectedVoice,
+            mayaConfig = state.mayaConfig
         )
         liveVoiceController.startSession(
             apiKey = geminiKey,
             preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
             systemInstruction = sysPrompt,
-            voiceName = state.selectedVoice.apiVoiceName
+            voiceName = resolvedVoice.apiVoiceName
         )
         viewModelScope.launch {
             if (state.activeProvider != AiProvider.GEMINI) {
@@ -2003,7 +2045,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     personalItems = repository.getAllPersonalMemorySnapshot(),
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
-                    recurringRequests = state.recurringRequests
+                    recurringRequests = state.recurringRequests,
+                    sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt) +
                     "\nIf the spoken audio asks to end/stop the conversation (e.g. 'Bye Jarvis' or 'বাই জারভিস'), respond starting with [BYE_JARVIS]. " +
@@ -2101,7 +2144,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             if (endIdx > 10) {
                                 val note = cleanReply.substring(10, endIdx).trim()
                                 if (note.isNotEmpty()) {
-                                    repository.addNote(note, source = "voice")
+                                    val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                                        state.activePersona,
+                                        state.sharedMemoryEnabled
+                                    )
+                                    repository.addNote(note, source = "voice", ownerPersona = owner)
                                     runtimeState.update {
                                         it.copy(statusBanner = "${strings.memorySavedToast}: $note")
                                     }
@@ -2240,6 +2287,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         // v2.22 local intent, emotion hint, external API guard, and offline-first recall
         if (imageBase64.isNullOrBlank() && text.isNotBlank()) {
+            // 0. Voice/text persona handoff ("মায়াকে ডাকো" / "জার্ভিসকে দাও" / English equivalents)
+            val targetPersona = com.example.model.PersonaSwitchMatcher.detectTargetPersona(text)
+            if (targetPersona != null) {
+                switchPersonaWithGreeting(targetPersona, fromLiveVoice = false)
+                return
+            }
+
             // 1. Emotion keyword hint: NEVER auto-classify or auto-save; always ask "এটা কি ধরে রাখবেন?"
             val emotionHint = JarvisRecallAndHints.detectEmotionHint(text)
             if (emotionHint != null) {
@@ -2383,9 +2437,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 // 1. Check if user asked Jarvis to remember a note
                 val extractedNote = repository.extractMemoryNoteIfPresent(promptText)
                 if (extractedNote != null) {
+                    val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                        state.activePersona,
+                        state.sharedMemoryEnabled
+                    )
                     repository.addNote(
                         content = extractedNote,
-                        source = if (fromVoice) "voice" else "chat"
+                        source = if (fromVoice) "voice" else "chat",
+                        ownerPersona = owner
                     )
                     runtimeState.update {
                         it.copy(statusBanner = "${strings.memorySavedToast}: $extractedNote")
@@ -2418,7 +2477,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     personalItems = allPersonalItems,
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
-                    recurringRequests = state.recurringRequests
+                    recurringRequests = state.recurringRequests,
+                    sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt)
 
@@ -2629,15 +2689,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSelectedVoice(voice: JarvisVoice) {
-        val wasLive = uiState.value.voiceState == VoiceSessionState.LIVE_ACTIVE ||
-            uiState.value.voiceState == VoiceSessionState.LIVE_CONNECTING
+        val currentState = uiState.value
+        val wasLive = currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
         if (wasLive) {
             liveVoiceController.stopSession(notifyEnded = true)
+        }
+        if (currentState.activePersona == AssistantPersona.MAYA) {
+            setMayaVoice(voice)
+            return
         }
         viewModelScope.launch {
             prefsRepo.setSelectedVoice(voice)
         }
-        appendDiagnostic("Voice set to ${voice.apiVoiceName}")
+        appendDiagnostic("Jarvis voice set to ${voice.apiVoiceName}")
         if (!wasLive) {
             previewVoice(voice)
         }
@@ -2727,8 +2792,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addMemoryNote(content: String) {
         viewModelScope.launch {
-            repository.addNote(content, source = "bookmark")
-            val strings = AppStrings.forLanguage(uiState.value.language)
+            val state = uiState.value
+            val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                state.activePersona,
+                state.sharedMemoryEnabled
+            )
+            repository.addNote(content, source = "bookmark", ownerPersona = owner)
+            val strings = AppStrings.forLanguage(state.language)
             runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
         }
     }
@@ -2747,8 +2817,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pinMessageToMemory(message: ChatMessageEntity) {
         viewModelScope.launch {
-            repository.addNote(message.content, source = "pinned")
-            val strings = AppStrings.forLanguage(uiState.value.language)
+            val state = uiState.value
+            val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                state.activePersona,
+                state.sharedMemoryEnabled
+            )
+            repository.addNote(message.content, source = "pinned", ownerPersona = owner)
+            val strings = AppStrings.forLanguage(state.language)
             runtimeState.update { it.copy(statusBanner = strings.memorySavedToast) }
         }
     }
@@ -2763,14 +2838,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         source: String = "typed"
     ) {
         viewModelScope.launch {
-            val lang = uiState.value.language
+            val state = uiState.value
+            val lang = state.language
+            val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                state.activePersona,
+                state.sharedMemoryEnabled
+            )
             repository.addPersonalMemoryItem(
                 text = text,
                 listType = listType,
                 polarity = polarity,
                 source = source,
                 language = lang.code,
-                optionalLink = optionalLink
+                optionalLink = optionalLink,
+                ownerPersona = owner
             )
             val label = localizedListLabel(lang, listType, polarity)
             runtimeState.update {
@@ -2891,7 +2972,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 personalItems = repository.getAllPersonalMemorySnapshot(),
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
-                recurringRequests = state.recurringRequests
+                recurringRequests = state.recurringRequests,
+                sharedMemoryEnabled = state.sharedMemoryEnabled
             )
             val result = aiClient.sendMessage(
                 provider = state.activeProvider,
@@ -3190,18 +3272,101 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         FloatingOrbBus.syncService(getApplication(), latestPrefsSnapshot.floatingOrbEnabled)
     }
 
+    fun setCrowdModeEnabled(enabled: Boolean) {
+        liveVoiceController.crowdModeEnabled = enabled
+        bargeInListener.crowdModeEnabled = enabled
+        viewModelScope.launch {
+            prefsRepo.setCrowdModeEnabled(enabled)
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(
+                    statusBanner = AppStrings.get(
+                        lang,
+                        if (enabled) R.string.str_crowd_mode_on_toast else R.string.str_crowd_mode_off_toast
+                    )
+                )
+            }
+        }
+    }
+
+    fun setSharedMemoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setSharedMemoryEnabled(enabled)
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(
+                    statusBanner = AppStrings.get(
+                        lang,
+                        if (enabled) R.string.str_memory_share_on_toast else R.string.str_memory_share_off_toast
+                    )
+                )
+            }
+        }
+    }
+
     fun setActivePersona(persona: AssistantPersona) {
+        switchPersonaWithGreeting(persona, fromLiveVoice = false, speakGreeting = false)
+    }
+
+    private fun switchPersonaWithGreeting(
+        persona: AssistantPersona,
+        fromLiveVoice: Boolean,
+        speakGreeting: Boolean = true
+    ) {
+        val prevState = uiState.value
+        val wasLive = fromLiveVoice ||
+            prevState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            prevState.voiceState == VoiceSessionState.LIVE_CONNECTING
+        if (wasLive && prevState.activePersona != persona) {
+            liveVoiceController.stopSession(notifyEnded = false)
+        }
         viewModelScope.launch {
             prefsRepo.setActivePersona(persona)
-            val lang = uiState.value.language
-            val subtitle = if (persona == AssistantPersona.MAYA) {
-                AppStrings.get(lang, R.string.str_persona_maya_subtitle)
+            val lang = prevState.language
+            val bannerRes = if (persona == AssistantPersona.MAYA) {
+                R.string.str_persona_switched_maya_toast
             } else {
-                AppStrings.get(lang, R.string.str_persona_jarvis_subtitle)
+                R.string.str_persona_switched_jarvis_toast
             }
+            val banner = AppStrings.get(lang, bannerRes)
             runtimeState.update {
-                it.copy(statusBanner = subtitle)
+                it.copy(statusBanner = banner)
             }
+            if (speakGreeting) {
+                val greetingRes = if (persona == AssistantPersona.MAYA) {
+                    R.string.str_persona_maya_greeting
+                } else {
+                    R.string.str_persona_jarvis_greeting
+                }
+                val greetState = prevState.copy(activePersona = persona)
+                speakAsActivePersona(AppStrings.get(lang, greetingRes), greetState, flushExisting = true)
+            }
+        }
+    }
+
+    fun setMayaVoice(voice: JarvisVoice) {
+        val currentState = uiState.value
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setMayaVoice(voice)
+        }
+        appendDiagnostic("Maya voice set to ${voice.apiVoiceName}")
+        if (!wasLive) {
+            val previewState = currentState.copy(
+                activePersona = AssistantPersona.MAYA,
+                mayaConfig = currentState.mayaConfig.copy(voice = voice)
+            )
+            speakAsActivePersona(
+                AppStrings.get(currentState.language, R.string.str_maya_preview_sample),
+                previewState,
+                flushExisting = true
+            )
         }
     }
 
@@ -3286,6 +3451,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val pending = runtimeState.value.pendingMemoryConfirm ?: return
         runtimeState.update { it.copy(pendingMemoryConfirm = null) }
         viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                state.activePersona,
+                state.sharedMemoryEnabled
+            )
             when (pending.kind) {
                 PendingMemoryKind.PREFERENCE_LIKE -> {
                     repository.addPersonalMemoryItem(
@@ -3293,7 +3463,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         listType = PersonalMemoryListType.LIKES_DISLIKES,
                         polarity = "like",
                         source = pending.source,
-                        language = pending.language
+                        language = pending.language,
+                        ownerPersona = owner
                     )
                 }
                 PendingMemoryKind.PREFERENCE_DISLIKE -> {
@@ -3302,7 +3473,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         listType = PersonalMemoryListType.LIKES_DISLIKES,
                         polarity = "dislike",
                         source = pending.source,
-                        language = pending.language
+                        language = pending.language,
+                        ownerPersona = owner
                     )
                 }
                 PendingMemoryKind.RECURRING_REQUEST -> {
@@ -3310,7 +3482,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         text = pending.text,
                         scheduleHint = pending.scheduleHint,
                         source = pending.source,
-                        language = pending.language
+                        language = pending.language,
+                        ownerPersona = owner
                     )
                     val snapshot = MemoryJsonSnapshot(
                         notes = repository.getAllNotesSnapshot(),
@@ -3326,7 +3499,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 PendingMemoryKind.NOTE -> {
-                    repository.addNote(pending.text, source = pending.source)
+                    repository.addNote(pending.text, source = pending.source, ownerPersona = owner)
                 }
             }
             val lang = uiState.value.language
@@ -3396,7 +3569,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     val existingNoteKeys = current.notes.mapTo(mutableSetOf()) { it.content.trim().lowercase(Locale.ROOT) }
                     merged.notes.forEach { n ->
                         if (existingNoteKeys.add(n.content.trim().lowercase(Locale.ROOT))) {
-                            repository.addNote(n.content, source = n.source)
+                            repository.addNote(n.content, source = n.source, ownerPersona = n.ownerPersona)
                         }
                     }
                     val existingPersonalKeys = current.personalItems.mapTo(mutableSetOf()) {
@@ -3411,7 +3584,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                 polarity = p.polarity,
                                 source = p.source,
                                 language = p.language,
-                                optionalLink = p.optionalLink
+                                optionalLink = p.optionalLink,
+                                ownerPersona = p.ownerPersona
                             )
                         }
                     }

@@ -98,11 +98,38 @@ fun MemoryScreen(
     var noteDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    val filteredNotes = remember(uiState.memoryNotes, searchQuery) {
+    val visibleNotes = remember(uiState.memoryNotes, uiState.activePersona, uiState.sharedMemoryEnabled) {
+        uiState.memoryNotes.filter {
+            com.example.model.MemoryScopeFilter.isVisible(
+                it.ownerPersona,
+                uiState.activePersona,
+                uiState.sharedMemoryEnabled
+            )
+        }
+    }
+    val visiblePersonalItems = remember(uiState.personalMemoryItems, uiState.activePersona, uiState.sharedMemoryEnabled) {
+        uiState.personalMemoryItems.filter {
+            com.example.model.MemoryScopeFilter.isVisible(
+                it.ownerPersona,
+                uiState.activePersona,
+                uiState.sharedMemoryEnabled
+            )
+        }
+    }
+    val visibleRecurring = remember(uiState.recurringRequests, uiState.activePersona, uiState.sharedMemoryEnabled) {
+        uiState.recurringRequests.filter {
+            com.example.model.MemoryScopeFilter.isVisible(
+                it.ownerPersona,
+                uiState.activePersona,
+                uiState.sharedMemoryEnabled
+            )
+        }
+    }
+    val filteredNotes = remember(visibleNotes, searchQuery) {
         if (searchQuery.isBlank()) {
-            uiState.memoryNotes
+            visibleNotes
         } else {
-            uiState.memoryNotes.filter {
+            visibleNotes.filter {
                 it.content.contains(searchQuery.trim(), ignoreCase = true)
             }
         }
@@ -151,6 +178,27 @@ fun MemoryScreen(
                     )
                 }
             }
+            if (!uiState.sharedMemoryEnabled) {
+                Spacer(Modifier.height(6.dp))
+                val scopeLabelRes = if (uiState.activePersona == com.example.model.AssistantPersona.MAYA) {
+                    R.string.str_memory_scope_maya_badge
+                } else {
+                    R.string.str_memory_scope_jarvis_badge
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = AmberWarn.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("memory_scope_badge")
+                ) {
+                    Text(
+                        text = "${AppStrings.get(uiState.language, R.string.str_memory_share_title)}: ${AppStrings.get(uiState.language, scopeLabelRes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberWarn,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
 
             // Cross-provider continuity banner
@@ -182,14 +230,14 @@ fun MemoryScreen(
             Spacer(Modifier.height(10.dp))
 
             // v2.22 Personal Memory Lists quick launcher cards
-            val likesCount = remember(uiState.personalMemoryItems) {
-                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.LIKES_DISLIKES.storageKey }
+            val likesCount = remember(visiblePersonalItems) {
+                visiblePersonalItems.count { it.listName == PersonalMemoryListType.LIKES_DISLIKES.storageKey }
             }
-            val knowledgeCount = remember(uiState.personalMemoryItems) {
-                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.KNOWLEDGE.storageKey }
+            val knowledgeCount = remember(visiblePersonalItems) {
+                visiblePersonalItems.count { it.listName == PersonalMemoryListType.KNOWLEDGE.storageKey }
             }
-            val learnCount = remember(uiState.personalMemoryItems) {
-                uiState.personalMemoryItems.count { it.listName == PersonalMemoryListType.LEARN_MODE.storageKey }
+            val learnCount = remember(visiblePersonalItems) {
+                visiblePersonalItems.count { it.listName == PersonalMemoryListType.LEARN_MODE.storageKey }
             }
             Text(
                 text = AppStrings.get(uiState.language, R.string.str_personal_lists_section),
@@ -262,7 +310,7 @@ fun MemoryScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "${strings.savedNotesTab} (${uiState.memoryNotes.size})",
+                            text = "${strings.savedNotesTab} (${visibleNotes.size})",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (selectedSubTab == 0) BgObsidian else TextPrimary
                         )
@@ -377,7 +425,7 @@ fun MemoryScreen(
                                 onDelete = { noteToDelete = note }
                             )
                         }
-                        if (uiState.recurringRequests.isNotEmpty()) {
+                        if (visibleRecurring.isNotEmpty()) {
                             item(key = "recurring_header") {
                                 Spacer(Modifier.height(6.dp))
                                 Text(
@@ -386,7 +434,7 @@ fun MemoryScreen(
                                     color = AmberWarn
                                 )
                             }
-                            items(uiState.recurringRequests, key = { "rec_${it.id}" }) { req ->
+                            items(visibleRecurring, key = { "rec_${it.id}" }) { req ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color.Transparent,

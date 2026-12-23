@@ -15,7 +15,8 @@ data class RecurringRequestItem(
     val scheduleHint: String = "",
     val dateAdded: Long = System.currentTimeMillis(),
     val source: String = "typed",
-    val language: String = "bn"
+    val language: String = "bn",
+    val ownerPersona: String = com.example.model.MemoryScopeFilter.OWNER_SHARED
 )
 
 data class MemoryJsonSnapshot(
@@ -64,6 +65,7 @@ object MemoryFileCodec {
                     put("source", n.source)
                     put("createdAt", n.createdAt)
                     put("updatedAt", n.updatedAt)
+                    put("ownerPersona", com.example.model.MemoryScopeFilter.normalizeOwner(n.ownerPersona))
                 }
             )
         }
@@ -80,6 +82,7 @@ object MemoryFileCodec {
                     put("source", p.source)
                     put("language", p.language)
                     put("optionalLink", p.optionalLink)
+                    put("ownerPersona", com.example.model.MemoryScopeFilter.normalizeOwner(p.ownerPersona))
                 }
             )
         }
@@ -95,6 +98,7 @@ object MemoryFileCodec {
                     put("dateAdded", r.dateAdded)
                     put("source", r.source)
                     put("language", r.language)
+                    put("ownerPersona", com.example.model.MemoryScopeFilter.normalizeOwner(r.ownerPersona))
                 }
             )
         }
@@ -123,7 +127,10 @@ object MemoryFileCodec {
                         content = content,
                         source = obj.optString("source", "manual").ifBlank { "manual" },
                         createdAt = createdAt,
-                        updatedAt = obj.optLong("updatedAt", createdAt)
+                        updatedAt = obj.optLong("updatedAt", createdAt),
+                        ownerPersona = com.example.model.MemoryScopeFilter.normalizeOwner(
+                            obj.optString("ownerPersona", com.example.model.MemoryScopeFilter.OWNER_SHARED)
+                        )
                     )
                 )
             }
@@ -144,7 +151,10 @@ object MemoryFileCodec {
                         dateAdded = obj.optLong("dateAdded", System.currentTimeMillis()),
                         source = if (obj.optString("source") == "spoken") "spoken" else "typed",
                         language = if (obj.optString("language") == "en") "en" else "bn",
-                        optionalLink = obj.optString("optionalLink", "").trim()
+                        optionalLink = obj.optString("optionalLink", "").trim(),
+                        ownerPersona = com.example.model.MemoryScopeFilter.normalizeOwner(
+                            obj.optString("ownerPersona", com.example.model.MemoryScopeFilter.OWNER_SHARED)
+                        )
                     )
                 )
             }
@@ -162,7 +172,10 @@ object MemoryFileCodec {
                         scheduleHint = obj.optString("scheduleHint", "").trim(),
                         dateAdded = obj.optLong("dateAdded", System.currentTimeMillis()),
                         source = if (obj.optString("source") == "spoken") "spoken" else "typed",
-                        language = if (obj.optString("language") == "en") "en" else "bn"
+                        language = if (obj.optString("language") == "en") "en" else "bn",
+                        ownerPersona = com.example.model.MemoryScopeFilter.normalizeOwner(
+                            obj.optString("ownerPersona", com.example.model.MemoryScopeFilter.OWNER_SHARED)
+                        )
                     )
                 )
             }

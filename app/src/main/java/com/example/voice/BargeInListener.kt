@@ -9,6 +9,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
 import java.io.ByteArrayOutputStream
@@ -30,13 +31,13 @@ import kotlin.math.max
  * - Yields immediately whenever another component acquires [MicOwnershipManager].
  */
 class BargeInListener(
-    @Suppress("unused")
     private val speakerVerifier: SpeakerVerificationCoordinator,
     private val onVerifiedBargeIn: (score: Float?) -> Unit,
-    @Suppress("unused")
     private val onStrangerRejected: (score: Float, threshold: Float) -> Unit,
     private val onDiagnosticEvent: (String) -> Unit = {}
 ) {
+    @Volatile
+    var crowdModeEnabled: Boolean = false
     private val mainHandler: Handler? = try {
         Handler(Looper.getMainLooper())
     } catch (_: Throwable) {
@@ -203,14 +204,20 @@ class BargeInListener(
                     if (!isActive.get() || seq.get() != currentSeq) break
                     if (read <= 0) continue
 
+                    val policy = CrowdModeBargeInPolicy.evaluate(
+                        crowdModeEnabled = crowdModeEnabled,
+                        speakerLockActive = speakerVerifier.shouldGateSpeech()
+                    )
+
                     // Brief echo guard right after capture starts so speaker onset does not self-interrupt
-                    if (System.currentTimeMillis() - captureStartedAtMs < ECHO_GUARD_MS) {
+                    if (System.currentTimeMillis() - captureStartedAtMs < policy.echoGuardMs) {
                         continue
                     }
 
                     val chunk = buf.copyOf(read)
                     val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, read)
-                    val onsetThresh = max(SPEECH_ONSET_RMS, ambientRms * 2.5f).coerceAtMost(0.075f)
+                    val onsetThresh = max(policy.onsetRms, ambientRms * 2.5f)
+                        .coerceAtMost(if (policy.crowdModeEnabled) 0.115f else 0.075f)
 
                     if (evaluating) {
                         continue
@@ -232,15 +239,15 @@ class BargeInListener(
                         }
                     } else {
                         speechBuf.write(chunk)
-                        if (rms >= SPEECH_CONTINUE_RMS) {
+                        if (rms >= policy.continueRms) {
                             quietChunks = 0
                         } else {
                             quietChunks++
                         }
 
-                        val readyToCheck = speechBuf.size() >= BARGE_IN_CHECK_BYTES
-                        val shortPauseDone = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() >= MIN_CHECK_BYTES
-                        val droppedTooShort = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() < MIN_CHECK_BYTES
+                        val readyToCheck = speechBuf.size() >= policy.checkWindowBytes
+                        val shortPauseDone = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() >= policy.minCheckBytes
+                        val droppedTooShort = quietChunks >= SHORT_PAUSE_CHUNKS && speechBuf.size() < policy.minCheckBytes
 
                         if (droppedTooShort) {
                             inSpeech = false
@@ -254,20 +261,54 @@ class BargeInListener(
                             speechBuf.reset()
                             preRoll.clear()
                             evaluating = true
+                            val evalPolicy = policy
 
                             verifyExecutor.execute {
                                 try {
                                     if (!isActive.get() || seq.get() != currentSeq) return@execute
                                     val floats = SpeakerFeatureExtractor.pcm16ToFloatArray(pcm)
-                                    // v2.23 Choice 2: Voice-check is temporarily paused while Jarvis speaks.
-                                    // AEC + NoiseSuppressor + echo guard + echo-safe RMS/VAD isolate user speech.
                                     val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(floats)
-                                    if (vad.hasClearSpeech && vad.meanActiveRms >= ECHO_SAFE_BARGE_IN_MIN_RMS) {
+                                    if (!vad.hasClearSpeech || vad.meanActiveRms < evalPolicy.minActiveVadRms) {
+                                        return@execute
+                                    }
+
+                                    if (evalPolicy.pauseVoiceCheckWhileSpeaking) {
+                                        // Crowd Mode ON (or voice lock inactive): voice-check paused,
+                                        // higher RMS/VAD threshold protects against light ambient noise.
                                         if (isActive.compareAndSet(true, false)) {
                                             seq.incrementAndGet()
                                             postMain {
-                                                onDiagnosticEvent("Barge-in triggered (voice-check paused while speaking)")
+                                                val modeTag = if (evalPolicy.crowdModeEnabled) "Crowd Mode ON" else "voice lock off"
+                                                onDiagnosticEvent("Barge-in triggered ($modeTag, voice-check paused)")
                                                 onVerifiedBargeIn(null)
+                                            }
+                                        }
+                                    } else {
+                                        // Crowd Mode OFF with voiceprint lock active: verify owner voiceprint
+                                        // before interrupting playback.
+                                        val eval = speakerVerifier.evaluateWithOutcome(
+                                            samples = floats,
+                                            allowAdaptiveLearning = false,
+                                            isAssistantSpeaking = true
+                                        )
+                                        when (eval.status) {
+                                            SpeakerEvalStatus.MATCHED -> {
+                                                if (isActive.compareAndSet(true, false)) {
+                                                    seq.incrementAndGet()
+                                                    postMain {
+                                                        onDiagnosticEvent("Barge-in verified (Crowd Mode OFF)")
+                                                        onVerifiedBargeIn(eval.score)
+                                                    }
+                                                }
+                                            }
+                                            SpeakerEvalStatus.REJECTED_STRANGER -> {
+                                                val sc = eval.score ?: 0f
+                                                postMain {
+                                                    onDiagnosticEvent("Barge-in rejected: voice did not match")
+                                                    onStrangerRejected(sc, eval.threshold)
+                                                }
+                                            }
+                                            else -> {
                                             }
                                         }
                                     }

@@ -427,6 +427,32 @@ fun TalkScreen(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
+                        AnimatedVisibility(visible = uiState.crowdModeEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AmberWarn.copy(alpha = 0.22f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    AmberWarn.copy(alpha = 0.60f)
+                                ),
+                                modifier = Modifier
+                                    .wrapContentWidth()
+                                    .testTag("header_crowd_mode_badge")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_crowd_mode_badge
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AmberWarn,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -2424,7 +2450,7 @@ fun TalkScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
                     JarvisVoice.entries.forEach { voice ->
-                        val selected = uiState.selectedVoice == voice
+                        val selected = uiState.activeVoice == voice
                         Surface(
                             onClick = {
                                 onSelectVoice(voice)
