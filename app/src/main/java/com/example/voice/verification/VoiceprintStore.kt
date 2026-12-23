@@ -190,9 +190,10 @@ class VoiceprintStore(context: Context) {
             obj.put("enrolledMaxScore", record.enrolledMaxScore.toDouble())
         }
         val tmpFile = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
-        tmpFile.writeText(obj.toString())
-        if (storeFile.exists()) {
-            storeFile.delete()
+        val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+        java.io.FileOutputStream(tmpFile).use { fos ->
+            fos.write(bytes)
+            fos.fd.sync()
         }
         if (!tmpFile.renameTo(storeFile)) {
             tmpFile.copyTo(storeFile, overwrite = true)

@@ -326,6 +326,63 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(bn, R.string.str_battery_step_2).contains("No restrictions")
         )
     }
+
+    @Test
+    fun `v227 legacy memory migration folds separate files into single memory json atomically`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyFile = java.io.File(context.filesDir, "notes.json")
+        legacyFile.writeText("""[{"content":"Migrated legacy fact"}]""", Charsets.UTF_8)
+
+        val store = com.example.data.local.MemoryFileStore(context)
+        val migratedCount = store.migrateLegacyMemoryFiles()
+        assertEquals(1, migratedCount)
+        assertFalse(legacyFile.exists())
+
+        val reloaded = store.load()
+        org.junit.Assert.assertTrue(reloaded.notes.any { it.content == "Migrated legacy fact" })
+    }
+
+    @Test
+    fun `v227 voiceprint store atomic fsync write round trip works`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vpStore = com.example.voice.verification.VoiceprintStore(context)
+        val saved = vpStore.saveVoiceprint(
+            embedding = floatArrayOf(0.6f, 0.8f, 0f, 0f),
+            phraseCount = 8,
+            modelAssetName = "ecapa.onnx"
+        )
+        assertEquals(8, saved.phraseCount)
+        val loaded = vpStore.loadVoiceprint()
+        assertNotNull(loaded)
+        assertEquals(8, loaded!!.phraseCount)
+        assertEquals("ecapa.onnx", loaded.modelAssetName)
+        vpStore.deleteVoiceprint()
+    }
+
+    @Test
+    fun `v227 bilingual strings resolve for style preview, mood blending, auto-save, and TTS recovery`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals("Listen", com.example.i18n.AppStrings.get(en, R.string.str_maya_style_listen_button))
+        assertEquals("শোনো", com.example.i18n.AppStrings.get(bn, R.string.str_maya_style_listen_button))
+        assertEquals("Blend Moods (Multiple)", com.example.i18n.AppStrings.get(en, R.string.str_maya_mood_blend_title))
+        assertEquals("মেজাজ মেশানো (একাধিক মেজাজ)", com.example.i18n.AppStrings.get(bn, R.string.str_maya_mood_blend_title))
+        assertEquals("Open TTS Settings", com.example.i18n.AppStrings.get(en, R.string.str_tts_open_settings_button))
+        assertEquals("TTS সেটিংস খুলুন", com.example.i18n.AppStrings.get(bn, R.string.str_tts_open_settings_button))
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_style_sample_line, "শান্ত ও ভাবুক")
+                .contains("আমি মায়া, তোমার সাথে কথা বলতে প্রস্তুত")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_memory_autosave_note).contains("memory.json")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_memory_autosave_note).contains("memory.json")
+        )
+    }
 }
 
 

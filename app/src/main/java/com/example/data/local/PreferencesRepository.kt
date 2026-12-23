@@ -69,7 +69,8 @@ data class JarvisPreferencesSnapshot(
     val activePersona: AssistantPersona = AssistantPersona.JARVIS,
     val mayaConfig: MayaConfig = MayaConfig(),
     val crowdModeEnabled: Boolean = false,
-    val sharedMemoryEnabled: Boolean = true
+    val sharedMemoryEnabled: Boolean = true,
+    val memoryMigrationV227Done: Boolean = false
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -118,6 +119,7 @@ class PreferencesRepository(private val context: Context) {
     private val mayaStylePresetKey = stringPreferencesKey("maya_style_preset")
     private val mayaVoiceKey = stringPreferencesKey("maya_voice")
     private val mayaMoodPresetKey = stringPreferencesKey("maya_mood_preset")
+    private val mayaActiveMoodsKey = stringPreferencesKey("maya_active_moods")
     private val mayaTtsProviderKey = stringPreferencesKey("maya_tts_provider")
     private val mayaSpeechRateKey = floatPreferencesKey("maya_speech_rate")
     private val mayaPitchKey = floatPreferencesKey("maya_pitch")
@@ -125,6 +127,7 @@ class PreferencesRepository(private val context: Context) {
     private val mayaPortraitPathKey = stringPreferencesKey("maya_portrait_path")
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
+    private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -196,10 +199,15 @@ class PreferencesRepository(private val context: Context) {
                     } else {
                         MayaStylePreset.fromMoodAndVoice(savedMood, savedVoice)
                     }
+                    val activeMoods = MayaMoodPreset.decodeSet(
+                        prefs[mayaActiveMoodsKey],
+                        fallback = resolvedStyle.moodPreset
+                    )
                     MayaConfig(
                         stylePreset = resolvedStyle,
                         voice = resolvedStyle.voice,
                         moodPreset = resolvedStyle.moodPreset,
+                        activeMoods = activeMoods,
                         ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
                         speechRate = MayaConfig.sanitizeRate(
                             prefs[mayaSpeechRateKey] ?: MayaConfig.DEFAULT_SPEECH_RATE
@@ -212,7 +220,8 @@ class PreferencesRepository(private val context: Context) {
                     )
                 },
                 crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
-                sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true
+                sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true,
+                memoryMigrationV227Done = prefs[memoryMigrationV227DoneKey] ?: false
             )
         }
 
@@ -372,6 +381,16 @@ class PreferencesRepository(private val context: Context) {
             it[mayaStylePresetKey] = style.id
             it[mayaMoodPresetKey] = style.moodPreset.id
             it[mayaVoiceKey] = style.voice.apiVoiceName
+            it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(setOf(style.moodPreset))
+        }
+    }
+
+    suspend fun setMayaActiveMoods(moods: Set<MayaMoodPreset>) {
+        val safe = moods.ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+        val primary = MayaMoodPreset.entries.firstOrNull { it in safe } ?: MayaMoodPreset.DEFAULT
+        context.jarvisPrefsDataStore.edit {
+            it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(safe)
+            it[mayaMoodPresetKey] = primary.id
         }
     }
 
@@ -405,5 +424,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSharedMemoryEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[sharedMemoryEnabledKey] = enabled }
+    }
+
+    suspend fun setMemoryMigrationV227Done(done: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[memoryMigrationV227DoneKey] = done }
     }
 }

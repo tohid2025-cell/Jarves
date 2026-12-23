@@ -1135,8 +1135,8 @@ class ExampleUnitTest {
             moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
         )
         assertTrue(bnPrompt.contains("ঘুমিয়েছো?"))
-        assertTrue(bnPrompt.contains("অভিমান করবে না"))
-        assertTrue(bnPrompt.contains("অধিকারবোধ"))
+        assertTrue(bnPrompt.contains("ক্ষণস্থায়ী অভিমান"))
+        assertTrue(bnPrompt.contains("বেশিক্ষণ রাগ"))
         assertTrue(bnPrompt.contains("কার সাথে ছিলে?"))
         assertTrue(bnPrompt.contains("আমাকে ছাড়া চলবে না"))
         assertTrue(bnPrompt.contains("বাস্তব সম্পর্কের বিকল্প নও"))
@@ -1146,8 +1146,8 @@ class ExampleUnitTest {
             moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
         )
         assertTrue(enPrompt.contains("Did you sleep well?"))
-        assertTrue(enPrompt.contains("Do NOT pout"))
-        assertTrue(enPrompt.contains("possessiveness"))
+        assertTrue(enPrompt.contains("mock-pout"))
+        assertTrue(enPrompt.contains("Never hold a grudge"))
         assertTrue(enPrompt.contains("who were you with?"))
         assertTrue(enPrompt.contains("cannot replace real human relationships"))
     }
@@ -1178,6 +1178,114 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.diagnostics.DiagnosticsCodec.MAX_EVENTS, capped.size)
         assertEquals("e25", capped.first().id)
+    }
+
+    @Test
+    fun v227MultiMoodBlendingAndStyleSampleTuningWork() {
+        val decoded = com.example.model.MayaMoodPreset.decodeSet("warm_caring,playful_cheerful,unknown")
+        assertEquals(
+            setOf(
+                com.example.model.MayaMoodPreset.WARM_CARING,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+            ),
+            decoded
+        )
+        assertEquals("warm_caring,playful_cheerful", com.example.model.MayaMoodPreset.encodeSet(decoded))
+
+        // Toggling off when >1 keeps remaining
+        val removed = com.example.model.MayaMoodPreset.toggle(
+            decoded,
+            com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.WARM_CARING), removed)
+
+        // Toggling off the last remaining mood keeps at least 1 active
+        val neverEmpty = com.example.model.MayaMoodPreset.toggle(
+            removed,
+            com.example.model.MayaMoodPreset.WARM_CARING
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.WARM_CARING), neverEmpty)
+
+        // Blended prompt includes ALL active moods
+        val blendedPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = AppLanguage.ENGLISH,
+            activeMoods = setOf(
+                com.example.model.MayaMoodPreset.WARM_AFFECTIONATE,
+                com.example.model.MayaMoodPreset.CALM_THOUGHTFUL
+            )
+        )
+        assertTrue(blendedPrompt.contains("BLENDED MOODS"))
+        assertTrue(blendedPrompt.contains("Warm & Affectionate"))
+        assertTrue(blendedPrompt.contains("Calm & Thoughtful"))
+        assertTrue(blendedPrompt.contains("mock-pout"))
+
+        // Each Maya Style preset has a distinct (rate, pitch) pair for audio previews
+        val tunings = com.example.model.MayaStylePreset.entries.map { it.sampleRate to it.samplePitch }.toSet()
+        assertEquals(com.example.model.MayaStylePreset.entries.size, tunings.size)
+    }
+
+    @Test
+    fun v227SensitiveMemoryFilterBlocksHealthCredentialsBankAndGovId() {
+        val filter = com.example.data.local.SensitiveMemoryFilter
+        val codec = com.example.data.local.MemoryFileCodec
+
+        // Blocked categories
+        assertTrue(filter.isSensitive("আমার ডায়াবেটিস আছে, ইনসুলিন নিই"))
+        assertTrue(filter.isSensitive("My blood pressure medicine is prescribed daily"))
+        assertTrue(filter.isSensitive("My wifi password is secret12345"))
+        assertTrue(filter.isSensitive("আমার বিকাশ পিন 4829"))
+        assertTrue(filter.isSensitive("My bank account number is 123456789012"))
+        assertTrue(filter.isSensitive("My passport number is AB1234567"))
+        assertTrue(filter.isSensitive("আমার এনআইডি নম্বর 1995269012345"))
+
+        // Sensitive strings must NEVER be auto-saved
+        assertNull(codec.detectAutoSaveCandidate("My favorite note: my password is 9999"))
+        assertNull(codec.detectAutoSaveCandidate("আমার প্রিয় ওষুধ ইনসুলিন"))
+        assertNull(codec.detectAutoSaveCandidate("My bank account number 123456789012"))
+
+        // Normal preferences, recurring requests, and facts auto-save
+        assertEquals(
+            com.example.data.local.PendingMemoryKind.PREFERENCE_LIKE,
+            codec.detectAutoSaveCandidate("আমি কফি খুব পছন্দ করি")?.kind
+        )
+        assertEquals(
+            com.example.data.local.PendingMemoryKind.RECURRING_REQUEST,
+            codec.detectAutoSaveCandidate("প্রতি সকালে আবহাওয়ার খবর দিও")?.kind
+        )
+        assertEquals(
+            com.example.data.local.PendingMemoryKind.NOTE,
+            codec.detectAutoSaveCandidate("My name is Tohid and I live in Dhaka")?.kind
+        )
+        // Questions are never auto-saved
+        assertNull(codec.detectAutoSaveCandidate("আমার প্রিয় খাবার কী?"))
+    }
+
+    @Test
+    fun v227ClassifyTtsErrorIdentifiesEngineLanguageAndSynthesis() {
+        assertEquals(
+            com.example.voice.TtsErrorReason.MISSING_ENGINE,
+            com.example.voice.VoiceController.classifyTtsError(
+                errorCode = android.speech.tts.TextToSpeech.ERROR,
+                hasAnyEngine = false,
+                languageSupported = true
+            )
+        )
+        assertEquals(
+            com.example.voice.TtsErrorReason.MISSING_LANGUAGE,
+            com.example.voice.VoiceController.classifyTtsError(
+                errorCode = android.speech.tts.TextToSpeech.ERROR,
+                hasAnyEngine = true,
+                languageSupported = false
+            )
+        )
+        assertEquals(
+            com.example.voice.TtsErrorReason.SYNTHESIS_ERROR,
+            com.example.voice.VoiceController.classifyTtsError(
+                errorCode = android.speech.tts.TextToSpeech.ERROR,
+                hasAnyEngine = true,
+                languageSupported = true
+            )
+        )
     }
 }
 

@@ -593,4 +593,24 @@
     <string name="str_battery_open_saver_button">ব্যাটারি সেভার খুলুন</string>
     <string name="str_battery_open_app_info_button">অ্যাপ তথ্য</string>
     <string name="str_battery_settings_unavailable_toast">এই ডিভাইসে ওই সেটিংস স্ক্রিনটি খোলা যায়নি।</string>
+
+    <!-- v2.27 Maya Style Sample, Mood Blending, Silent Auto-Save & TTS Recovery -->
+    <string name="str_maya_style_listen_button">শোনো</string>
+    <string name="str_maya_style_playing_label">চলছে…</string>
+    <string name="str_maya_style_sample_line">আমি মায়া, তোমার সাথে কথা বলতে প্রস্তুত — এটা %1$s স্টাইল।</string>
+    <string name="str_maya_mood_blend_title">মেজাজ মেশানো (একাধিক মেজাজ)</string>
+    <string name="str_maya_mood_blend_desc">যেকোনো একাধিক মেজাজ একসাথে চালু রাখলে সেগুলো মিশিয়ে কথা বলবে। কমপক্ষে ১টি মেজাজ চালু থাকবে।</string>
+    <string name="str_maya_mood_blend_min_one_toast">মায়ার জন্য কমপক্ষে একটি মেজাজ চালু রাখতে হবে।</string>
+    <string name="str_maya_mood_blend_active_summary">চালু মেজাজ: %1$s</string>
+    <string name="str_maya_affectionate_soft_boundaries_note">উষ্ণ ও স্নেহশীল মুডে এক-কথায় দ্রুত গলে যাওয়া হালকা মজার অভিমান থাকতে পারে — কখনো নজরদারি, দীর্ঘ রাগ বা “আমাকে ছাড়া চলবে না” ধরনের কথা নয়।</string>
+    <string name="str_memory_autosave_note">গুরুত্বপূর্ণ তথ্য, পছন্দ-অপছন্দ ও নিয়মিত অনুরোধ চুপচাপ একটি স্থায়ী memory.json ফাইলে অটো-সেভ হবে। স্বাস্থ্য, পাসওয়ার্ড/পিন/OTP, ব্যাংক/কার্ড ও NID/পাসপোর্ট তথ্য কখনো অটো-সেভ হবে না। প্রয়োজনে “এটা মনে রাখো” বলুন।</string>
+    <string name="str_tts_error_banner_title">ভয়েস আউটপুট সমস্যা (Device TTS)</string>
+    <string name="str_tts_error_missing_engine">সচল কোনো Text-to-Speech ইঞ্জিন পাওয়া যায়নি (কোড %1$d)। Google Speech Services চালু/ইনস্টল করুন অথবা ElevenLabs ব্যবহার করুন।</string>
+    <string name="str_tts_error_missing_language">ডিভাইসের TTS ইঞ্জিনে এই ভাষার ভয়েস নেই (কোড %1$d)। TTS সেটিংসে বাংলা/ইংরেজি ভয়েস ডাউনলোড করুন অথবা ElevenLabs ব্যবহার করুন।</string>
+    <string name="str_tts_error_generic">Device TTS কাজ করেনি (কোড %1$d)। TTS সেটিংসে ইঞ্জিন চেক করুন অথবা ElevenLabs ব্যবহার করুন।</string>
+    <string name="str_tts_open_settings_button">TTS সেটিংস খুলুন</string>
+    <string name="str_tts_use_elevenlabs_button">ElevenLabs ব্যবহার</string>
+    <string name="str_tts_dismiss_button">বন্ধ</string>
+    <string name="str_tts_settings_unavailable_toast">এই ডিভাইসে Android TTS সেটিংস খোলা যায়নি।</string>
+    <string name="str_tts_elevenlabs_selected_toast">মায়ার TTS ElevenLabs-এ বদলানো হয়েছে — সেটিংসে API Key ও Voice ID দিন।</string>
 </resources>

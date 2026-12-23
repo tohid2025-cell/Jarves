@@ -35,6 +35,42 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.max
 
+enum class TtsErrorReason {
+    MISSING_ENGINE,
+    MISSING_LANGUAGE,
+    SYNTHESIS_ERROR
+}
+
+data class TtsErrorInfo(
+    val reason: TtsErrorReason,
+    val errorCode: Int,
+    val enginePackage: String = "",
+    val detail: String = ""
+)
+
+object TtsSettingsHelper {
+    const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
+
+    fun openTtsSettings(context: Context): Boolean {
+        val intents = listOf(
+            Intent("com.android.settings.TTS_SETTINGS"),
+            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            Intent(android.provider.Settings.ACTION_SETTINGS)
+        )
+        for (intent in intents) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    return true
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+}
+
 class VoiceController(
     private val context: Context,
     private val speakerVerifier: SpeakerVerificationCoordinator? = null,
@@ -47,13 +83,19 @@ class VoiceController(
     private val onRecognitionError: (String) -> Unit,
     private val onSpeakingStateChanged: (Boolean) -> Unit,
     private val onStatusEvent: (String) -> Unit = {},
-    private val onListeningReady: () -> Unit = {}
+    private val onListeningReady: () -> Unit = {},
+    private val onTtsError: (TtsErrorInfo) -> Unit = {}
 ) {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    @Volatile
+    private var activeEnginePackage: String? = null
+    @Volatile
+    private var lastRequestedLanguageSupported = true
+    private val triedEnginePackages = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val ttsLock = Any()
     private data class SpeakRequest(
         val text: String,
@@ -131,12 +173,91 @@ class VoiceController(
         MicOwnershipManager.release(MIC_OWNER_ID)
     }
 
-    private fun initTts() {
+    private fun discoverInstalledTtsEngines(): List<String> {
+        val discovered = linkedSetOf<String>()
         try {
-            textToSpeech = TextToSpeech(appContext) { status ->
+            val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+            val resolved = appContext.packageManager.queryIntentServices(intent, 0)
+            resolved.mapNotNull { it.serviceInfo?.packageName }
+                .filter { it.isNotBlank() }
+                .forEach { discovered.add(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            textToSpeech?.engines
+                ?.mapNotNull { it.name }
+                ?.filter { it.isNotBlank() }
+                ?.forEach { discovered.add(it) }
+        } catch (_: Exception) {
+        }
+        // Prefer Google TTS first if installed, then any other engine
+        return discovered.sortedBy { if (it == TtsSettingsHelper.GOOGLE_TTS_PACKAGE) 0 else 1 }
+    }
+
+    private fun pickNextFallbackEngine(): String? {
+        val engines = discoverInstalledTtsEngines()
+        return engines.firstOrNull { pkg -> pkg !in triedEnginePackages }
+    }
+
+    private fun tryFallbackEngineWithPending(pending: SpeakRequest?, errorCode: Int): Boolean {
+        val nextEngine = pickNextFallbackEngine() ?: return false
+        synchronized(ttsLock) {
+            if (pending != null) {
+                synchronized(pendingSpeakQueue) {
+                    pendingSpeakQueue.addFirst(pending)
+                }
+            }
+            try {
+                textToSpeech?.stop()
+                textToSpeech?.shutdown()
+            } catch (_: Exception) {
+            }
+            textToSpeech = null
+            ttsReady = false
+        }
+        postMain {
+            onStatusEvent("Switching TTS engine to $nextEngine after error $errorCode")
+        }
+        initTts(enginePackage = nextEngine)
+        return true
+    }
+
+    private fun emitTtsFailure(errorCode: Int, detail: String) {
+        val engines = discoverInstalledTtsEngines()
+        val reason = classifyTtsError(
+            errorCode = errorCode,
+            hasAnyEngine = engines.isNotEmpty(),
+            languageSupported = lastRequestedLanguageSupported
+        )
+        val info = TtsErrorInfo(
+            reason = reason,
+            errorCode = errorCode,
+            enginePackage = activeEnginePackage.orEmpty(),
+            detail = detail
+        )
+        postMain {
+            onStatusEvent(detail)
+            onTtsError(info)
+            onSpeakingStateChanged(false)
+        }
+    }
+
+    private fun initTts(enginePackage: String? = null) {
+        try {
+            val engineToUse = enginePackage?.takeIf { it.isNotBlank() }
+            if (engineToUse != null) {
+                triedEnginePackages.add(engineToUse)
+                activeEnginePackage = engineToUse
+            }
+            val initListener = TextToSpeech.OnInitListener { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     try {
+                        val defaultEng = textToSpeech?.defaultEngine
+                        if (activeEnginePackage.isNullOrBlank() && !defaultEng.isNullOrBlank()) {
+                            activeEnginePackage = defaultEng
+                            triedEnginePackages.add(defaultEng)
+                        }
                         textToSpeech?.setAudioAttributes(
                             AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -197,26 +318,31 @@ class VoiceController(
                     }
                 } else {
                     ttsReady = false
+                    if (tryFallbackEngineWithPending(pending = null, errorCode = status)) {
+                        return@OnInitListener
+                    }
                     isTtsSpeaking.set(false)
                     activeUtteranceIds.clear()
                     pendingRetryByUtterance.clear()
                     synchronized(pendingSpeakQueue) { pendingSpeakQueue.clear() }
-                    postMain {
-                        onStatusEvent("Device TTS unavailable (code $status)")
-                        onSpeakingStateChanged(false)
-                    }
+                    emitTtsFailure(status, "Device TTS unavailable (code $status)")
                 }
+            }
+            textToSpeech = if (engineToUse != null) {
+                TextToSpeech(appContext, initListener, engineToUse)
+            } else {
+                TextToSpeech(appContext, initListener)
             }
         } catch (e: Exception) {
             ttsReady = false
+            if (tryFallbackEngineWithPending(pending = null, errorCode = TextToSpeech.ERROR)) {
+                return
+            }
             isTtsSpeaking.set(false)
             activeUtteranceIds.clear()
             pendingRetryByUtterance.clear()
             synchronized(pendingSpeakQueue) { pendingSpeakQueue.clear() }
-            postMain {
-                onStatusEvent("TTS init failed: ${e.message ?: "error"}")
-                onSpeakingStateChanged(false)
-            }
+            emitTtsFailure(TextToSpeech.ERROR, "TTS init failed: ${e.message ?: "error"}")
         }
     }
 
@@ -235,13 +361,20 @@ class VoiceController(
                     speechRateOverride = retrySpec.speechRateOverride,
                     pitchOverride = retrySpec.pitchOverride
                 )
-                if (!retried && activeUtteranceIds.isEmpty() && synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }) {
-                    isTtsSpeaking.set(false)
-                    cancelTtsWatchdog()
-                    onStatusEvent("Device TTS error (code $errorCode)")
-                    onSpeakingStateChanged(false)
+                if (!retried) {
+                    if (tryFallbackEngineWithPending(pending = retrySpec, errorCode = errorCode)) {
+                        return@postMain
+                    }
+                    if (activeUtteranceIds.isEmpty() && synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }) {
+                        isTtsSpeaking.set(false)
+                        cancelTtsWatchdog()
+                        emitTtsFailure(errorCode, "Device TTS error (code $errorCode)")
+                    }
                 }
             }
+            return
+        }
+        if (tryFallbackEngineWithPending(pending = retrySpec, errorCode = errorCode)) {
             return
         }
         val queueEmpty = synchronized(pendingSpeakQueue) { pendingSpeakQueue.isEmpty() }
@@ -249,8 +382,7 @@ class VoiceController(
             isTtsSpeaking.set(false)
             postMain {
                 cancelTtsWatchdog()
-                onStatusEvent("Device TTS error (code $errorCode)")
-                onSpeakingStateChanged(false)
+                emitTtsFailure(errorCode, "Device TTS error (code $errorCode)")
             }
         }
     }
@@ -1196,7 +1328,9 @@ class VoiceController(
                     }
                     if (langResult >= 0) {
                         resolvedLocale = bnGeneric
+                        lastRequestedLanguageSupported = true
                     } else {
+                        lastRequestedLanguageSupported = false
                         resolvedLocale = Locale.US
                         try {
                             textToSpeech?.setLanguage(resolvedLocale)
@@ -1204,6 +1338,8 @@ class VoiceController(
                         }
                     }
                 }
+            } else {
+                lastRequestedLanguageSupported = langResult >= 0
             }
 
             textToSpeech?.let { tts ->
@@ -1255,11 +1391,20 @@ class VoiceController(
                     pitchOverride = pitchOverride
                 )
                 if (!fallbackStarted && activeUtteranceIds.isEmpty()) {
-                    isTtsSpeaking.set(false)
-                    cancelTtsWatchdog()
-                    postMain {
-                        onStatusEvent("Device TTS speak failed — check Android Speech output")
-                        onSpeakingStateChanged(false)
+                    val retryReq = SpeakRequest(
+                        text = cleaned,
+                        language = language,
+                        voice = voice,
+                        speechRateOverride = speechRateOverride,
+                        pitchOverride = pitchOverride
+                    )
+                    if (!tryFallbackEngineWithPending(pending = retryReq, errorCode = TextToSpeech.ERROR)) {
+                        isTtsSpeaking.set(false)
+                        cancelTtsWatchdog()
+                        emitTtsFailure(
+                            TextToSpeech.ERROR,
+                            "Device TTS speak failed — check Android Speech output"
+                        )
                     }
                 }
             } else {
@@ -1448,6 +1593,20 @@ class VoiceController(
 
     companion object {
         const val MIC_OWNER_ID = "voice_controller"
+
+        fun classifyTtsError(
+            errorCode: Int,
+            hasAnyEngine: Boolean,
+            languageSupported: Boolean
+        ): TtsErrorReason {
+            return when {
+                !hasAnyEngine -> TtsErrorReason.MISSING_ENGINE
+                !languageSupported || errorCode == TextToSpeech.LANG_NOT_SUPPORTED -> TtsErrorReason.MISSING_LANGUAGE
+                errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET ||
+                    errorCode == TextToSpeech.ERROR_SERVICE -> TtsErrorReason.MISSING_ENGINE
+                else -> TtsErrorReason.SYNTHESIS_ERROR
+            }
+        }
 
         fun sanitizeAmplitude(value: Float): Float {
             return if (value.isFinite()) value.coerceIn(0f, 1f) else 0f

@@ -219,6 +219,72 @@ fun JarvisApp(
         }
     }
 
+    uiState.ttsError?.let { ttsErr ->
+        val msgRes = when (ttsErr.reason) {
+            com.example.voice.TtsErrorReason.MISSING_ENGINE -> com.example.R.string.str_tts_error_missing_engine
+            com.example.voice.TtsErrorReason.MISSING_LANGUAGE -> com.example.R.string.str_tts_error_missing_language
+            com.example.voice.TtsErrorReason.SYNTHESIS_ERROR -> com.example.R.string.str_tts_error_generic
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = viewModel::dismissTtsError,
+            containerColor = com.example.ui.theme.SurfaceElevated,
+            title = {
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_tts_error_banner_title),
+                    color = com.example.ui.theme.TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = AppStrings.get(uiState.language, msgRes, ttsErr.errorCode),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    color = com.example.ui.theme.TextSecondary
+                )
+            },
+            confirmButton = {
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            viewModel.dismissTtsError()
+                            viewModel.openAndroidTtsSettings()
+                        },
+                        modifier = Modifier.testTag("tts_open_settings_button")
+                    ) {
+                        Text(
+                            AppStrings.get(uiState.language, com.example.R.string.str_tts_open_settings_button),
+                            color = CyanPulse
+                        )
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            viewModel.switchMayaToElevenLabsFromTtsError()
+                            navigateTo(JarvisRoutes.SETTINGS)
+                        },
+                        modifier = Modifier.testTag("tts_use_elevenlabs_button")
+                    ) {
+                        Text(
+                            AppStrings.get(uiState.language, com.example.R.string.str_tts_use_elevenlabs_button),
+                            color = com.example.ui.theme.EmeraldOk
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = viewModel::dismissTtsError,
+                    modifier = Modifier.testTag("tts_dismiss_error_button")
+                ) {
+                    Text(
+                        AppStrings.get(uiState.language, com.example.R.string.str_tts_dismiss_button),
+                        color = TextSecondary
+                    )
+                }
+            }
+        )
+    }
+
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
@@ -509,6 +575,8 @@ fun JarvisApp(
                                 onToggleExternalApiEnabled = viewModel::toggleExternalApiEnabled,
                                 onDeleteExternalApi = viewModel::deleteExternalApi,
                                 onSelectMayaStylePreset = viewModel::setMayaStylePreset,
+                                onToggleMayaMood = viewModel::toggleMayaMood,
+                                onPreviewMayaStyle = viewModel::previewMayaStyle,
                                 onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,
                                 onSelectMayaVoice = viewModel::setMayaVoice,

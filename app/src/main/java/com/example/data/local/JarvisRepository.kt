@@ -277,6 +277,7 @@ class JarvisRepository(private val dao: JarvisDao) {
         personalItems: List<PersonalMemoryEntity> = emptyList(),
         persona: AssistantPersona = AssistantPersona.JARVIS,
         mayaMood: MayaMoodPreset = MayaMoodPreset.DEFAULT,
+        mayaMoods: Set<MayaMoodPreset> = setOf(mayaMood),
         recurringRequests: List<RecurringRequestItem> = emptyList(),
         sharedMemoryEnabled: Boolean = true
     ): String {
@@ -302,7 +303,12 @@ class JarvisRepository(private val dao: JarvisDao) {
         val personaLabel = if (persona == AssistantPersona.MAYA) "Maya" else "Jarvis"
         val builder = StringBuilder()
         if (persona == AssistantPersona.MAYA) {
-            builder.appendLine(PersonaPromptBuilder.buildMayaInstructions(language, mayaMood))
+            builder.appendLine(
+                PersonaPromptBuilder.buildMayaInstructions(
+                    language = language,
+                    activeMoods = mayaMoods.ifEmpty { setOf(mayaMood) }
+                )
+            )
         } else {
             val langInstruction = when (language) {
                 AppLanguage.ENGLISH ->

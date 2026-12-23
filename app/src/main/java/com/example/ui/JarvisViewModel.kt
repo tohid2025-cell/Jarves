@@ -201,7 +201,9 @@ data class JarvisUiState(
     val memoryJsonCount: Int = 0,
     val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null,
     val crowdModeEnabled: Boolean = false,
-    val sharedMemoryEnabled: Boolean = true
+    val sharedMemoryEnabled: Boolean = true,
+    val ttsError: com.example.voice.TtsErrorInfo? = null,
+    val previewingMayaStyleId: String? = null
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -380,7 +382,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val mayaElevenLabsKeyMask: String = "",
         val recurringRequests: List<RecurringRequestItem> = emptyList(),
         val memoryJsonCount: Int = 0,
-        val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null
+        val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null,
+        val ttsError: com.example.voice.TtsErrorInfo? = null,
+        val previewingMayaStyleId: String? = null
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -489,7 +493,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             memoryJsonCount = runtime.memoryJsonCount,
             pendingMemoryConfirm = runtime.pendingMemoryConfirm,
             crowdModeEnabled = prefs.crowdModeEnabled,
-            sharedMemoryEnabled = prefs.sharedMemoryEnabled
+            sharedMemoryEnabled = prefs.sharedMemoryEnabled,
+            ttsError = runtime.ttsError,
+            previewingMayaStyleId = runtime.previewingMayaStyleId
         )
     }.stateIn(
         scope = viewModelScope,
@@ -624,9 +630,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         refreshAccessibilityLockStatus()
-        // Hydrate Room and UI from persistent filesDir/memory.json on startup
+        // Hydrate Room and UI from persistent filesDir/memory.json on startup (+ one-time legacy migration)
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (!latestPrefsSnapshot.memoryMigrationV227Done) {
+                    val migrated = memoryFileStore.migrateLegacyMemoryFiles()
+                    prefsRepo.setMemoryMigrationV227Done(true)
+                    if (migrated > 0) {
+                        appendDiagnostic("Migrated $migrated legacy memory entries into filesDir/memory.json")
+                    }
+                }
                 val disk = memoryFileStore.load()
                 val existingNotes = repository.getAllNotesSnapshot()
                 val existingNoteKeys = existingNotes.mapTo(mutableSetOf()) { it.content.trim().lowercase(Locale.ROOT) }
@@ -1029,6 +1042,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         state.copy(
                             voiceState = nextVoiceState,
+                            previewingMayaStyleId = if (speaking) state.previewingMayaStyleId else null,
                             isVoiceCheckPausedForSpeech = speaking &&
                                 latestPrefsSnapshot.bargeInEnabled &&
                                 bargePolicy.pauseVoiceCheckWhileSpeaking
@@ -1079,18 +1093,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             onStatusEvent = { status ->
                 viewModelScope.launch(Dispatchers.Main) {
                     appendDiagnostic(status)
-                    if (status.contains("TTS unavailable", ignoreCase = true) ||
-                        status.contains("TTS init failed", ignoreCase = true) ||
-                        status.contains("TTS speak failed", ignoreCase = true) ||
-                        status.contains("Device TTS error", ignoreCase = true)
-                    ) {
-                        runtimeState.update { it.copy(errorMessage = status) }
-                    }
                 }
             },
             onListeningReady = {
                 viewModelScope.launch(Dispatchers.Main) {
                     voiceStartupWatchdogJob?.cancel()
+                }
+            },
+            onTtsError = { info ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    appendDiagnostic("TTS error (${info.reason}, code ${info.errorCode}): ${info.detail}")
+                    runtimeState.update { it.copy(ttsError = info) }
                 }
             }
         )
@@ -1792,6 +1805,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 personalItems = state.personalMemoryItems,
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
+                mayaMoods = state.mayaConfig.effectiveMoods,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled
             )
@@ -1971,6 +1985,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             personalItems = state.personalMemoryItems,
             persona = state.activePersona,
             mayaMood = state.mayaConfig.moodPreset,
+            mayaMoods = state.mayaConfig.effectiveMoods,
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled
         )
@@ -2051,6 +2066,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     personalItems = repository.getAllPersonalMemorySnapshot(),
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
+                    mayaMoods = state.mayaConfig.effectiveMoods,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
@@ -2314,14 +2330,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
 
-            // 1b. Detect preference (like/dislike) or recurring request for "Should I remember this?" confirmation
-            val confirmCandidate = MemoryFileCodec.detectConfirmationCandidate(
+            // 1b. Silent automatic memory saving (likes, dislikes, recurring requests, important facts)
+            // Strictly skips sensitive data (health, passwords/PIN/OTP, bank/card, NID/passport).
+            // Never announces, speaks, or shows a toast when auto-saving.
+            val autoSaveCandidate = MemoryFileCodec.detectAutoSaveCandidate(
                 input = text,
                 source = if (fromVoice) "spoken" else "typed",
                 language = state.language.code
             )
-            if (confirmCandidate != null) {
-                runtimeState.update { it.copy(pendingMemoryConfirm = confirmCandidate) }
+            if (autoSaveCandidate != null) {
+                autoSaveMemorySilently(autoSaveCandidate, state)
             }
 
             // 2. Personal memory list intent ("এটা পছন্দ", "এটা শেখো", etc.): ask with 4 buttons if unclear
@@ -2483,6 +2501,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     personalItems = allPersonalItems,
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
+                    mayaMoods = state.mayaConfig.effectiveMoods,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
@@ -2978,6 +2997,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 personalItems = repository.getAllPersonalMemorySnapshot(),
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
+                mayaMoods = state.mayaConfig.effectiveMoods,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled
             )
@@ -3417,6 +3437,108 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         setMayaStylePreset(com.example.model.MayaStylePreset.fromMoodAndVoice(preset))
     }
 
+    fun toggleMayaMood(mood: MayaMoodPreset) {
+        val currentState = uiState.value
+        val currentMoods = currentState.mayaConfig.effectiveMoods
+        if (mood in currentMoods && currentMoods.size <= 1) {
+            runtimeState.update {
+                it.copy(
+                    statusBanner = AppStrings.get(
+                        currentState.language,
+                        R.string.str_maya_mood_blend_min_one_toast
+                    )
+                )
+            }
+            return
+        }
+        val nextMoods = MayaMoodPreset.toggle(currentMoods, mood)
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setMayaActiveMoods(nextMoods)
+        }
+        ActiveFeatureTracker.set("MayaMoods:${MayaMoodPreset.encodeSet(nextMoods)}")
+        appendDiagnostic("Maya active moods: ${MayaMoodPreset.encodeSet(nextMoods)}")
+    }
+
+    fun previewMayaStyle(style: com.example.model.MayaStylePreset) {
+        val state = uiState.value
+        val styleLabelRes = when (style) {
+            com.example.model.MayaStylePreset.WARM_CARING -> R.string.str_maya_mood_warm
+            com.example.model.MayaStylePreset.WARM_AFFECTIONATE -> R.string.str_maya_mood_affectionate
+            com.example.model.MayaStylePreset.PLAYFUL_CHEERFUL -> R.string.str_maya_mood_playful
+            com.example.model.MayaStylePreset.CALM_THOUGHTFUL -> R.string.str_maya_mood_calm
+            com.example.model.MayaStylePreset.SUPPORTIVE_HONEST -> R.string.str_maya_mood_supportive
+        }
+        val styleNameBn = AppStrings.get(AppLanguage.BENGALI, styleLabelRes)
+        val sampleText = AppStrings.get(AppLanguage.BENGALI, R.string.str_maya_style_sample_line, styleNameBn)
+        runtimeState.update { it.copy(previewingMayaStyleId = style.id, ttsError = null) }
+        val mayaCfg = state.mayaConfig
+        val elevenKey = keyVault.getApiKeyForSlot(ELEVENLABS_KEY_SLOT)
+        if (mayaCfg.ttsProvider == MayaTtsProvider.ELEVENLABS &&
+            elevenKey.isNotBlank() &&
+            mayaCfg.elevenLabsVoiceId.isNotBlank()
+        ) {
+            elevenLabsTtsClient.speakOrFallback(
+                text = sampleText,
+                apiKey = elevenKey,
+                voiceId = mayaCfg.elevenLabsVoiceId,
+                onFallbackNeeded = {
+                    voiceController.speak(
+                        text = sampleText,
+                        language = AppLanguage.BENGALI,
+                        voice = style.voice,
+                        flushExisting = true,
+                        speechRateOverride = style.sampleRate,
+                        pitchOverride = style.samplePitch
+                    )
+                }
+            )
+        } else {
+            voiceController.speak(
+                text = sampleText,
+                language = AppLanguage.BENGALI,
+                voice = style.voice,
+                flushExisting = true,
+                speechRateOverride = style.sampleRate,
+                pitchOverride = style.samplePitch
+            )
+        }
+        ActiveFeatureTracker.set("MayaStylePreview:${style.id}")
+    }
+
+    fun dismissTtsError() {
+        runtimeState.update { it.copy(ttsError = null) }
+    }
+
+    fun openAndroidTtsSettings() {
+        val opened = com.example.voice.TtsSettingsHelper.openTtsSettings(getApplication())
+        if (!opened) {
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(statusBanner = AppStrings.get(lang, R.string.str_tts_settings_unavailable_toast))
+            }
+        }
+    }
+
+    fun switchMayaToElevenLabsFromTtsError() {
+        viewModelScope.launch {
+            prefsRepo.setMayaTtsProvider(MayaTtsProvider.ELEVENLABS)
+            val lang = uiState.value.language
+            runtimeState.update {
+                it.copy(
+                    ttsError = null,
+                    statusBanner = AppStrings.get(lang, R.string.str_tts_elevenlabs_selected_toast)
+                )
+            }
+        }
+    }
+
     fun setMayaTtsProvider(provider: MayaTtsProvider) {
         viewModelScope.launch { prefsRepo.setMayaTtsProvider(provider) }
     }
@@ -3548,6 +3670,80 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val lang = uiState.value.language
             runtimeState.update {
                 it.copy(statusBanner = AppStrings.get(lang, R.string.str_memory_saved_toast))
+            }
+        }
+    }
+
+    private fun autoSaveMemorySilently(candidate: PendingMemoryConfirmRequest, state: JarvisUiState) {
+        if (com.example.data.local.SensitiveMemoryFilter.isSensitive(candidate.text)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val owner = com.example.model.MemoryScopeFilter.ownerForNewItem(
+                    state.activePersona,
+                    state.sharedMemoryEnabled
+                )
+                val normalizedText = candidate.text.trim().lowercase(Locale.ROOT)
+                when (candidate.kind) {
+                    PendingMemoryKind.PREFERENCE_LIKE, PendingMemoryKind.PREFERENCE_DISLIKE -> {
+                        val existing = repository.getAllPersonalMemorySnapshot()
+                        val exists = existing.any {
+                            it.listName == PersonalMemoryListType.LIKES_DISLIKES.storageKey &&
+                                it.text.trim().lowercase(Locale.ROOT) == normalizedText
+                        }
+                        if (!exists) {
+                            repository.addPersonalMemoryItem(
+                                text = candidate.text,
+                                listType = PersonalMemoryListType.LIKES_DISLIKES,
+                                polarity = if (candidate.kind == PendingMemoryKind.PREFERENCE_LIKE) "like" else "dislike",
+                                source = candidate.source,
+                                language = candidate.language,
+                                ownerPersona = owner
+                            )
+                        }
+                    }
+                    PendingMemoryKind.RECURRING_REQUEST -> {
+                        val currentRecurring = runtimeState.value.recurringRequests
+                        val exists = currentRecurring.any {
+                            it.text.trim().lowercase(Locale.ROOT) == normalizedText
+                        }
+                        if (!exists) {
+                            val updated = currentRecurring + RecurringRequestItem(
+                                text = candidate.text,
+                                scheduleHint = candidate.scheduleHint,
+                                source = candidate.source,
+                                language = candidate.language,
+                                ownerPersona = owner
+                            )
+                            val snapshot = MemoryJsonSnapshot(
+                                notes = repository.getAllNotesSnapshot(),
+                                personalItems = repository.getAllPersonalMemorySnapshot(),
+                                recurringRequests = updated
+                            )
+                            memoryFileStore.saveAtomic(snapshot)
+                            runtimeState.update {
+                                it.copy(
+                                    recurringRequests = updated,
+                                    memoryJsonCount = snapshot.totalCount
+                                )
+                            }
+                        }
+                    }
+                    PendingMemoryKind.NOTE -> {
+                        val existing = repository.getAllNotesSnapshot()
+                        val exists = existing.any {
+                            it.content.trim().lowercase(Locale.ROOT) == normalizedText
+                        }
+                        if (!exists) {
+                            repository.addNote(
+                                content = candidate.text,
+                                source = "auto_${candidate.source}",
+                                ownerPersona = owner
+                            )
+                        }
+                    }
+                }
+                // Intentionally silent: NO toast, NO banner, NO spoken confirmation.
+            } catch (_: Exception) {
             }
         }
     }

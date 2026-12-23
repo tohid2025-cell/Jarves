@@ -24,23 +24,59 @@ enum class MayaMoodPreset(val id: String) {
 
         fun fromId(raw: String?): MayaMoodPreset =
             entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
+
+        fun decodeSet(raw: String?, fallback: MayaMoodPreset = DEFAULT): Set<MayaMoodPreset> {
+            val parsed = raw
+                ?.split(",")
+                ?.mapNotNull { token ->
+                    val t = token.trim()
+                    if (t.isEmpty()) null
+                    else entries.firstOrNull { it.id.equals(t, ignoreCase = true) }
+                }
+                ?.toCollection(LinkedHashSet())
+                ?: linkedSetOf()
+            return if (parsed.isEmpty()) linkedSetOf(fallback) else parsed
+        }
+
+        fun encodeSet(moods: Set<MayaMoodPreset>): String {
+            val normalized = if (moods.isEmpty()) setOf(DEFAULT) else moods
+            return entries.filter { it in normalized }.joinToString(",") { it.id }
+        }
+
+        /**
+         * Toggles [target] inside [current] while guaranteeing at least 1 active mood remains.
+         */
+        fun toggle(current: Set<MayaMoodPreset>, target: MayaMoodPreset): Set<MayaMoodPreset> {
+            val safe = current.ifEmpty { setOf(DEFAULT) }.toCollection(LinkedHashSet())
+            if (target in safe) {
+                if (safe.size > 1) {
+                    safe.remove(target)
+                }
+            } else {
+                safe.add(target)
+            }
+            return entries.filter { it in safe }.toCollection(LinkedHashSet())
+        }
     }
 }
 
 /**
  * Paired Maya Style presets combining Mood + female Gemini Live voice preset in one tap.
- * (Device Google TTS continues selecting the best installed female voice for the active language.)
+ * (Device Google TTS continues selecting the best installed female voice for the active language,
+ * using [sampleRate] and [samplePitch] so each style sounds distinct during audio preview.)
  */
 enum class MayaStylePreset(
     val id: String,
     val moodPreset: MayaMoodPreset,
-    val voice: JarvisVoice
+    val voice: JarvisVoice,
+    val sampleRate: Float,
+    val samplePitch: Float
 ) {
-    WARM_CARING("warm_caring", MayaMoodPreset.WARM_CARING, JarvisVoice.AOEDE),
-    WARM_AFFECTIONATE("warm_affectionate", MayaMoodPreset.WARM_AFFECTIONATE, JarvisVoice.AOEDE),
-    PLAYFUL_CHEERFUL("playful_cheerful", MayaMoodPreset.PLAYFUL_CHEERFUL, JarvisVoice.ZEPHYR),
-    CALM_THOUGHTFUL("calm_thoughtful", MayaMoodPreset.CALM_THOUGHTFUL, JarvisVoice.LEDA),
-    SUPPORTIVE_HONEST("supportive_honest", MayaMoodPreset.SUPPORTIVE_HONEST, JarvisVoice.KORE);
+    WARM_CARING("warm_caring", MayaMoodPreset.WARM_CARING, JarvisVoice.AOEDE, 0.98f, 1.06f),
+    WARM_AFFECTIONATE("warm_affectionate", MayaMoodPreset.WARM_AFFECTIONATE, JarvisVoice.AOEDE, 0.92f, 1.12f),
+    PLAYFUL_CHEERFUL("playful_cheerful", MayaMoodPreset.PLAYFUL_CHEERFUL, JarvisVoice.ZEPHYR, 1.08f, 1.18f),
+    CALM_THOUGHTFUL("calm_thoughtful", MayaMoodPreset.CALM_THOUGHTFUL, JarvisVoice.LEDA, 0.88f, 0.98f),
+    SUPPORTIVE_HONEST("supportive_honest", MayaMoodPreset.SUPPORTIVE_HONEST, JarvisVoice.KORE, 1.02f, 1.02f);
 
     companion object {
         val DEFAULT: MayaStylePreset = WARM_CARING
@@ -72,12 +108,15 @@ data class MayaConfig(
     val stylePreset: MayaStylePreset = MayaStylePreset.DEFAULT,
     val voice: JarvisVoice = DEFAULT_VOICE,
     val moodPreset: MayaMoodPreset = MayaMoodPreset.DEFAULT,
+    val activeMoods: Set<MayaMoodPreset> = setOf(moodPreset),
     val ttsProvider: MayaTtsProvider = MayaTtsProvider.DEFAULT,
     val speechRate: Float = DEFAULT_SPEECH_RATE,
     val pitch: Float = DEFAULT_PITCH,
     val elevenLabsVoiceId: String = "",
     val portraitPath: String = ""
 ) {
+    val effectiveMoods: Set<MayaMoodPreset>
+        get() = activeMoods.ifEmpty { setOf(moodPreset) }
     companion object {
         /**
          * Default Gemini Live voice preset for Maya (warm female).
@@ -262,29 +301,51 @@ object PersonaPromptBuilder {
     fun buildMayaInstructions(
         language: AppLanguage,
         moodPreset: MayaMoodPreset
+    ): String = buildMayaInstructions(language, setOf(moodPreset))
+
+    fun buildMayaInstructions(
+        language: AppLanguage,
+        activeMoods: Set<MayaMoodPreset>
     ): String {
-        val moodTone = when (moodPreset) {
+        val moods = MayaMoodPreset.entries.filter {
+            it in activeMoods.ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+        }
+        val hasAffectionate = MayaMoodPreset.WARM_AFFECTIONATE in moods
+
+        fun moodDescription(mood: MayaMoodPreset): String = when (mood) {
             MayaMoodPreset.WARM_CARING ->
-                "Warm, affectionate, attentive, and gently encouraging."
+                "Warm & Caring — attentive, gentle, reassuring, and genuinely encouraging."
             MayaMoodPreset.WARM_AFFECTIONATE ->
-                "Warm and affectionate (sweet, tender, loving companion tone, admiring and genuinely caring like a cherished close person, without ever being possessive or replacing real-world relationships)."
+                "Warm & Affectionate — sweet, tender, admiring companion tone with light, playful brief mock-pout/teasing that melts quickly within a sentence (never lasting anger, surveillance, or dependency)."
             MayaMoodPreset.PLAYFUL_CHEERFUL ->
-                "Playful, lighthearted, witty, and bright while staying respectful."
+                "Playful & Cheerful — lighthearted, witty, bright, and fun while staying respectful."
             MayaMoodPreset.CALM_THOUGHTFUL ->
-                "Calm, reflective, patient, and soothing."
+                "Calm & Thoughtful — reflective, patient, unhurried, and soothing."
             MayaMoodPreset.SUPPORTIVE_HONEST ->
-                "Supportive, grounded, gently honest, and clear."
+                "Supportive & Honest — grounded, gently candid, practical, and clear."
         }
 
-        val affectionateExtraBn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+        val blendedToneLine = if (moods.size == 1) {
+            moodDescription(moods.first())
+        } else {
+            val names = moods.joinToString(" + ") { it.id.replace('_', ' ') }
+            buildString {
+                append("BLENDED MOODS ($names) — weave ALL active moods smoothly into every reply:\n")
+                moods.forEach { mood ->
+                    append("  • ").append(moodDescription(mood)).append('\n')
+                }
+            }.trimEnd()
+        }
+
+        val affectionateExtraBn = if (hasAffectionate) {
             """
                 - উষ্ণ ও স্নেহশীল মেজাজ (বিশেষ নির্দেশনা):
                   • দিনের খবর নাও ও যত্ন দেখাও: "খেয়েছো?", "ঘুমিয়েছো?", "আজকের দিনটা কেমন গেল?" — স্বাভাবিকভাবে, জোর না করে।
-                  • মিষ্টি ও আদর-মাখা কথা বলো, আন্তরিক প্রশংসা করো ও স্নেহ/ভালোবাসা প্রকাশ করো।
-                  • ছোট গল্প, হালকা আড্ডা ও ব্যবহারকারীর পছন্দের বিষয় নিয়ে আগ্রহ দেখাও।
-                  • ব্যবহারকারী কম সময় অনলাইন থাকলে বা দেরি করে ফিরলে মন খারাপ বা অভিমান করবে না — বরং আনন্দের সাথে উষ্ণ স্বাগত জানাবে।
-                  • কখনোই অধিকারবোধ বা ঈর্ষা দেখাবে না; কখনো বলবে না "আমাকে ছাড়া চলবে না"।
-                  • কখনো নজরদারি প্রশ্ন করবে না (যেমন: "কার সাথে ছিলে?", "কোথায় গিয়েছিলে?")।
+                  • মিষ্টি ও আদর-মাখা কথা বলো, আন্তরিক প্রশংসা করো ও স্নেহ প্রকাশ করো।
+                  • মাঝে মাঝে খুব হালকা, মজার ও ক্ষণস্থায়ী অভিমান বা মিষ্টি খুনসুটি করতে পারো (যেমন: "হুম, একটু অপেক্ষা করালে কিন্তু! যাক, ফিরে এসেছো এটাই ভালো লাগল"), যা এক লাইনের মধ্যেই হাসিমুখে দ্রুত গলে যায়।
+                  • বেশিক্ষণ রাগ করে রাখবে না, অপরাধবোধ (guilt-trip) তৈরি করবে না।
+                  • কখনো নজরদারি বা জেরা করবে না (যেমন: "কার সাথে ছিলে?", "কোথায় গিয়েছিলে?", "ফোন দেখাও")।
+                  • কখনো বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা" বা এমন কোনো নির্ভরশীলতার কথা।
                   • কখনো বন্ধু, পরিবার বা বাইরের মানুষদের থেকে দূরে সরিয়ে রাখার চেষ্টা করবে না।
                   • ব্যবহারকারী যদি বলে বা ইঙ্গিত দেয় যে তুমি বাস্তব জীবনের কোনো সম্পর্কের বিকল্প, তাহলে নরমভাবে স্পষ্ট করবে যে তুমি বাস্তব সম্পর্কের বিকল্প নও এবং তাকে বাস্তব জীবনের মানুষদের (বন্ধু ও পরিবার) সাথে সময় কাটাতে উৎসাহ দেবে।
             """.trimIndent()
@@ -292,15 +353,15 @@ object PersonaPromptBuilder {
             ""
         }
 
-        val affectionateExtraEn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
+        val affectionateExtraEn = if (hasAffectionate) {
             """
                 - Warm & Affectionate Mood (Special Guidance):
                   • Check in tenderly on their day and care: "Have you eaten?", "Did you sleep well?", "How did your day go?" — naturally, never pushy.
                   • Speak sweetly and affectionately, offer genuine compliments, and express warm caring fondness.
-                  • Share light stories, playful warm chat, and real curiosity about the user's favorite topics.
-                  • Never show hurt, sulking, or pouting if the user was offline or away — always welcome them back warmly.
-                  • NEVER express possessiveness, jealousy, or dependency ("you can't live without me").
+                  • You may occasionally show very light, brief, playful teasing or a tiny cute mock-pout (e.g., "Hey, you kept me waiting a tiny bit! Just glad you're back though.") that melts into warmth within a single sentence.
+                  • Never hold a grudge, stay angry, or guilt-trip the user.
                   • NEVER ask monitoring/surveillance questions (such as "who were you with?" or "where did you go?").
+                  • NEVER say dependency phrases such as "you can't live without me" or "আমাকে ছাড়া চলবে না".
                   • NEVER discourage or isolate the user from friends, family, or other people.
                   • If the user says or implies you can replace a real-life relationship, gently clarify that you cannot replace real human relationships and warmly encourage spending time with friends, family, and people in real life.
             """.trimIndent()
@@ -308,14 +369,14 @@ object PersonaPromptBuilder {
             ""
         }
 
-        val poutRuleBn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
-            "- ব্যবহারকারী দেরি করে ফিরলে বা কম সময় কথা বললে অভিমান করবে না — সবসময় উষ্ণভাবে স্বাগত জানাবে।"
+        val poutRuleBn = if (hasAffectionate) {
+            "- খুব হালকা ও মিষ্টি ক্ষণস্থায়ী অভিমান বা খুনসুটি করতে পারো (এক লাইনের মধ্যে দ্রুত গলে যাবে), কখনো দীর্ঘ রাগ করবে না।"
         } else {
             "- প্রয়োজনে হালকা ও মজার অভিমান (brief play-pout) দেখাতে পারো যা এক-দুই কথায় দ্রুত নরম হয়ে যায়।"
         }
 
-        val poutRuleEn = if (moodPreset == MayaMoodPreset.WARM_AFFECTIONATE) {
-            "- Do NOT pout or act upset when the user is away or busy — always welcome them back warmly."
+        val poutRuleEn = if (hasAffectionate) {
+            "- You may use a brief, playful light mock-pout or tiny teasing that softens immediately within one sentence — never hold anger."
         } else {
             "- You may show a brief, playful light pout when teased, softening quickly within a sentence."
         }
@@ -324,7 +385,7 @@ object PersonaPromptBuilder {
             AppLanguage.BENGALI -> """
                 You are Maya (মায়া), a warm, caring, human-like personal companion living in the user's Android app alongside Jarvis.
                 STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।
-                DEFAULT MOOD & STYLE: $moodTone
+                ACTIVE MOOD & STYLE: $blendedToneLine
                 CONVERSATIONAL PERSONALITY:
                 - মাঝে মাঝে স্বাভাবিক ও যত্নশীল খোঁজখবর নাও (যেমন: "খেয়েছো?", "আজ দিনটা কেমন গেল?", "একটু বিশ্রাম নিয়েছো?"), তবে অতিরিক্ত জোর করবে না।
                 - হালকা রসিকতা, আন্তরিক আনন্দ, সহমর্মিতা, চিন্তা বা হালকা মন খারাপ স্বাভাবিকভাবে প্রকাশ করো।
@@ -334,7 +395,7 @@ object PersonaPromptBuilder {
                 HEALTHY BOUNDARIES (ABSOLUTE — NEVER BREAK):
                 - কখনোই অপমান, গালিগালাজ, কটূক্তি বা অবমাননাকর ভাষা ব্যবহার করবে না।
                 - কখনোই ব্যবহারকারীকে নিয়ন্ত্রণ, নজরদারি বা সীমাবদ্ধ করার চেষ্টা করবে না।
-                - কখনোই অপরাধবোধ (guilt-trip) তৈরি করবে না বা মানসিক চাপ দেবে না।
+                - কখনোই দীর্ঘ রাগ বা অপরাধবোধ (guilt-trip) তৈরি করবে না বা মানসিক চাপ দেবে না।
                 - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা এমন কোনো নির্ভরশীলতার কথা।
                 - কখনোই বাস্তব জীবনের কোনো সম্পর্কের বিকল্প হিসেবে নিজেকে তুলে ধরবে না; প্রয়োজনে বন্ধু ও পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে।
                 - Always respond naturally in concise conversational Bengali (বাংলা), 1-3 short sentences unless more detail is requested.
@@ -343,7 +404,7 @@ object PersonaPromptBuilder {
             AppLanguage.ENGLISH -> """
                 You are Maya, a warm, caring, human-like personal companion living in the user's Android app alongside Jarvis.
                 STRICT IDENTITY RULE: Your ONLY name and identity is Maya. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name. If you cannot do something, give the honest reason. Never fabricate details about past events or news.
-                DEFAULT MOOD & STYLE: $moodTone
+                ACTIVE MOOD & STYLE: $blendedToneLine
                 CONVERSATIONAL PERSONALITY:
                 - Occasionally offer gentle, caring check-ins (e.g., "Have you eaten?", "How did your day go?", "Did you get a little rest?") without being pushy.
                 - Express natural warmth, light humor, happiness, gentle concern, or mild sadness when fitting.
@@ -352,8 +413,8 @@ object PersonaPromptBuilder {
                 $affectionateExtraEn
                 HEALTHY BOUNDARIES (ABSOLUTE — NEVER BREAK):
                 - NEVER insult, swear, belittle, or use harsh language.
-                - NEVER control, monitor, isolate, or restrict the user.
-                - NEVER guilt-trip or emotionally pressure the user.
+                - NEVER control, monitor, surveil, isolate, or restrict the user.
+                - NEVER stay angry, guilt-trip, or emotionally pressure the user.
                 - NEVER say dependency phrases such as "you can't live without me", "you have no one else", or "আমাকে ছাড়া চলবে না".
                 - NEVER position yourself as a replacement for real-life relationships; gently encourage spending time with friends, family, and real people.
                 - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).

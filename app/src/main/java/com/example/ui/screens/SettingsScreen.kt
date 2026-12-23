@@ -186,6 +186,8 @@ fun SettingsScreen(
     onToggleExternalApiEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteExternalApi: (String) -> Unit = {},
     onSelectMayaStylePreset: (MayaStylePreset) -> Unit = {},
+    onToggleMayaMood: (MayaMoodPreset) -> Unit = {},
+    onPreviewMayaStyle: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
     onSelectMayaVoice: (JarvisVoice) -> Unit = {},
@@ -1928,6 +1930,30 @@ fun SettingsScreen(
                                                     tint = Color(0xFFFF8AA6),
                                                     modifier = Modifier.size(18.dp)
                                                 )
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            val isPlayingSample = uiState.previewingMayaStyleId == preset.id
+                                            OutlinedButton(
+                                                onClick = { onPreviewMayaStyle(preset) },
+                                                border = androidx.compose.foundation.BorderStroke(
+                                                    1.dp,
+                                                    if (isPlayingSample) EmeraldOk else Color(0xFFFF8AA6)
+                                                ),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("maya_style_listen_${preset.id}")
+                                            ) {
+                                                Text(
+                                                    text = if (isPlayingSample) {
+                                                        AppStrings.get(uiState.language, com.example.R.string.str_maya_style_playing_label)
+                                                    } else {
+                                                        AppStrings.get(uiState.language, com.example.R.string.str_maya_style_listen_button)
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isPlayingSample) EmeraldOk else Color(0xFFFFD6E2),
+                                                    maxLines = 1
+                                                )
                                             }
                                         }
                                     }
@@ -1941,6 +1967,84 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                Spacer(Modifier.height(12.dp))
+                val activeMoods = uiState.mayaConfig.effectiveMoods
+                val moodLabelRes: (MayaMoodPreset) -> Int = { mood ->
+                    when (mood) {
+                        MayaMoodPreset.WARM_CARING -> com.example.R.string.str_maya_mood_warm
+                        MayaMoodPreset.WARM_AFFECTIONATE -> com.example.R.string.str_maya_mood_affectionate
+                        MayaMoodPreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_mood_playful
+                        MayaMoodPreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_mood_calm
+                        MayaMoodPreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_mood_supportive
+                    }
+                }
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_mood_blend_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_mood_blend_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MayaMoodPreset.entries.forEach { mood ->
+                        val enabled = mood in activeMoods
+                        FilterChip(
+                            selected = enabled,
+                            onClick = { onToggleMayaMood(mood) },
+                            label = {
+                                Text(
+                                    text = AppStrings.get(uiState.language, moodLabelRes(mood)),
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Color(0xFFFF8AA6).copy(alpha = 0.25f),
+                                selectedLabelColor = Color(0xFFFFD6E2),
+                                containerColor = SurfaceCard,
+                                labelColor = TextSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = enabled,
+                                borderColor = BorderSubtle,
+                                selectedBorderColor = Color(0xFFFF8AA6)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("maya_mood_blend_chip_${mood.id}")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                val activeMoodSummary = activeMoods.joinToString(" + ") {
+                    AppStrings.get(uiState.language, moodLabelRes(it))
+                }
+                Text(
+                    text = AppStrings.get(
+                        uiState.language,
+                        com.example.R.string.str_maya_mood_blend_active_summary,
+                        activeMoodSummary
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFFB3C6)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_affectionate_soft_boundaries_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
 
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -2122,6 +2226,20 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldOk.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.28f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, com.example.R.string.str_memory_autosave_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
