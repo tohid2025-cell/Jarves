@@ -769,6 +769,24 @@ class LiveVoiceController(
         }
 
         audioRecord = recorder
+        MicOwnershipManager.registerActiveHandle(
+            ownerId = MIC_OWNER_ID,
+            closeAudioRecord = {
+                val r = audioRecord
+                audioRecord = null
+                if (r != null) {
+                    try {
+                        if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        r.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+            threadProvider = { recordThread }
+        )
         try {
             recorder.startRecording()
         } catch (e: Exception) {
@@ -1487,13 +1505,13 @@ class LiveVoiceController(
                 }
             }
 
-            // 2. Join audio worker threads BEFORE releasing native AudioRecord/AudioTrack/AudioEffect handles
-            if (recThread != null && recThread !== Thread.currentThread()) {
-                try {
-                    recThread.join(500)
-                } catch (_: Exception) {
-                }
-            }
+            // 2. Join audio worker threads (bounded 500ms -> interrupt + log on timeout) BEFORE releasing native handles
+            MicOwnershipManager.joinThreadBounded(
+                thread = recThread,
+                ownerId = MIC_OWNER_ID,
+                timeoutMs = MicOwnershipManager.DEFAULT_THREAD_JOIN_TIMEOUT_MS,
+                contextLabel = "LiveVoiceController.cleanupAudio"
+            )
             if (playThread != null && playThread !== Thread.currentThread()) {
                 try {
                     playThread.join(500)
@@ -1520,6 +1538,7 @@ class LiveVoiceController(
             }
             audioRecord = null
             recordThread = null
+            MicOwnershipManager.clearActiveHandle(MIC_OWNER_ID)
 
             synchronized(audioTrackLock) {
                 try {

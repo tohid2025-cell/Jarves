@@ -356,11 +356,32 @@ fun DiagnosticsScreen(
                                     text = AppStrings.get(
                                         lang,
                                         R.string.str_diagnostics_time_label,
-                                        DiagnosticsCodec.formatTimestamp(latest.timestampMillis)
+                                        DiagnosticsCodec.formatTimestamp(maxOf(latest.lastOccurrenceMillis, latest.timestampMillis))
                                     ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary
                                 )
+                            }
+                            if (latest.repeatCount > 1) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = AmberWarn.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f)),
+                                    modifier = Modifier.testTag("diagnostics_repeat_count_badge")
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(
+                                            lang,
+                                            R.string.str_diagnostics_repeat_count_label,
+                                            latest.repeatCount,
+                                            DiagnosticsCodec.formatTimestamp(latest.lastOccurrenceMillis)
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AmberWarn,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = AppStrings.get(
@@ -474,7 +495,16 @@ fun DiagnosticsScreen(
                                             )
                                         }
                                         Text(
-                                            text = DiagnosticsCodec.formatTimestamp(item.timestampMillis),
+                                            text = if (item.repeatCount > 1) {
+                                                AppStrings.get(
+                                                    lang,
+                                                    R.string.str_diagnostics_exit_time_repeated,
+                                                    DiagnosticsCodec.formatTimestamp(item.timestampMillis),
+                                                    item.repeatCount
+                                                )
+                                            } else {
+                                                DiagnosticsCodec.formatTimestamp(item.timestampMillis)
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )

@@ -613,4 +613,9 @@
     <string name="str_tts_dismiss_button">Dismiss</string>
     <string name="str_tts_settings_unavailable_toast">Could not open Android TTS Settings on this device.</string>
     <string name="str_tts_elevenlabs_selected_toast">Switched Maya TTS to ElevenLabs — enter your API key and Voice ID in Settings.</string>
+
+    <!-- v2.27 ANR Fix & Mic Ownership Recovery -->
+    <string name="str_mic_busy_try_again">Microphone is busy right now, please try again shortly.</string>
+    <string name="str_diagnostics_repeat_count_label">Repeated %1$d× (last: %2$s)</string>
+    <string name="str_diagnostics_exit_time_repeated">%1$s • Repeated %2$d×</string>
 </resources>

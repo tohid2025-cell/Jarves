@@ -383,6 +383,98 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(bn, R.string.str_memory_autosave_note).contains("memory.json")
         )
     }
+
+    @Test
+    fun `v227 anr fix releaseAsync does not block under lock contention and marks owner stale`() {
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            val recorder = com.example.voice.verification.EnrollmentRecorder()
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val exit = java.util.concurrent.CountDownLatch(1)
+            val holder = Thread({
+                mgr.runWhileHoldingLockForTest {
+                    entered.countDown()
+                    exit.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }, "TestContendMainExit").apply { start() }
+            org.junit.Assert.assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+
+            val startNs = System.nanoTime()
+            recorder.releaseAsync()
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            org.junit.Assert.assertTrue("releaseAsync must return immediately, took ${elapsedMs}ms", elapsedMs < 150L)
+
+            // Wait briefly for the background executor to attempt tryLock(250ms) and mark stale
+            val deadline = System.currentTimeMillis() + 900L
+            while (!mgr.isStale(com.example.voice.verification.EnrollmentRecorder.OWNER_ID) &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(25L)
+            }
+            org.junit.Assert.assertTrue(
+                "contended enrollment release must mark owner stale",
+                mgr.isStale(com.example.voice.verification.EnrollmentRecorder.OWNER_ID)
+            )
+            exit.countDown()
+            holder.join(1000L)
+        } finally {
+            mgr.resetForTests()
+        }
+    }
+
+    @Test
+    fun `v227 anr fix diagnostics store dedupes ANR and bilingual strings match`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals(
+            "মাইক এখন ব্যস্ত, একটু পরে আবার চেষ্টা করুন",
+            com.example.i18n.AppStrings.get(bn, R.string.str_mic_busy_try_again)
+        )
+        assertEquals(
+            "Microphone is busy right now, please try again shortly.",
+            com.example.i18n.AppStrings.get(en, R.string.str_mic_busy_try_again)
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_diagnostics_repeat_count_label, 4, "2026-12-23 10:00:00")
+                .contains("4")
+        )
+        val bnRepeat = com.example.i18n.AppStrings.get(bn, R.string.str_diagnostics_repeat_count_label, 4, "2026-12-23 10:00:00")
+        org.junit.Assert.assertTrue(
+            "Expected Bangla repeat label with count, got: $bnRepeat",
+            bnRepeat.contains("বার হয়েছে") && (bnRepeat.contains("4") || bnRepeat.contains("৪"))
+        )
+        val bnExitRepeat = com.example.i18n.AppStrings.get(bn, R.string.str_diagnostics_exit_time_repeated, "2026-12-23 10:00:00", 3)
+        org.junit.Assert.assertTrue(
+            "Expected Bangla exit repeat label with count, got: $bnExitRepeat",
+            bnExitRepeat.contains("বার") && (bnExitRepeat.contains("3") || bnExitRepeat.contains("৩"))
+        )
+
+        val store = com.example.diagnostics.DiagnosticsStore(context)
+        store.clearEvents()
+        val e1 = com.example.diagnostics.DiagnosticEvent(
+            type = com.example.diagnostics.DiagnosticEventType.ANR,
+            timestampMillis = 10_000L,
+            lastOccurrenceMillis = 10_000L,
+            threadName = "main",
+            activeFeature = "VoiceEnrollment",
+            topFrame = "MicOwnershipManager.release(MicOwnershipManager.kt:61)",
+            summary = "Blocked >5s @ MicOwnershipManager.release(MicOwnershipManager.kt:61)",
+            stackTrace = "at MicOwnershipManager.release(MicOwnershipManager.kt:61)"
+        )
+        val e2 = e1.copy(id = "e2", timestampMillis = 20_000L, lastOccurrenceMillis = 20_000L)
+        org.junit.Assert.assertTrue(store.appendEventSync(e1))
+        org.junit.Assert.assertTrue(store.appendEventSync(e2))
+
+        val loaded = store.loadEvents()
+        assertEquals(1, loaded.size)
+        assertEquals(2, loaded.first().repeatCount)
+        assertEquals(20_000L, loaded.first().lastOccurrenceMillis)
+        store.clearEvents()
+    }
 }
 
 

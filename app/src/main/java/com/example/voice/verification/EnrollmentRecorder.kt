@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import com.example.voice.MicOwnershipManager
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -48,6 +49,9 @@ class EnrollmentRecorder {
     private val pcmStream = ByteArrayOutputStream()
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val releaseExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "EnrollmentMicRelease").apply { isDaemon = true }
+    }
 
     @Volatile
     private var lastError: String? = null
@@ -56,7 +60,7 @@ class EnrollmentRecorder {
 
     init {
         MicOwnershipManager.registerReleaser(OWNER_ID) {
-            stopRecordingInternal()
+            stopRecordingInternal(keepOwnership = true)
         }
     }
 
@@ -152,6 +156,7 @@ class EnrollmentRecorder {
             pcmStream.reset()
             audioRecord = initialRec
         }
+        registerCurrentMicHandle()
 
         isRecordingFlag.set(true)
         recordThread = thread(start = true, name = "VoiceEnrollmentRecord") {
@@ -214,6 +219,7 @@ class EnrollmentRecorder {
                             synchronized(lock) {
                                 audioRecord = fallbackRec
                             }
+                            registerCurrentMicHandle()
                             currentRec = fallbackRec
                             silentZeroReads = 0
                             continue
@@ -402,30 +408,63 @@ class EnrollmentRecorder {
         return res.samples
     }
 
+    private fun registerCurrentMicHandle() {
+        MicOwnershipManager.registerActiveHandle(
+            ownerId = OWNER_ID,
+            closeAudioRecord = {
+                val rec = synchronized(lock) {
+                    val r = audioRecord
+                    audioRecord = null
+                    r
+                }
+                if (rec != null) {
+                    try {
+                        if (rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            rec.stop()
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        rec.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+            threadProvider = { recordThread }
+        )
+    }
+
     private fun stopRecordingInternal(keepOwnership: Boolean = false): ByteArray {
         isRecordingFlag.set(false)
-        val rec = synchronized(lock) {
-            val r = audioRecord
+        val rec: AudioRecord?
+        val t: Thread?
+        synchronized(lock) {
+            rec = audioRecord
             audioRecord = null
-            r
+            t = recordThread
+            recordThread = null
         }
-        val t = recordThread
-        recordThread = null
 
         try {
             if (rec != null && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 rec.stop()
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         try {
-            t?.join(450)
-        } catch (_: Exception) {
+            MicOwnershipManager.joinThreadBounded(
+                thread = t,
+                ownerId = OWNER_ID,
+                timeoutMs = MicOwnershipManager.DEFAULT_THREAD_JOIN_TIMEOUT_MS,
+                contextLabel = "EnrollmentRecorder.stop"
+            )
+        } catch (_: Throwable) {
         }
         try {
             rec?.release()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
+        MicOwnershipManager.clearActiveHandle(OWNER_ID)
         if (!keepOwnership) {
             MicOwnershipManager.release(OWNER_ID)
         }
@@ -437,12 +476,36 @@ class EnrollmentRecorder {
         }
     }
 
+    /**
+     * Non-blocking teardown safe to call from `onDispose` on the Main thread.
+     * Repeated/concurrent calls are idempotent and never throw.
+     */
+    fun releaseAsync() {
+        isRecordingFlag.set(false)
+        try {
+            releaseExecutor.execute {
+                try {
+                    stopRecordingInternal()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+            // Executor unavailable; fail safely without blocking Main thread.
+        }
+    }
+
+    /**
+     * Synchronous, idempotent release for background callers and tests.
+     */
     fun release() {
-        stopRecordingInternal()
+        try {
+            stopRecordingInternal()
+        } catch (_: Throwable) {
+        }
     }
 
     companion object {
-        private const val OWNER_ID = "enrollment"
+        const val OWNER_ID = "enrollment"
         const val MAX_SPEECH_DURATION_MS = 10_000L
         const val AUTO_STOP_SILENCE_MS = 1_500L
         const val MIN_CLEAR_SPEECH_MS = 3_000L

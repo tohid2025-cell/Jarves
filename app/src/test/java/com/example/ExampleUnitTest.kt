@@ -1287,6 +1287,278 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun v227AnrFixNonBlockingReleaseMarksStaleAndLogsHolder() {
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            val captured = mutableListOf<Triple<com.example.voice.MicDiagnosticKind, String, String>>()
+            mgr.diagnosticLogger = { kind, ownerId, detail, stack ->
+                synchronized(captured) { captured.add(Triple(kind, "$ownerId:$detail", stack)) }
+            }
+
+            val holderEntered = java.util.concurrent.CountDownLatch(1)
+            val allowHolderExit = java.util.concurrent.CountDownLatch(1)
+            val holder = Thread({
+                mgr.runWhileHoldingLockForTest {
+                    holderEntered.countDown()
+                    allowHolderExit.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }, "LockHolderTestThread")
+            holder.start()
+            assertTrue(holderEntered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+
+            val startNs = System.nanoTime()
+            val released = mgr.release("enrollment", timeoutMs = 80L)
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+            assertFalse("release must fail fast when lock is contended", released)
+            assertTrue("release blocked too long: ${elapsedMs}ms", elapsedMs < 400L)
+            assertTrue("contended owner must be marked stale", mgr.isStale("enrollment"))
+
+            val log = synchronized(captured) { captured.firstOrNull() }
+            org.junit.Assert.assertNotNull("contention must emit diagnostic log", log)
+            assertEquals(com.example.voice.MicDiagnosticKind.LOCK_CONTENTION, log!!.first)
+            assertTrue("log must include holder thread name", log.second.contains("LockHolderTestThread"))
+            assertTrue("log must include holder stack trace", log.third.isNotBlank())
+
+            allowHolderExit.countDown()
+            holder.join(1000L)
+        } finally {
+            mgr.resetForTests()
+        }
+    }
+
+    @Test
+    fun v227AnrFixSingleOpenAudioRecordAcrossStaleForceRelease() {
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            val openCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val maxConcurrentOpen = java.util.concurrent.atomic.AtomicInteger(0)
+            val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+            fun recordOpen(label: String) {
+                val now = openCount.incrementAndGet()
+                maxConcurrentOpen.updateAndGet { prev -> maxOf(prev, now) }
+                events.add("open:$label")
+            }
+
+            fun recordClose(label: String) {
+                openCount.updateAndGet { prev -> (prev - 1).coerceAtLeast(0) }
+                events.add("close:$label")
+            }
+
+            // Owner 1 ("enrollment") acquires and opens AudioRecord #1 + live recording thread #1
+            assertTrue(mgr.acquireExclusive("enrollment", settleDelayMs = 0L))
+            val rec1Closed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val rec1Running = java.util.concurrent.atomic.AtomicBoolean(true)
+            recordOpen("enrollment")
+            val thread1 = Thread({
+                try {
+                    while (rec1Running.get()) {
+                        Thread.sleep(15L)
+                    }
+                } catch (_: InterruptedException) {
+                }
+            }, "FakeEnrollmentRecThread").apply { start() }
+
+            mgr.registerActiveHandle(
+                ownerId = "enrollment",
+                closeAudioRecord = {
+                    if (rec1Closed.compareAndSet(false, true)) {
+                        rec1Running.set(false)
+                        recordClose("enrollment")
+                    }
+                },
+                threadProvider = { thread1 }
+            )
+
+            // Simulate lock contention so release("enrollment") marks it stale
+            val holderEntered = java.util.concurrent.CountDownLatch(1)
+            val holderRelease = java.util.concurrent.CountDownLatch(1)
+            val holder = Thread({
+                mgr.runWhileHoldingLockForTest {
+                    holderEntered.countDown()
+                    holderRelease.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }, "ContendingThread").apply { start() }
+            assertTrue(holderEntered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(mgr.release("enrollment", timeoutMs = 40L))
+            assertTrue(mgr.isStale("enrollment"))
+            holderRelease.countDown()
+            holder.join(1000L)
+
+            // Owner 2 ("wake_word") acquires next -> MUST force-close stale AudioRecord #1 & thread #1 first
+            assertTrue(mgr.acquireExclusive("wake_word", settleDelayMs = 0L))
+            assertTrue("stale AudioRecord must be closed before new owner opens", rec1Closed.get())
+            assertFalse("stale recording thread must be stopped before new owner opens", thread1.isAlive)
+            assertFalse("stale flag must be cleared", mgr.isStale("enrollment"))
+
+            // Now owner 2 safely opens AudioRecord #2
+            recordOpen("wake_word")
+            assertEquals("wake_word", mgr.activeOwner())
+            assertEquals(1, maxConcurrentOpen.get())
+            assertEquals(listOf("open:enrollment", "close:enrollment", "open:wake_word"), events.toList())
+
+            recordClose("wake_word")
+            assertTrue(mgr.release("wake_word"))
+            assertEquals(0, openCount.get())
+        } finally {
+            mgr.resetForTests()
+        }
+    }
+
+    @Test
+    fun v227AnrFixThreadJoinTimeoutInterruptsLogsAndProceeds() {
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            val logs = java.util.Collections.synchronizedList(
+                mutableListOf<Pair<com.example.voice.MicDiagnosticKind, String>>()
+            )
+            mgr.diagnosticLogger = { kind, _, detail, _ -> logs.add(kind to detail) }
+
+            val wasInterrupted = java.util.concurrent.atomic.AtomicBoolean(false)
+            val stuck = Thread({
+                try {
+                    Thread.sleep(10_000L)
+                } catch (_: InterruptedException) {
+                    wasInterrupted.set(true)
+                }
+            }, "StuckRecThread").apply {
+                isDaemon = true
+                start()
+            }
+
+            val startNs = System.nanoTime()
+            val exitedCleanly = mgr.joinThreadBounded(
+                thread = stuck,
+                ownerId = "enrollment",
+                timeoutMs = 500L,
+                contextLabel = "unitTest"
+            )
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+            assertFalse("stuck thread should time out", exitedCleanly)
+            assertTrue("join timeout should bound close to 500ms, was ${elapsedMs}ms", elapsedMs in 450L..1200L)
+            stuck.join(500L)
+            assertTrue("timed-out thread must be interrupted", wasInterrupted.get())
+            assertTrue(logs.any { it.first == com.example.voice.MicDiagnosticKind.THREAD_JOIN_TIMEOUT })
+        } finally {
+            mgr.resetForTests()
+        }
+    }
+
+    @Test
+    fun v227AnrFixStartupCleanupIdempotentReleaseAndMainThreadGuard() {
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            var closed = false
+            mgr.acquireExclusive("enrollment", settleDelayMs = 0L)
+            mgr.registerActiveHandle(
+                ownerId = "enrollment",
+                closeAudioRecord = { closed = true }
+            )
+            mgr.clearStaleOnStartup()
+            assertTrue("startup cleanup must close leftover handle", closed)
+            assertNull(mgr.activeOwner())
+            assertTrue(mgr.staleOwnersSnapshot().isEmpty())
+
+            // Repeated / concurrent release calls must be idempotent and crash-free
+            repeat(5) { assertTrue(mgr.release("enrollment")) }
+            val threads = (1..4).map {
+                Thread {
+                    repeat(5) { mgr.release("enrollment", timeoutMs = 50L) }
+                }.apply { start() }
+            }
+            threads.forEach { it.join(1000L) }
+
+            // Main-thread acquire guard refuses blocking wait when lock is held
+            val warnings = java.util.Collections.synchronizedList(mutableListOf<com.example.voice.MicDiagnosticKind>())
+            mgr.diagnosticLogger = { kind, _, _, _ -> warnings.add(kind) }
+            mgr.mainThreadCheck = { true }
+
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val exit = java.util.concurrent.CountDownLatch(1)
+            val holder = Thread({
+                mgr.runWhileHoldingLockForTest {
+                    entered.countDown()
+                    exit.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }, "BackgroundLockHolder").apply { start() }
+            assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS))
+
+            val mainAcquireResult = mgr.acquireExclusive("wake_word", settleDelayMs = 0L)
+            assertFalse("main-thread acquire must not block when contended", mainAcquireResult)
+            assertTrue(warnings.contains(com.example.voice.MicDiagnosticKind.MAIN_THREAD_ACQUIRE))
+
+            exit.countDown()
+            holder.join(1000L)
+        } finally {
+            mgr.resetForTests()
+        }
+    }
+
+    @Test
+    fun v227AnrFixBreadcrumbRestoreAndAnrDedupe() {
+        // Breadcrumb restore defaults to Settings for unknown / enrollment states
+        assertEquals("Settings", com.example.diagnostics.ActiveFeatureTracker.resolveReturnFeature(""))
+        assertEquals("Settings", com.example.diagnostics.ActiveFeatureTracker.resolveReturnFeature("Startup"))
+        assertEquals("Settings", com.example.diagnostics.ActiveFeatureTracker.resolveReturnFeature("VoiceEnrollment"))
+        assertEquals("Settings", com.example.diagnostics.ActiveFeatureTracker.resolveReturnFeature("VoiceEnrollment:Recording"))
+        assertEquals("Talk:maya:IDLE", com.example.diagnostics.ActiveFeatureTracker.resolveReturnFeature("Talk:maya:IDLE"))
+
+        // ANR dedupe merges same (activeFeature, topFrame) into 1 entry with repeatCount & lastOccurrenceMillis
+        val base = com.example.diagnostics.DiagnosticEvent(
+            id = "anr-1",
+            type = com.example.diagnostics.DiagnosticEventType.ANR,
+            timestampMillis = 1_000L,
+            lastOccurrenceMillis = 1_000L,
+            repeatCount = 1,
+            threadName = "main",
+            activeFeature = "VoiceEnrollment",
+            topFrame = "com.example.voice.MicOwnershipManager.release(MicOwnershipManager.kt:61)",
+            summary = "Main thread unresponsive >5s @ com.example.voice.MicOwnershipManager.release(MicOwnershipManager.kt:61)",
+            stackTrace = "at com.example.voice.MicOwnershipManager.release(MicOwnershipManager.kt:61)"
+        )
+        val repeat2 = base.copy(id = "anr-2", timestampMillis = 11_000L, lastOccurrenceMillis = 11_000L)
+        val repeat3 = base.copy(id = "anr-3", timestampMillis = 21_000L, lastOccurrenceMillis = 21_000L)
+        val differentFrame = base.copy(
+            id = "anr-other",
+            timestampMillis = 25_000L,
+            lastOccurrenceMillis = 25_000L,
+            topFrame = "android.os.MessageQueue.nativePollOnce(Native Method)",
+            summary = "Main thread unresponsive >5s @ android.os.MessageQueue.nativePollOnce(Native Method)"
+        )
+
+        var list = emptyList<com.example.diagnostics.DiagnosticEvent>()
+        list = com.example.diagnostics.DiagnosticsCodec.dedupeAndMergeEvent(list, base)
+        list = com.example.diagnostics.DiagnosticsCodec.dedupeAndMergeEvent(list, repeat2)
+        list = com.example.diagnostics.DiagnosticsCodec.dedupeAndMergeEvent(list, repeat3)
+        assertEquals(1, list.size)
+        assertEquals(3, list.first().repeatCount)
+        assertEquals(1_000L, list.first().timestampMillis)
+        assertEquals(21_000L, list.first().lastOccurrenceMillis)
+
+        list = com.example.diagnostics.DiagnosticsCodec.dedupeAndMergeEvent(list, differentFrame)
+        assertEquals(2, list.size)
+
+        // Report format retains repeatCount and lastOccurrenceMillis (JSON round-trip is verified in ExampleRobolectricTest)
+        val merged = list.first { it.id == "anr-1" }
+        val report = com.example.diagnostics.DiagnosticsCodec.formatShareableReport(
+            appVersionName = "2.27",
+            appVersionCode = 38,
+            deviceLabel = "Pixel",
+            androidRelease = "Android 15",
+            events = listOf(merged),
+            exitHistory = emptyList()
+        )
+        assertTrue(report.contains("Repeat Count: 3x"))
+        assertTrue(report.contains("Last Seen:"))
+    }
 }
 
 

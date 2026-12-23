@@ -613,4 +613,9 @@
     <string name="str_tts_dismiss_button">বন্ধ</string>
     <string name="str_tts_settings_unavailable_toast">এই ডিভাইসে Android TTS সেটিংস খোলা যায়নি।</string>
     <string name="str_tts_elevenlabs_selected_toast">মায়ার TTS ElevenLabs-এ বদলানো হয়েছে — সেটিংসে API Key ও Voice ID দিন।</string>
+
+    <!-- v2.27 ANR Fix & Mic Ownership Recovery -->
+    <string name="str_mic_busy_try_again">মাইক এখন ব্যস্ত, একটু পরে আবার চেষ্টা করুন</string>
+    <string name="str_diagnostics_repeat_count_label">%1$d বার হয়েছে (শেষ: %2$s)</string>
+    <string name="str_diagnostics_exit_time_repeated">%1$s • %2$d বার</string>
 </resources>

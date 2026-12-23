@@ -566,6 +566,7 @@ class VoiceController(
         }
 
         verifiedAudioRecord = recorder
+        registerVerifiedMicHandle()
         forceFinishVerified.set(false)
         isCapturingVerified.set(true)
         try {
@@ -754,6 +755,7 @@ class VoiceController(
         }
 
         verifiedAudioRecord = recorder
+        registerVerifiedMicHandle()
         forceFinishVerified.set(false)
         isCapturingVerified.set(true)
 
@@ -1215,6 +1217,27 @@ class VoiceController(
         }
     }
 
+    private fun registerVerifiedMicHandle() {
+        MicOwnershipManager.registerActiveHandle(
+            ownerId = MIC_OWNER_ID,
+            closeAudioRecord = {
+                val r = verifiedAudioRecord
+                verifiedAudioRecord = null
+                if (r != null) {
+                    try {
+                        if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        r.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+            threadProvider = { verifiedRecordThread }
+        )
+    }
+
     private fun stopVerifiedCaptureOnly() {
         isCapturingVerified.set(false)
         forceFinishVerified.set(true)
@@ -1228,16 +1251,17 @@ class VoiceController(
             }
         } catch (_: Exception) {
         }
-        if (t != null && t !== Thread.currentThread()) {
-            try {
-                t.join(350)
-            } catch (_: Exception) {
-            }
-        }
+        MicOwnershipManager.joinThreadBounded(
+            thread = t,
+            ownerId = MIC_OWNER_ID,
+            timeoutMs = MicOwnershipManager.DEFAULT_THREAD_JOIN_TIMEOUT_MS,
+            contextLabel = "VoiceController.stopVerifiedCaptureOnly"
+        )
         try {
             rec?.release()
         } catch (_: Exception) {
         }
+        MicOwnershipManager.clearActiveHandle(MIC_OWNER_ID)
     }
 
     fun stopListening() {

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.diagnostics.ActiveFeatureTracker
 import com.example.i18n.AppStrings
 import com.example.model.AppLanguage
 import com.example.ui.JarvisUiState
@@ -97,6 +98,7 @@ import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 data class EnrollmentPromptItem(
@@ -160,12 +162,20 @@ fun VoiceEnrollmentScreen(
     }
 
     val recorder = remember { EnrollmentRecorder() }
+    val isDisposed = remember { AtomicBoolean(false) }
+    val previousFeature = remember {
+        ActiveFeatureTracker.resolveReturnFeature(ActiveFeatureTracker.current())
+    }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) {
+        isDisposed.set(false)
+        ActiveFeatureTracker.set("VoiceEnrollment")
         onEnterEnrollment()
         onDispose {
+            isDisposed.set(true)
             activeJob?.cancel()
-            recorder.release()
+            ActiveFeatureTracker.set(previousFeature)
+            recorder.releaseAsync()
             onLeaveEnrollment()
         }
     }
@@ -277,9 +287,8 @@ fun VoiceEnrollmentScreen(
                 runWithTrueDeadline(
                     timeoutMs = 10_000L,
                     onTimeoutCleanup = {
-                        scope.launch(Dispatchers.IO + NonCancellable) {
-                            recorder.release()
-                        }
+                        ActiveFeatureTracker.set(previousFeature)
+                        recorder.releaseAsync()
                     }
                 ) {
                     val extraction = recorder.stopAndExtractDetailed(
@@ -356,14 +365,12 @@ fun VoiceEnrollmentScreen(
             } catch (_: TimeoutCancellationException) {
                 enrollmentError = strings.enrollmentTimeoutError
             } catch (ce: CancellationException) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    recorder.release()
-                }
+                ActiveFeatureTracker.set(previousFeature)
+                recorder.releaseAsync()
                 throw ce
             } catch (t: Throwable) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    recorder.release()
-                }
+                ActiveFeatureTracker.set(previousFeature)
+                recorder.releaseAsync()
                 enrollmentError = String.format(
                     strings.enrollmentMicErrorPrefix,
                     t.message ?: t.javaClass.simpleName
@@ -377,6 +384,7 @@ fun VoiceEnrollmentScreen(
                 clearSpeechMs = 0L
                 silenceAfterSpeechMs = 0L
                 micAmplitude = 0f
+                ActiveFeatureTracker.set(if (isDisposed.get()) previousFeature else "VoiceEnrollment")
             }
         }
     }
@@ -425,9 +433,8 @@ fun VoiceEnrollmentScreen(
                 val started = runWithTrueDeadline(
                     timeoutMs = 10_000L,
                     onTimeoutCleanup = {
-                        scope.launch(Dispatchers.IO + NonCancellable) {
-                            recorder.release()
-                        }
+                        ActiveFeatureTracker.set(previousFeature)
+                        recorder.releaseAsync()
                     }
                 ) {
                     recorder.startRecording(
@@ -444,24 +451,30 @@ fun VoiceEnrollmentScreen(
                         onAutoStop = { noSpeechTimeout ->
                             finishPhraseCapture(noSpeechTimeout = noSpeechTimeout)
                         },
-                        onError = { msg ->
+                        onError = { _ ->
                             isStartingMic = false
                             isRecording = false
                             isProcessingPhrase = false
-                            enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
+                            ActiveFeatureTracker.set("VoiceEnrollment")
+                            enrollmentError = AppStrings.get(
+                                uiState.language,
+                                R.string.str_mic_busy_try_again
+                            )
                         }
                     )
                 }
                 isStartingMic = false
                 if (started) {
                     isRecording = true
+                    ActiveFeatureTracker.set("VoiceEnrollment:Recording")
                 } else {
                     isRecording = false
                     isProcessingPhrase = false
+                    ActiveFeatureTracker.set("VoiceEnrollment")
                     if (enrollmentError == null) {
-                        enrollmentError = String.format(
-                            strings.enrollmentMicErrorPrefix,
-                            recorder.getLastError() ?: "Could not start microphone recording."
+                        enrollmentError = AppStrings.get(
+                            uiState.language,
+                            R.string.str_mic_busy_try_again
                         )
                     }
                 }
@@ -469,14 +482,16 @@ fun VoiceEnrollmentScreen(
                 isStartingMic = false
                 isRecording = false
                 isProcessingPhrase = false
+                ActiveFeatureTracker.set("VoiceEnrollment")
                 enrollmentError = strings.enrollmentTimeoutError
             } catch (t: Throwable) {
                 isStartingMic = false
                 isRecording = false
                 isProcessingPhrase = false
-                enrollmentError = String.format(
-                    strings.enrollmentMicErrorPrefix,
-                    t.message ?: t.javaClass.simpleName
+                ActiveFeatureTracker.set("VoiceEnrollment")
+                enrollmentError = AppStrings.get(
+                    uiState.language,
+                    R.string.str_mic_busy_try_again
                 )
             }
         }
@@ -509,35 +524,41 @@ fun VoiceEnrollmentScreen(
                 val started = runWithTrueDeadline(
                     timeoutMs = 10_000L,
                     onTimeoutCleanup = {
-                        scope.launch(Dispatchers.IO + NonCancellable) {
-                            recorder.release()
-                        }
+                        ActiveFeatureTracker.set(previousFeature)
+                        recorder.releaseAsync()
                     }
                 ) {
                     recorder.startRecording(
                         enableVadTiming = false,
                         onProgress = { progress -> micAmplitude = progress.amplitude },
-                        onError = { msg ->
+                        onError = { _ ->
+                            val friendly = AppStrings.get(
+                                uiState.language,
+                                R.string.str_mic_busy_try_again
+                            )
                             testResultMatched = false
-                            testResultText = msg
-                            enrollmentError = String.format(strings.enrollmentMicErrorPrefix, msg)
+                            testResultText = friendly
+                            enrollmentError = friendly
                         }
                     )
                 }
                 if (!started) {
-                    val errMsg = recorder.getLastError() ?: "Could not start microphone."
+                    val friendly = AppStrings.get(
+                        uiState.language,
+                        R.string.str_mic_busy_try_again
+                    )
                     testResultMatched = false
-                    testResultText = errMsg
-                    enrollmentError = String.format(strings.enrollmentMicErrorPrefix, errMsg)
+                    testResultText = friendly
+                    enrollmentError = friendly
                     return@launch
                 }
+                ActiveFeatureTracker.set("VoiceEnrollment:Recording")
                 delay(3200)
                 runWithTrueDeadline(
                     timeoutMs = 10_000L,
                     onTimeoutCleanup = {
-                        scope.launch(Dispatchers.IO + NonCancellable) {
-                            recorder.release()
-                        }
+                        ActiveFeatureTracker.set(previousFeature)
+                        recorder.releaseAsync()
                     }
                 ) {
                     val samples = recorder.stopAndExtractSamples()
@@ -592,21 +613,23 @@ fun VoiceEnrollmentScreen(
                 testResultText = strings.enrollmentTimeoutError
                 enrollmentError = strings.enrollmentTimeoutError
             } catch (ce: CancellationException) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    recorder.release()
-                }
+                ActiveFeatureTracker.set(previousFeature)
+                recorder.releaseAsync()
                 throw ce
             } catch (t: Throwable) {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    recorder.release()
-                }
-                val msg = t.message ?: t.javaClass.simpleName
+                ActiveFeatureTracker.set(previousFeature)
+                recorder.releaseAsync()
+                val friendly = AppStrings.get(
+                    uiState.language,
+                    R.string.str_mic_busy_try_again
+                )
                 testResultMatched = false
-                testResultText = msg
-                enrollmentError = msg
+                testResultText = friendly
+                enrollmentError = friendly
             } finally {
                 isTestingVoice = false
                 micAmplitude = 0f
+                ActiveFeatureTracker.set(if (isDisposed.get()) previousFeature else "VoiceEnrollment")
             }
         }
     }

@@ -170,6 +170,24 @@ class BargeInListener(
 
         audioRecord = recorder
         attachEchoAndNoiseEffects(recorder)
+        MicOwnershipManager.registerActiveHandle(
+            ownerId = MIC_OWNER_ID,
+            closeAudioRecord = {
+                val r = audioRecord
+                audioRecord = null
+                if (r != null) {
+                    try {
+                        if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        r.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            },
+            threadProvider = { monitorThread }
+        )
 
         try {
             recorder.startRecording()
@@ -360,12 +378,12 @@ class BargeInListener(
         } catch (_: Exception) {
         }
 
-        if (t != null && t !== Thread.currentThread()) {
-            try {
-                t.join(250L)
-            } catch (_: Exception) {
-            }
-        }
+        MicOwnershipManager.joinThreadBounded(
+            thread = t,
+            ownerId = MIC_OWNER_ID,
+            timeoutMs = MicOwnershipManager.DEFAULT_THREAD_JOIN_TIMEOUT_MS,
+            contextLabel = "BargeInListener.cleanup"
+        )
 
         try {
             echoCanceler?.release()
@@ -381,6 +399,7 @@ class BargeInListener(
             rec?.release()
         } catch (_: Exception) {
         }
+        MicOwnershipManager.clearActiveHandle(MIC_OWNER_ID)
     }
 
     companion object {

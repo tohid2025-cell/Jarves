@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import com.example.BuildConfig
 import com.example.model.AppLanguage
+import com.example.voice.MicDiagnosticKind
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -18,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -36,8 +38,11 @@ data class DiagnosticEvent(
     val id: String = UUID.randomUUID().toString(),
     val type: DiagnosticEventType,
     val timestampMillis: Long = System.currentTimeMillis(),
+    val lastOccurrenceMillis: Long = timestampMillis,
+    val repeatCount: Int = 1,
     val threadName: String,
     val activeFeature: String,
+    val topFrame: String = "",
     val summary: String,
     val stackTrace: String
 )
@@ -49,7 +54,8 @@ data class AppExitHistoryItem(
     val typeLabelBn: String,
     val timestampMillis: Long,
     val reasonSummary: String,
-    val isError: Boolean
+    val isError: Boolean,
+    val repeatCount: Int = 1
 ) {
     fun displayType(language: AppLanguage): String =
         if (language == AppLanguage.BENGALI) typeLabelBn else typeLabelEn
@@ -69,10 +75,26 @@ object ActiveFeatureTracker {
     }
 
     fun current(): String = currentFeature.get()
+
+    /**
+     * Resolves the breadcrumb to restore when exiting Voice Enrollment.
+     * Falls back to `"Settings"` if unknown, blank, or already inside Voice Enrollment.
+     */
+    fun resolveReturnFeature(previous: String?): String {
+        val clean = previous?.trim().orEmpty()
+        return if (clean.isEmpty() ||
+            clean.startsWith("VoiceEnrollment", ignoreCase = true) ||
+            clean.equals("Startup", ignoreCase = true)
+        ) {
+            "Settings"
+        } else {
+            clean
+        }
+    }
 }
 
 /**
- * Pure JSON codec and report formatter for Crash/ANR diagnostics.
+ * Pure JSON codec, ANR deduplicator, and report formatter for Crash/ANR diagnostics.
  */
 object DiagnosticsCodec {
     const val MAX_EVENTS = 20
@@ -80,7 +102,7 @@ object DiagnosticsCodec {
 
     fun capEvents(events: List<DiagnosticEvent>): List<DiagnosticEvent> {
         return events
-            .sortedByDescending { it.timestampMillis }
+            .sortedByDescending { maxOf(it.lastOccurrenceMillis, it.timestampMillis) }
             .take(MAX_EVENTS)
     }
 
@@ -93,6 +115,69 @@ object DiagnosticsCodec {
         }
     }
 
+    fun extractTopFrame(summary: String, stackTrace: String): String {
+        val markerIdx = summary.indexOf(" @ ")
+        if (markerIdx >= 0 && markerIdx + 3 < summary.length) {
+            return summary.substring(markerIdx + 3).trim().take(180)
+        }
+        val firstAt = stackTrace
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("at ") }
+        if (!firstAt.isNullOrBlank()) {
+            return firstAt.removePrefix("at ").trim().take(180)
+        }
+        return summary.trim().take(180)
+    }
+
+    /**
+     * Deduplicates ANR events sharing the same `(activeFeature, topFrame)`:
+     * keeps one entry, increments [DiagnosticEvent.repeatCount], and updates
+     * [DiagnosticEvent.lastOccurrenceMillis].
+     */
+    fun dedupeAndMergeEvent(
+        existing: List<DiagnosticEvent>,
+        incoming: DiagnosticEvent
+    ): List<DiagnosticEvent> {
+        val normalizedTop = incoming.topFrame.ifBlank {
+            extractTopFrame(incoming.summary, incoming.stackTrace)
+        }.trim()
+        val normalizedIncoming = incoming.copy(
+            topFrame = normalizedTop,
+            repeatCount = incoming.repeatCount.coerceAtLeast(1),
+            lastOccurrenceMillis = maxOf(incoming.lastOccurrenceMillis, incoming.timestampMillis)
+        )
+
+        if (normalizedIncoming.type == DiagnosticEventType.ANR) {
+            val matchIndex = existing.indexOfFirst { ev ->
+                if (ev.type != DiagnosticEventType.ANR) return@indexOfFirst false
+                if (ev.activeFeature != normalizedIncoming.activeFeature) return@indexOfFirst false
+                val evTop = ev.topFrame.ifBlank {
+                    extractTopFrame(ev.summary, ev.stackTrace)
+                }.trim()
+                evTop == normalizedTop
+            }
+            if (matchIndex >= 0) {
+                val prev = existing[matchIndex]
+                val merged = prev.copy(
+                    lastOccurrenceMillis = maxOf(
+                        prev.lastOccurrenceMillis,
+                        prev.timestampMillis,
+                        normalizedIncoming.lastOccurrenceMillis
+                    ),
+                    repeatCount = prev.repeatCount.coerceAtLeast(1) + normalizedIncoming.repeatCount,
+                    summary = normalizedIncoming.summary.ifBlank { prev.summary },
+                    stackTrace = normalizedIncoming.stackTrace.ifBlank { prev.stackTrace },
+                    topFrame = normalizedTop
+                )
+                val withoutPrev = existing.filterIndexed { idx, _ -> idx != matchIndex }
+                return capEvents(listOf(merged) + withoutPrev)
+            }
+        }
+
+        return capEvents(listOf(normalizedIncoming) + existing)
+    }
+
     fun encode(events: List<DiagnosticEvent>): String {
         val capped = capEvents(events)
         val array = JSONArray()
@@ -101,14 +186,17 @@ object DiagnosticsCodec {
                 .put("id", event.id)
                 .put("type", event.type.id)
                 .put("timestampMillis", event.timestampMillis)
+                .put("lastOccurrenceMillis", maxOf(event.lastOccurrenceMillis, event.timestampMillis))
+                .put("repeatCount", event.repeatCount.coerceAtLeast(1))
                 .put("threadName", event.threadName)
                 .put("activeFeature", event.activeFeature)
+                .put("topFrame", event.topFrame.ifBlank { extractTopFrame(event.summary, event.stackTrace) })
                 .put("summary", event.summary)
                 .put("stackTrace", truncateStackTrace(event.stackTrace))
             array.put(obj)
         }
         return JSONObject()
-            .put("schemaVersion", 1)
+            .put("schemaVersion", 2)
             .put("events", array)
             .toString()
     }
@@ -121,15 +209,23 @@ object DiagnosticsCodec {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val ts = obj.optLong("timestampMillis", 0L)
+                    val lastTs = obj.optLong("lastOccurrenceMillis", ts).let { if (it <= 0L) ts else it }
+                    val summary = obj.optString("summary")
+                    val stack = obj.optString("stackTrace")
+                    val topFrame = obj.optString("topFrame").ifBlank { extractTopFrame(summary, stack) }
                     add(
                         DiagnosticEvent(
                             id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                             type = DiagnosticEventType.fromId(obj.optString("type")),
-                            timestampMillis = obj.optLong("timestampMillis", 0L),
+                            timestampMillis = ts,
+                            lastOccurrenceMillis = maxOf(ts, lastTs),
+                            repeatCount = obj.optInt("repeatCount", 1).coerceAtLeast(1),
                             threadName = obj.optString("threadName").ifBlank { "unknown" },
                             activeFeature = obj.optString("activeFeature").ifBlank { "Unknown" },
-                            summary = obj.optString("summary"),
-                            stackTrace = obj.optString("stackTrace")
+                            topFrame = topFrame,
+                            summary = summary,
+                            stackTrace = stack
                         )
                     )
                 }
@@ -164,9 +260,16 @@ object DiagnosticsCodec {
         val latest = events.firstOrNull()
         if (latest != null) {
             sb.appendLine("--- Last ${latest.type.name} ---")
-            sb.appendLine("Time: ${formatTimestamp(latest.timestampMillis)}")
+            sb.appendLine("First Seen: ${formatTimestamp(latest.timestampMillis)}")
+            if (latest.repeatCount > 1 || latest.lastOccurrenceMillis > latest.timestampMillis) {
+                sb.appendLine("Last Seen: ${formatTimestamp(latest.lastOccurrenceMillis)}")
+                sb.appendLine("Repeat Count: ${latest.repeatCount}x")
+            }
             sb.appendLine("Thread: ${latest.threadName}")
             sb.appendLine("Active Feature: ${latest.activeFeature}")
+            if (latest.topFrame.isNotBlank()) {
+                sb.appendLine("Top Frame: ${latest.topFrame}")
+            }
             sb.appendLine("Summary: ${latest.summary}")
             sb.appendLine("Stack Trace:")
             sb.appendLine(latest.stackTrace)
@@ -182,8 +285,9 @@ object DiagnosticsCodec {
             sb.appendLine("No exit events recorded.")
         } else {
             exitHistory.forEachIndexed { idx, item ->
+                val repeatSuffix = if (item.repeatCount > 1) " [${item.repeatCount}x]" else ""
                 sb.appendLine(
-                    "${idx + 1}. [${formatTimestamp(item.timestampMillis)}] ${item.typeLabelEn} (${item.source}) — ${item.reasonSummary}"
+                    "${idx + 1}. [${formatTimestamp(item.timestampMillis)}] ${item.typeLabelEn} (${item.source})$repeatSuffix — ${item.reasonSummary}"
                 )
             }
         }
@@ -212,10 +316,9 @@ class DiagnosticsStore(private val context: Context) {
     fun appendEventSync(event: DiagnosticEvent): Boolean = synchronized(lock) {
         return try {
             val existing = loadEvents()
-            val updated = DiagnosticsCodec.capEvents(listOf(event) + existing)
+            val updated = DiagnosticsCodec.dedupeAndMergeEvent(existing, event)
             val tmp = File(context.filesDir, "$FILE_NAME.tmp")
             tmp.writeText(DiagnosticsCodec.encode(updated), Charsets.UTF_8)
-            if (file.exists()) file.delete()
             if (!tmp.renameTo(file)) {
                 tmp.copyTo(file, overwrite = true)
                 tmp.delete()
@@ -238,15 +341,17 @@ class DiagnosticsStore(private val context: Context) {
         val items = mutableListOf<AppExitHistoryItem>()
         appEvents.forEach { ev ->
             val isAnr = ev.type == DiagnosticEventType.ANR
+            val displayTs = maxOf(ev.lastOccurrenceMillis, ev.timestampMillis)
             items.add(
                 AppExitHistoryItem(
                     id = "app_${ev.id}",
                     source = "App",
                     typeLabelEn = if (isAnr) "ANR (App Freeze)" else "Crash",
                     typeLabelBn = if (isAnr) "ANR (অ্যাপ ফ্রিজ)" else "ক্র্যাশ",
-                    timestampMillis = ev.timestampMillis,
+                    timestampMillis = displayTs,
                     reasonSummary = "${ev.activeFeature}: ${ev.summary.ifBlank { ev.threadName }}",
-                    isError = true
+                    isError = true,
+                    repeatCount = ev.repeatCount.coerceAtLeast(1)
                 )
             )
         }
@@ -314,6 +419,9 @@ object CrashAndAnrMonitor {
     private val installed = AtomicBoolean(false)
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
     private var storeRef: DiagnosticsStore? = null
+    private val asyncLogger = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "jarvis-diag-writer").apply { isDaemon = true }
+    }
 
     fun install(context: Context) {
         if (!installed.compareAndSet(false, true)) return
@@ -328,11 +436,15 @@ object CrashAndAnrMonitor {
                 val sw = StringWriter()
                 throwable.printStackTrace(PrintWriter(sw))
                 val summary = "${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()}".trim()
+                val now = System.currentTimeMillis()
                 val event = DiagnosticEvent(
                     type = DiagnosticEventType.CRASH,
-                    timestampMillis = System.currentTimeMillis(),
+                    timestampMillis = now,
+                    lastOccurrenceMillis = now,
+                    repeatCount = 1,
                     threadName = thread.name,
                     activeFeature = ActiveFeatureTracker.current(),
+                    topFrame = DiagnosticsCodec.extractTopFrame(summary, sw.toString()),
                     summary = summary.take(240),
                     stackTrace = DiagnosticsCodec.truncateStackTrace(sw.toString())
                 )
@@ -346,6 +458,43 @@ object CrashAndAnrMonitor {
 
         // 2. Lightweight background daemon ANR watchdog (checks main thread every 5s)
         startAnrWatchdog(store)
+    }
+
+    /**
+     * Records mic lock-contention, recording-thread join timeouts, stale force-releases,
+     * and main-thread acquire warnings off the caller thread.
+     */
+    fun recordMicDiagnosticAsync(
+        kind: MicDiagnosticKind,
+        ownerId: String,
+        detail: String,
+        stackTrace: String
+    ) {
+        val store = storeRef ?: return
+        val activeFeatureSnapshot = ActiveFeatureTracker.current()
+        val callerThread = Thread.currentThread().name
+        val now = System.currentTimeMillis()
+        asyncLogger.execute {
+            try {
+                val topFrame = "MicOwnership:$kind:$ownerId"
+                store.appendEventSync(
+                    DiagnosticEvent(
+                        type = DiagnosticEventType.ANR,
+                        timestampMillis = now,
+                        lastOccurrenceMillis = now,
+                        repeatCount = 1,
+                        threadName = callerThread,
+                        activeFeature = activeFeatureSnapshot,
+                        topFrame = topFrame,
+                        summary = detail.take(240),
+                        stackTrace = DiagnosticsCodec.truncateStackTrace(
+                            "MicOwnershipDiagnostic ($kind, v${BuildConfig.VERSION_NAME})\nOwner: $ownerId\n$detail\n$stackTrace"
+                        )
+                    )
+                )
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun startAnrWatchdog(store: DiagnosticsStore) {
@@ -369,12 +518,16 @@ object CrashAndAnrMonitor {
                     val mainThread = mainLooper.thread
                     val trace = mainThread.stackTrace.joinToString("\n") { "    at $it" }
                     val topFrame = mainThread.stackTrace.firstOrNull()?.toString() ?: "Main thread blocked"
+                    val now = System.currentTimeMillis()
                     store.appendEventSync(
                         DiagnosticEvent(
                             type = DiagnosticEventType.ANR,
-                            timestampMillis = System.currentTimeMillis(),
+                            timestampMillis = now,
+                            lastOccurrenceMillis = now,
+                            repeatCount = 1,
                             threadName = mainThread.name,
                             activeFeature = ActiveFeatureTracker.current(),
+                            topFrame = topFrame.take(180),
                             summary = "Main thread unresponsive >${ANR_TIMEOUT_MS / 1000}s @ $topFrame".take(240),
                             stackTrace = DiagnosticsCodec.truncateStackTrace(
                                 "ANR detected (v${BuildConfig.VERSION_NAME})\n$trace"
