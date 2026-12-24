@@ -203,7 +203,10 @@ data class JarvisUiState(
     val crowdModeEnabled: Boolean = false,
     val sharedMemoryEnabled: Boolean = true,
     val ttsError: com.example.voice.TtsErrorInfo? = null,
-    val previewingMayaStyleId: String? = null
+    val previewingMayaStyleId: String? = null,
+    val startupModelAction: com.example.voice.verification.StartupModelDownloadAction =
+        com.example.voice.verification.StartupModelDownloadAction.READY,
+    val modelDownloadDeferred: Boolean = false
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -384,7 +387,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val memoryJsonCount: Int = 0,
         val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null,
         val ttsError: com.example.voice.TtsErrorInfo? = null,
-        val previewingMayaStyleId: String? = null
+        val previewingMayaStyleId: String? = null,
+        val modelDownloadDeferred: Boolean = false
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -495,7 +499,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             crowdModeEnabled = prefs.crowdModeEnabled,
             sharedMemoryEnabled = prefs.sharedMemoryEnabled,
             ttsError = runtime.ttsError,
-            previewingMayaStyleId = runtime.previewingMayaStyleId
+            previewingMayaStyleId = runtime.previewingMayaStyleId,
+            startupModelAction = com.example.voice.verification.StartupModelDownloadPolicy.evaluate(
+                isModelPresent = verification.isModelPresent,
+                isOnline = runtime.isOnline,
+                isMetered = EthernetAwareHttpFactory.isMeteredConnection(getApplication()),
+                isDownloading = verification.isDownloadingModel,
+                userDeferredThisSession = runtime.modelDownloadDeferred
+            ),
+            modelDownloadDeferred = runtime.modelDownloadDeferred
         )
     }.stateIn(
         scope = viewModelScope,
@@ -811,6 +823,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: Throwable) {
             }
         }
+        evaluateFirstLaunchModelDownload()
     }
 
     private fun refreshConnectivitySnapshot() {
@@ -4541,7 +4554,52 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun downloadSpeakerModel() {
+        runtimeState.update { it.copy(modelDownloadDeferred = false) }
         downloadResourcePack(AppResourceManager.SPEAKER_MODEL_PACK_ID)
+    }
+
+    fun allowMeteredModelDownload() {
+        runtimeState.update { it.copy(modelDownloadDeferred = false) }
+        downloadSpeakerModel()
+    }
+
+    fun dismissModelDownloadPrompt() {
+        runtimeState.update { it.copy(modelDownloadDeferred = true) }
+    }
+
+    fun retryModelDownload() {
+        runtimeState.update { it.copy(modelDownloadDeferred = false) }
+        downloadSpeakerModel()
+    }
+
+    private fun evaluateFirstLaunchModelDownload() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                speakerVerifier.refreshModelAndVoiceprintState()
+                val verification = speakerVerifier.state.value
+                val app = getApplication<Application>()
+                val online = EthernetAwareHttpFactory.isInternetAvailable(app)
+                val metered = EthernetAwareHttpFactory.isMeteredConnection(app)
+                val action = com.example.voice.verification.StartupModelDownloadPolicy.evaluate(
+                    isModelPresent = verification.isModelPresent,
+                    isOnline = online,
+                    isMetered = metered,
+                    isDownloading = verification.isDownloadingModel,
+                    userDeferredThisSession = runtimeState.value.modelDownloadDeferred
+                )
+                runtimeState.update { it.copy(isOnline = online) }
+                if (action == com.example.voice.verification.StartupModelDownloadAction.AUTO_START_WIFI &&
+                    !verification.isDownloadingModel &&
+                    !verification.isModelPresent
+                ) {
+                    appendDiagnostic("First-launch model download auto-started over unmetered Wi-Fi/Ethernet")
+                    withContext(Dispatchers.Main) {
+                        downloadSpeakerModel()
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun importSpeakerModel(uri: Uri) {

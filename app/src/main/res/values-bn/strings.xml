@@ -631,4 +631,18 @@
     <string name="str_enrollment_natural_voice_tip">স্বাভাবিকভাবে নিজের কথা বলার ভয়েসে বলুন — পড়ার ভয়েসে নয়।</string>
     <string name="str_enrollment_conversation_active_block">ভয়েস এনরোলমেন্ট শুরু করার আগে চলমান কথোপকথন বন্ধ করুন।</string>
     <string name="str_tts_retry_button">আবার চেষ্টা করুন</string>
+
+    <!-- v2.28 First-Launch Model Download & Verified Enrollment Progress Bar -->
+    <string name="str_model_download_card_title">ভয়েস মডেল প্রয়োজন (~২৪ MB)</string>
+    <string name="str_model_download_metered_prompt">আলাদা ভয়েস মডেল (~২৪ MB) এখনো ডাউনলোড করা হয়নি। মোবাইল ডেটা দিয়ে এখন ডাউনলোড করবেন?</string>
+    <string name="str_model_download_wifi_auto">Wi-Fi দিয়ে ব্যাকগ্রাউন্ডে ভয়েস মডেল ডাউনলোড হচ্ছে… অ্যাপ এখনই ব্যবহার করতে পারবেন।</string>
+    <string name="str_model_download_offline_notice">ভয়েস মডেল এখনো ডাউনলোড হয়নি। ডাউনলোড করতে ইন্টারনেট সংযোগ দিন — মডেল না থাকলেও অ্যাপ ক্র্যাশ করবে না।</string>
+    <string name="str_model_download_failed_retry">ভয়েস মডেল ডাউনলোড বা SHA-256 যাচাই ব্যর্থ হয়েছে। নিরাপদে আবার চেষ্টা করতে Retry চাপুন।</string>
+    <string name="str_model_download_now_button">ডাউনলোড</string>
+    <string name="str_model_download_later_button">পরে</string>
+    <string name="str_model_download_retry_button">আবার চেষ্টা করুন</string>
+    <string name="str_enrollment_verified_progress_label">যাচাইকৃত: %1$d / %2$d (%3$d%%)</string>
+    <string name="str_enrollment_bar_advances_only_user_hint">শুধু আপনার যাচাইকৃত কণ্ঠ শনাক্ত হলেই বার এগোবে।</string>
+    <string name="str_enrollment_other_voice_rejected">অন্য কারো কণ্ঠ বা অতিরিক্ত নয়েজ শনাক্ত হয়েছে (মিল %.2f) — বার এগোয়নি। একা থেকে আবার বলুন।</string>
+    <string name="str_enrollment_invalid_speech_rejected">পরিষ্কার কণ্ঠ যাচাই করা যায়নি — বার এগোয়নি। আবার চেষ্টা করুন।</string>
 </resources>

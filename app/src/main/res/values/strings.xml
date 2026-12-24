@@ -631,4 +631,18 @@
     <string name="str_enrollment_natural_voice_tip">Speak in your natural everyday talking voice — not a stiff reading voice.</string>
     <string name="str_enrollment_conversation_active_block">Please stop the active conversation first before starting Voice Enrollment.</string>
     <string name="str_tts_retry_button">Retry TTS</string>
+
+    <!-- v2.28 First-Launch Model Download & Verified Enrollment Progress Bar -->
+    <string name="str_model_download_card_title">Voice Model Needed (~24 MB)</string>
+    <string name="str_model_download_metered_prompt">The separate voice model (~24 MB) is not downloaded yet. Download now using mobile data?</string>
+    <string name="str_model_download_wifi_auto">Downloading voice model automatically over Wi-Fi… App stays ready to use.</string>
+    <string name="str_model_download_offline_notice">Voice model is not downloaded yet. Connect to internet to download it — Jarvis will not crash without it.</string>
+    <string name="str_model_download_failed_retry">Voice model download failed or integrity check failed. Tap Retry to download safely.</string>
+    <string name="str_model_download_now_button">Download</string>
+    <string name="str_model_download_later_button">Later</string>
+    <string name="str_model_download_retry_button">Retry</string>
+    <string name="str_enrollment_verified_progress_label">Verified: %1$d / %2$d (%3$d%%)</string>
+    <string name="str_enrollment_bar_advances_only_user_hint">Progress advances only when your verified voice is detected.</string>
+    <string name="str_enrollment_other_voice_rejected">Different voice or heavy noise detected (match %.2f) — progress bar did not advance. Please speak alone and try again.</string>
+    <string name="str_enrollment_invalid_speech_rejected">Could not verify clear speech — progress bar did not advance. Please try again.</string>
 </resources>

@@ -585,6 +585,57 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(en, R.string.str_maya_affectionate_soft_boundaries_note).contains("playful teasing")
         )
     }
+
+    @Test
+    fun `v228 model download and verified enrollment bilingual strings and sha256 check`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_model_download_metered_prompt).contains("mobile data")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_model_download_metered_prompt).contains("মোবাইল ডেটা")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_model_download_wifi_auto).contains("Wi-Fi")
+        )
+        org.junit.Assert.assertEquals(
+            "Retry",
+            com.example.i18n.AppStrings.get(en, R.string.str_model_download_retry_button)
+        )
+        org.junit.Assert.assertEquals(
+            "আবার চেষ্টা করুন",
+            com.example.i18n.AppStrings.get(bn, R.string.str_model_download_retry_button)
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_enrollment_verified_progress_label, 4, 10, 40)
+                .contains("4 / 10 (40%)")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_verified_progress_label, 4, 10, 40)
+                .contains("যাচাইকৃত")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_other_voice_rejected, 0.21f)
+                .contains("বার এগোয়নি")
+        )
+
+        // Verify SHA-256 helper detects corrupted file contents accurately
+        val tmp = java.io.File(context.cacheDir, "v228_sha_check.bin")
+        try {
+            tmp.writeText("jarvis-valid-payload", Charsets.UTF_8)
+            val actual = com.example.data.resources.ResumableFileDownloader.computeSha256Hex(tmp)
+            assertEquals(64, actual.length)
+            tmp.writeText("jarvis-corrupted-payload", Charsets.UTF_8)
+            val corrupted = com.example.data.resources.ResumableFileDownloader.computeSha256Hex(tmp)
+            org.junit.Assert.assertNotEquals(actual, corrupted)
+        } finally {
+            tmp.delete()
+        }
+    }
 }
 
 

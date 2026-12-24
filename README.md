@@ -55,5 +55,7 @@ Jarvis checks `config/version.json` on GitHub (`tohid2025-cell/Jarves`) first an
 
 - API keys and optional GitHub / ElevenLabs tokens entered in Settings are encrypted on-device via `AndroidKeyStore` (AES-GCM).
 - Signing keys and local secret files (`*.jks`, `*.keystore`, `*.keystore.base64`, `keystore.properties`, `local.properties`, `.env`, `debug.keystore`) are excluded in `.gitignore`.
-- Release builds enable **R8 / ProGuard** code and resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`) while keeping signing configs unchanged for in-place updates.
-- Current repository version: **v2.27** (`versionCode = 38`).
+- **Release Build (`apk/Jarvis.apk`)**: R8-minified and resource-shrunk release build signed with `debug.keystore` (strictly under **25 MB**) for seamless in-place updates without uninstalling. Expanded ProGuard keep rules cover ONNX Runtime, Room, DataStore Preferences, OkHttp/Okio, Compose, and voice/speech libraries. No `.onnx` model weights are bundled in the APK.
+- **First-Launch Separate Model Download**: Opens immediately without blocking; auto-downloads the ~24 MB voice model on **Wi-Fi/Ethernet**, asks permission on **mobile data**, shows live progress/ETA + **Retry**, verifies **SHA-256**, and never crashes if missing.
+- **Verified Voice Enrollment Progress Bar**: Tracks accepted user-verified phrases (`0/10` → `10/10`, `0%–100%`) using **Balanced** session voice consistency — background noise and different voices never advance the bar.
+- Current repository version: **v2.28** (`versionCode = 39`).

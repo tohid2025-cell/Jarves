@@ -1614,6 +1614,107 @@ class ExampleUnitTest {
         assertFalse(gate.canStartEnrollment(conversationBusy = true, aloneConfirmed = false))
         assertTrue(gate.canStartEnrollment(conversationBusy = false, aloneConfirmed = true))
     }
+
+    @Test
+    fun v228VersionManifestMatchesBuildConfig() {
+        assertEquals(39, BuildConfig.VERSION_CODE)
+        assertEquals("2.28", BuildConfig.VERSION_NAME)
+
+        val candidates = listOf(
+            java.io.File("config/version.json"),
+            java.io.File("../config/version.json")
+        )
+        val manifestFile = candidates.firstOrNull { it.isFile }
+        org.junit.Assert.assertNotNull("config/version.json must exist", manifestFile)
+        val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(
+            manifestFile!!.readText(Charsets.UTF_8)
+        )
+        org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
+        assertEquals(39, parsed!!.versionCode)
+        assertEquals("2.28", parsed.versionName)
+        assertEquals("apk/Jarvis.apk", parsed.apkPath)
+        assertTrue(parsed.changelogEn.contains("v2.28"))
+        assertTrue(parsed.changelogBn.contains("v2.28"))
+    }
+
+    @Test
+    fun v228StartupModelDownloadPolicyAndEnrollmentConsistencyGate() {
+        val policy = com.example.voice.verification.StartupModelDownloadPolicy
+        val action = com.example.voice.verification.StartupModelDownloadAction::class
+
+        // Model present -> READY always
+        assertEquals(
+            com.example.voice.verification.StartupModelDownloadAction.READY,
+            policy.evaluate(
+                isModelPresent = true,
+                isOnline = false,
+                isMetered = true,
+                isDownloading = false,
+                userDeferredThisSession = false
+            )
+        )
+        // Missing + Wi-Fi/Ethernet -> AUTO_START_WIFI
+        assertEquals(
+            com.example.voice.verification.StartupModelDownloadAction.AUTO_START_WIFI,
+            policy.evaluate(
+                isModelPresent = false,
+                isOnline = true,
+                isMetered = false,
+                isDownloading = false,
+                userDeferredThisSession = false
+            )
+        )
+        // Missing + Mobile data -> AWAIT_METERED_PERMISSION
+        assertEquals(
+            com.example.voice.verification.StartupModelDownloadAction.AWAIT_METERED_PERMISSION,
+            policy.evaluate(
+                isModelPresent = false,
+                isOnline = true,
+                isMetered = true,
+                isDownloading = false,
+                userDeferredThisSession = false
+            )
+        )
+        // Missing + Offline or deferred -> OFFLINE_MISSING (never crashes)
+        assertEquals(
+            com.example.voice.verification.StartupModelDownloadAction.OFFLINE_MISSING,
+            policy.evaluate(
+                isModelPresent = false,
+                isOnline = false,
+                isMetered = false,
+                isDownloading = false,
+                userDeferredThisSession = false
+            )
+        )
+        assertEquals(
+            com.example.voice.verification.StartupModelDownloadAction.OFFLINE_MISSING,
+            policy.evaluate(
+                isModelPresent = false,
+                isOnline = true,
+                isMetered = true,
+                isDownloading = false,
+                userDeferredThisSession = true
+            )
+        )
+
+        // Enrollment consistency gate (balanced threshold = 0.48)
+        val gate = com.example.voice.verification.EnrollmentConsistencyGate
+        val base = floatArrayOf(1f, 0f, 0f, 0f)
+        val sameUser = floatArrayOf(0.9f, 0.4f, 0f, 0f) // cosine ~0.91 -> Accepted
+        val otherUser = floatArrayOf(0.1f, 0.99f, 0f, 0f) // cosine ~0.10 -> Rejected
+        val zeroNoise = floatArrayOf(0f, 0f, 0f, 0f) // invalid -> Rejected
+
+        assertTrue(gate.evaluatePhrase(zeroNoise, emptyList()) is com.example.voice.verification.EnrollmentConsistencyResult.RejectedInvalidEmbedding)
+        assertTrue(gate.evaluatePhrase(base, emptyList()) is com.example.voice.verification.EnrollmentConsistencyResult.Accepted)
+        assertTrue(gate.evaluatePhrase(sameUser, listOf(base)) is com.example.voice.verification.EnrollmentConsistencyResult.Accepted)
+        assertTrue(gate.evaluatePhrase(otherUser, listOf(base)) is com.example.voice.verification.EnrollmentConsistencyResult.RejectedOtherVoice)
+
+        assertEquals(0f, gate.computeVerifiedProgress(0, 10), 0.0001f)
+        assertEquals(0.4f, gate.computeVerifiedProgress(4, 10), 0.0001f)
+        assertEquals(1f, gate.computeVerifiedProgress(10, 10), 0.0001f)
+        assertEquals(1f, gate.computeVerifiedProgress(12, 10), 0.0001f)
+        org.junit.Assert.assertNotNull(action)
+    }
 }
 
 

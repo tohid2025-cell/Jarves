@@ -476,6 +476,9 @@ fun JarvisApp(
                                 onSelectPersona = viewModel::setActivePersona,
                                 onConfirmMemorySave = viewModel::confirmPendingMemorySave,
                                 onDismissMemoryConfirm = viewModel::dismissPendingMemorySave,
+                                onDownloadVoiceModel = viewModel::allowMeteredModelDownload,
+                                onRetryVoiceModelDownload = viewModel::retryModelDownload,
+                                onDismissVoiceModelPrompt = viewModel::dismissModelDownloadPrompt,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )

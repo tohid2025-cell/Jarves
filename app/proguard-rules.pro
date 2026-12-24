@@ -26,12 +26,28 @@
 -keep @androidx.room.Dao class * { *; }
 -keep class com.example.data.local.** { *; }
 
-# BuildConfig, models, diagnostics, and TTS error state
+# DataStore Preferences & Protobuf reflection helpers
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-keep class androidx.datastore.preferences.** { *; }
+-dontwarn androidx.datastore.**
+
+# Jetpack Compose runtime / animation / UI stability helpers
+-keep class androidx.compose.runtime.** { *; }
+-dontwarn androidx.compose.**
+
+# Voice, SpeechRecognizer, TextToSpeech, and verification stack
+-keep class com.example.voice.** { *; }
+-keep class android.speech.** { *; }
+
+# BuildConfig, models, diagnostics, and network update manifest
 -keep class com.example.BuildConfig { *; }
 -keep class com.example.model.** { *; }
 -keep class com.example.diagnostics.** { *; }
--keep class com.example.voice.TtsErrorInfo { *; }
--keep class com.example.voice.TtsErrorReason { *; }
+-keep class com.example.data.network.RemoteVersionManifest { *; }
+-keep class com.example.data.network.UpdateCheckResult { *; }
+-keep class com.example.data.network.UpdateCheckResult$* { *; }
 
 # AndroidManifest entry points (Application, Activity, Services)
 -keep public class com.example.JarvisApplication { *; }
@@ -42,9 +58,12 @@
 -keep public class com.example.phone.JarvisLockAccessibilityService { *; }
 
 # OkHttp / Okio optional TLS provider warnings
+-keepattributes Signature
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn javax.annotation.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
 

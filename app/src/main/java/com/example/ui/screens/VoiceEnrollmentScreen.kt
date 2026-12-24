@@ -373,25 +373,51 @@ fun VoiceEnrollmentScreen(
                     withContext(Dispatchers.Main) {
                         embResult.fold(
                             onSuccess = { emb ->
-                                collectedEmbeddings.add(emb)
-                                enrollmentError = null
-                                retryWarningText = null
-                                if (currentPhraseIdx + 1 >= phrases.size) {
-                                    // Final safety check: do NOT save if earphones were plugged in during enrollment
-                                    if (AudioDeviceHelper.areEarphonesConnected(context)) {
-                                        enrollmentError = AppStrings.get(
-                                            uiState.language,
-                                            R.string.str_enrollment_earphones_connected_error
+                                when (val gate = com.example.voice.verification.EnrollmentConsistencyGate.evaluatePhrase(
+                                    candidate = emb,
+                                    acceptedEmbeddings = collectedEmbeddings
+                                )) {
+                                    is com.example.voice.verification.EnrollmentConsistencyResult.RejectedOtherVoice -> {
+                                        retryWarningText = String.format(
+                                            Locale.US,
+                                            AppStrings.get(
+                                                uiState.language,
+                                                R.string.str_enrollment_other_voice_rejected
+                                            ),
+                                            gate.similarityToSession
                                         )
                                         return@fold
                                     }
-                                    // Replaces any old voiceprint completely with this 10-phrase set
-                                    onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
-                                    collectedEmbeddings.clear()
-                                    currentPhraseIdx = 0
-                                    showEnrollFlow = false
-                                } else {
-                                    currentPhraseIdx += 1
+                                    com.example.voice.verification.EnrollmentConsistencyResult.RejectedInvalidEmbedding -> {
+                                        retryWarningText = AppStrings.get(
+                                            uiState.language,
+                                            R.string.str_enrollment_invalid_speech_rejected
+                                        )
+                                        return@fold
+                                    }
+                                    is com.example.voice.verification.EnrollmentConsistencyResult.Accepted -> {
+                                        collectedEmbeddings.add(emb)
+                                        enrollmentError = null
+                                        retryWarningText = null
+                                        if (collectedEmbeddings.size >= phrases.size) {
+                                            // Final safety check: do NOT save if earphones were plugged in during enrollment
+                                            if (AudioDeviceHelper.areEarphonesConnected(context)) {
+                                                collectedEmbeddings.removeAt(collectedEmbeddings.lastIndex)
+                                                enrollmentError = AppStrings.get(
+                                                    uiState.language,
+                                                    R.string.str_enrollment_earphones_connected_error
+                                                )
+                                                return@fold
+                                            }
+                                            // Replaces any old voiceprint completely with this verified 10-phrase set
+                                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                                            collectedEmbeddings.clear()
+                                            currentPhraseIdx = 0
+                                            showEnrollFlow = false
+                                        } else {
+                                            currentPhraseIdx = collectedEmbeddings.size.coerceAtMost(phrases.lastIndex)
+                                        }
+                                    }
                                 }
                             },
                             onFailure = { err ->
@@ -1003,7 +1029,14 @@ fun VoiceEnrollmentScreen(
                                     .height(48.dp)
                                     .testTag("download_onnx_model_button")
                             ) {
-                                Text(strings.downloadPackButton, color = AmberWarn)
+                                Text(
+                                    text = if (verification.modelActionError != null) {
+                                        AppStrings.get(uiState.language, R.string.str_model_download_retry_button)
+                                    } else {
+                                        strings.downloadPackButton
+                                    },
+                                    color = AmberWarn
+                                )
                             }
                             OutlinedButton(
                                 onClick = { onnxPickerLauncher.launch(arrayOf("*/*")) },
@@ -1352,17 +1385,56 @@ fun VoiceEnrollmentScreen(
                             )
                         }
 
-                        LinearProgressIndicator(
-                            progress = {
-                                (currentPhraseIdx.toFloat() / phrases.size.toFloat()).coerceIn(0f, 1f)
-                            },
-                            color = CyanPulse,
-                            trackColor = SurfaceElevated,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(50))
+                        val verifiedCount = collectedEmbeddings.size.coerceIn(0, phrases.size)
+                        val verifiedFraction = com.example.voice.verification.EnrollmentConsistencyGate
+                            .computeVerifiedProgress(verifiedCount, phrases.size)
+                        val animatedVerifiedFraction by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = verifiedFraction,
+                            label = "enrollment_verified_progress"
                         )
+                        val verifiedPct = (verifiedFraction * 100f).toInt().coerceIn(0, 100)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        R.string.str_enrollment_verified_progress_label,
+                                        verifiedCount,
+                                        phrases.size,
+                                        verifiedPct
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (verifiedPct >= 100) EmeraldOk else CyanPulse,
+                                    modifier = Modifier.testTag("enrollment_verified_progress_text")
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { animatedVerifiedFraction },
+                                color = if (verifiedPct >= 100) EmeraldOk else CyanPulse,
+                                trackColor = SurfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .testTag("enrollment_verified_progress_bar")
+                            )
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    R.string.str_enrollment_bar_advances_only_user_hint
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
 
                         // Speaking style cue chip ABOVE the phrase
                         Surface(

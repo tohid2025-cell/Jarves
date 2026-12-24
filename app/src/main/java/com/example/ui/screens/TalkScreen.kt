@@ -192,6 +192,9 @@ fun TalkScreen(
     onSelectPersona: (AssistantPersona) -> Unit = {},
     onConfirmMemorySave: () -> Unit = {},
     onDismissMemoryConfirm: () -> Unit = {},
+    onDownloadVoiceModel: () -> Unit = {},
+    onRetryVoiceModelDownload: () -> Unit = {},
+    onDismissVoiceModelPrompt: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -820,6 +823,142 @@ fun TalkScreen(
                                 color = if (uiState.wakeWordEnabled) EmeraldOk else TextMuted,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                }
+            }
+
+            // Non-blocking First-Launch Voice Model Download Card (hidden once model is verified on disk)
+            val sv = uiState.speakerVerification
+            val showModelCard = !sv.isModelPresent && (
+                sv.isDownloadingModel ||
+                    sv.modelActionError != null ||
+                    (!uiState.modelDownloadDeferred &&
+                        uiState.startupModelAction != com.example.voice.verification.StartupModelDownloadAction.READY)
+                )
+            AnimatedVisibility(visible = showModelCard) {
+                val accentColor = when {
+                    sv.modelActionError != null -> RoseAlert
+                    sv.isDownloadingModel -> CyanPulse
+                    else -> AmberWarn
+                }
+                val pct = sv.downloadProgress?.let { (it * 100f).toInt().coerceIn(0, 100) }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard.copy(alpha = 0.88f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("home_model_download_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = AppStrings.get(uiState.language, com.example.R.string.str_model_download_card_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor
+                        )
+                        val bodyText = when {
+                            sv.isDownloadingModel -> AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_model_download_wifi_auto
+                            )
+                            sv.modelActionError != null -> AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_model_download_failed_retry
+                            )
+                            uiState.startupModelAction == com.example.voice.verification.StartupModelDownloadAction.AWAIT_METERED_PERMISSION ->
+                                AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_model_download_metered_prompt
+                                )
+                            else -> AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_model_download_offline_notice
+                            )
+                        }
+                        Text(
+                            text = bodyText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                        if (sv.isDownloadingModel) {
+                            if (sv.downloadProgress != null) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { sv.downloadProgress.coerceIn(0f, 1f) },
+                                    color = CyanPulse,
+                                    trackColor = SurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                )
+                            } else {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    color = CyanPulse,
+                                    trackColor = SurfaceElevated,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                )
+                            }
+                            Text(
+                                text = buildString {
+                                    if (sv.downloadedMb > 0f) {
+                                        append(String.format(java.util.Locale.US, "%.1f MB", sv.downloadedMb))
+                                        if (sv.totalMb > 0f) {
+                                            append(String.format(java.util.Locale.US, " / %.1f MB", sv.totalMb))
+                                        }
+                                    }
+                                    if (pct != null) append(" ($pct%)")
+                                    sv.etaSeconds?.takeIf { it > 0L }?.let { eta -> append(" • ETA ${eta}s") }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanPulse
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val isRetry = sv.modelActionError != null ||
+                                    uiState.startupModelAction == com.example.voice.verification.StartupModelDownloadAction.OFFLINE_MISSING
+                                androidx.compose.material3.Button(
+                                    onClick = { if (isRetry) onRetryVoiceModelDownload() else onDownloadVoiceModel() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(if (isRetry) "home_model_retry_button" else "home_model_download_now_button")
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            if (isRetry) com.example.R.string.str_model_download_retry_button
+                                            else com.example.R.string.str_model_download_now_button
+                                        )
+                                    )
+                                }
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = onDismissVoiceModelPrompt,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_model_download_later_button")
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            com.example.R.string.str_model_download_later_button
+                                        ),
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
