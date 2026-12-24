@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -187,6 +188,7 @@ fun SettingsScreen(
     onDeleteExternalApi: (String) -> Unit = {},
     onSelectMayaStylePreset: (MayaStylePreset) -> Unit = {},
     onToggleMayaMood: (MayaMoodPreset) -> Unit = {},
+    onToggleAllMayaMoods: () -> Unit = {},
     onPreviewMayaStyle: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
@@ -1990,6 +1992,33 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+                Spacer(Modifier.height(8.dp))
+                val allMoodsOn = activeMoods.size >= MayaMoodPreset.entries.size
+                OutlinedButton(
+                    onClick = onToggleAllMayaMoods,
+                    border = BorderStroke(
+                        1.dp,
+                        if (allMoodsOn) Color(0xFFFF8AA6) else CyanPulse.copy(alpha = 0.7f)
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("maya_mood_blend_toggle_all_button")
+                ) {
+                    Text(
+                        text = AppStrings.get(
+                            uiState.language,
+                            if (allMoodsOn) {
+                                com.example.R.string.str_maya_mood_blend_disable_all
+                            } else {
+                                com.example.R.string.str_maya_mood_blend_enable_all
+                            }
+                        ),
+                        color = if (allMoodsOn) Color(0xFFFFD6E2) else CyanPulse,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                 androidx.compose.foundation.layout.FlowRow(

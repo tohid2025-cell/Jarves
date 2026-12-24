@@ -242,9 +242,20 @@ fun JarvisApp(
                 )
             },
             confirmButton = {
-                androidx.compose.foundation.layout.Row(
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)
                 ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = viewModel::retryTtsAfterError,
+                        modifier = Modifier.testTag("tts_retry_button")
+                    ) {
+                        Text(
+                            AppStrings.get(uiState.language, com.example.R.string.str_tts_retry_button),
+                            color = com.example.ui.theme.AmberWarn
+                        )
+                    }
                     androidx.compose.material3.TextButton(
                         onClick = {
                             viewModel.dismissTtsError()
@@ -576,6 +587,7 @@ fun JarvisApp(
                                 onDeleteExternalApi = viewModel::deleteExternalApi,
                                 onSelectMayaStylePreset = viewModel::setMayaStylePreset,
                                 onToggleMayaMood = viewModel::toggleMayaMood,
+                                onToggleAllMayaMoods = viewModel::toggleAllMayaMoods,
                                 onPreviewMayaStyle = viewModel::previewMayaStyle,
                                 onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,

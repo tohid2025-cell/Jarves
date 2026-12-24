@@ -475,6 +475,116 @@ class ExampleRobolectricTest {
         assertEquals(20_000L, loaded.first().lastOccurrenceMillis)
         store.clearEvents()
     }
+
+    @Test
+    fun `v227 memory export import round trip preserves records and rejects corrupt json`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = com.example.data.local.MemoryFileStore(context)
+        val exportFile = java.io.File(context.cacheDir, "test_export_memory.json")
+        val corruptFile = java.io.File(context.cacheDir, "test_corrupt_memory.json")
+        try {
+            val original = com.example.data.local.MemoryJsonSnapshot(
+                notes = listOf(
+                    com.example.data.local.MemoryNoteEntity(
+                        content = "Lives in Dhaka",
+                        source = "typed",
+                        ownerPersona = com.example.model.MemoryScopeFilter.OWNER_SHARED
+                    )
+                ),
+                personalItems = listOf(
+                    com.example.data.local.PersonalMemoryEntity(
+                        text = "Black coffee",
+                        listName = "PREFERENCE",
+                        polarity = "LIKE",
+                        source = "typed",
+                        language = "en",
+                        ownerPersona = com.example.model.MemoryScopeFilter.OWNER_MAYA
+                    )
+                ),
+                recurringRequests = listOf(
+                    com.example.data.local.RecurringRequestItem(
+                        id = "rec-1",
+                        text = "Morning weather summary",
+                        scheduleHint = "daily morning",
+                        source = "voice",
+                        language = "en",
+                        ownerPersona = com.example.model.MemoryScopeFilter.OWNER_JARVIS
+                    )
+                )
+            )
+
+            // Save baseline atomically and export via Uri
+            org.junit.Assert.assertTrue(store.saveAtomic(original))
+            val exportRes = store.exportToUri(android.net.Uri.fromFile(exportFile), original)
+            org.junit.Assert.assertTrue("export must succeed", exportRes.isSuccess)
+            assertEquals(3, exportRes.getOrNull())
+
+            // Import back and verify every category + ownerPersona survives intact
+            val importRes = store.importFromUri(android.net.Uri.fromFile(exportFile))
+            org.junit.Assert.assertTrue("import must succeed", importRes.isSuccess)
+            val imported = importRes.getOrThrow()
+            assertEquals(1, imported.notes.size)
+            assertEquals("Lives in Dhaka", imported.notes.first().content)
+            assertEquals(com.example.model.MemoryScopeFilter.OWNER_SHARED, imported.notes.first().ownerPersona)
+            assertEquals(1, imported.personalItems.size)
+            assertEquals("Black coffee", imported.personalItems.first().text)
+            assertEquals(com.example.model.MemoryScopeFilter.OWNER_MAYA, imported.personalItems.first().ownerPersona)
+            assertEquals(1, imported.recurringRequests.size)
+            assertEquals("Morning weather summary", imported.recurringRequests.first().text)
+            assertEquals(com.example.model.MemoryScopeFilter.OWNER_JARVIS, imported.recurringRequests.first().ownerPersona)
+
+            // Corrupt JSON import must fail without touching existing memory.json
+            corruptFile.writeText("{not valid json!!!", Charsets.UTF_8)
+            val corruptRes = store.importFromUri(android.net.Uri.fromFile(corruptFile))
+            org.junit.Assert.assertTrue("corrupt JSON import must fail", corruptRes.isFailure)
+            assertEquals(3, store.load().totalCount)
+        } finally {
+            exportFile.delete()
+            corruptFile.delete()
+        }
+    }
+
+    @Test
+    fun `v227 consolidation bilingual strings parity`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals(
+            "Enable All Moods",
+            com.example.i18n.AppStrings.get(en, R.string.str_maya_mood_blend_enable_all)
+        )
+        assertEquals(
+            "সব মেজাজ চালু",
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_mood_blend_enable_all)
+        )
+        assertEquals(
+            "Are you alone? Can only your voice be heard?",
+            com.example.i18n.AppStrings.get(en, R.string.str_enrollment_alone_dialog_question)
+        )
+        assertEquals(
+            "আপনি একা আছেন কি? শুধু আপনার ভয়েস শোনা যাচ্ছে কি?",
+            com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_alone_dialog_question)
+        )
+        assertEquals(
+            "Retry TTS",
+            com.example.i18n.AppStrings.get(en, R.string.str_tts_retry_button)
+        )
+        assertEquals(
+            "আবার চেষ্টা করুন",
+            com.example.i18n.AppStrings.get(bn, R.string.str_tts_retry_button)
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_natural_voice_tip).contains("কথা বলার ভয়েসে")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_affectionate_soft_boundaries_note).contains("অধিকারবোধ")
+        )
+        org.junit.Assert.assertFalse(
+            com.example.i18n.AppStrings.get(en, R.string.str_maya_affectionate_soft_boundaries_note).contains("playful teasing")
+        )
+    }
 }
 
 

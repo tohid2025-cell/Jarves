@@ -12,12 +12,39 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve readable line numbers and source file names for ANR / Crash diagnostics
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature,InnerClasses,EnclosingMethod,AnnotationDefault,*Annotation*
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
-
+# ONNX Runtime native bridge & JNI callbacks
 -keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
+# Room entities, DAOs, and generated database classes
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao class * { *; }
+-keep class com.example.data.local.** { *; }
+
+# BuildConfig, models, diagnostics, and TTS error state
+-keep class com.example.BuildConfig { *; }
+-keep class com.example.model.** { *; }
+-keep class com.example.diagnostics.** { *; }
+-keep class com.example.voice.TtsErrorInfo { *; }
+-keep class com.example.voice.TtsErrorReason { *; }
+
+# AndroidManifest entry points (Application, Activity, Services)
+-keep public class com.example.JarvisApplication { *; }
+-keep public class com.example.MainActivity { *; }
+-keep public class com.example.vision.ScreenCaptureService { *; }
+-keep public class com.example.voice.LiveVoiceService { *; }
+-keep public class com.example.overlay.FloatingOrbOverlayService { *; }
+-keep public class com.example.phone.JarvisLockAccessibilityService { *; }
+
+# OkHttp / Okio optional TLS provider warnings
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+

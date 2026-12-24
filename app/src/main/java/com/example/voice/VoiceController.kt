@@ -105,6 +105,8 @@ class VoiceController(
         val pitchOverride: Float? = null
     )
 
+    @Volatile
+    private var lastFailedSpeakRequest: SpeakRequest? = null
     private val pendingSpeakQueue = ArrayDeque<SpeakRequest>()
     private val activeUtteranceIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val pendingRetryByUtterance = java.util.concurrent.ConcurrentHashMap<String, SpeakRequest>()
@@ -222,7 +224,10 @@ class VoiceController(
         return true
     }
 
-    private fun emitTtsFailure(errorCode: Int, detail: String) {
+    private fun emitTtsFailure(errorCode: Int, detail: String, failedRequest: SpeakRequest? = null) {
+        if (failedRequest != null) {
+            lastFailedSpeakRequest = failedRequest
+        }
         val engines = discoverInstalledTtsEngines()
         val reason = classifyTtsError(
             errorCode = errorCode,
@@ -240,6 +245,33 @@ class VoiceController(
             onTtsError(info)
             onSpeakingStateChanged(false)
         }
+    }
+
+    /**
+     * Clears failed-engine history, cleanly rebinds the device TTS engine, and replays
+     * the last failed utterance (used by the Retry button in the TTS recovery dialog).
+     */
+    fun retryLastTts(): Boolean {
+        val replay = lastFailedSpeakRequest
+        synchronized(ttsLock) {
+            triedEnginePackages.clear()
+            activeEnginePackage = null
+            try {
+                textToSpeech?.stop()
+                textToSpeech?.shutdown()
+            } catch (_: Exception) {
+            }
+            textToSpeech = null
+            ttsReady = false
+            if (replay != null) {
+                synchronized(pendingSpeakQueue) {
+                    pendingSpeakQueue.clear()
+                    pendingSpeakQueue.addLast(replay)
+                }
+            }
+        }
+        initTts(enginePackage = null)
+        return replay != null
     }
 
     private fun initTts(enginePackage: String? = null) {
@@ -1343,6 +1375,7 @@ class VoiceController(
                 }
                 if (langResult >= 0) {
                     resolvedLocale = bnIn
+                    lastRequestedLanguageSupported = true
                 } else {
                     val bnGeneric = Locale.Builder().setLanguage("bn").build()
                     langResult = try {
@@ -1426,12 +1459,14 @@ class VoiceController(
                         isTtsSpeaking.set(false)
                         cancelTtsWatchdog()
                         emitTtsFailure(
-                            TextToSpeech.ERROR,
-                            "Device TTS speak failed — check Android Speech output"
+                            errorCode = TextToSpeech.ERROR,
+                            detail = "Device TTS speak failed — check Android Speech output",
+                            failedRequest = retryReq
                         )
                     }
                 }
             } else {
+                lastFailedSpeakRequest = null
                 isTtsSpeaking.set(true)
                 postMain {
                     scheduleTtsWatchdog()

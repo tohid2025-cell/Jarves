@@ -3466,6 +3466,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         appendDiagnostic("Maya active moods: ${MayaMoodPreset.encodeSet(nextMoods)}")
     }
 
+    fun toggleAllMayaMoods() {
+        val currentState = uiState.value
+        val currentMoods = currentState.mayaConfig.effectiveMoods
+        val nextMoods = MayaMoodPreset.toggleAll(
+            current = currentMoods,
+            primaryFallback = currentState.mayaConfig.stylePreset.moodPreset
+        )
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setMayaActiveMoods(nextMoods)
+        }
+        ActiveFeatureTracker.set("MayaMoods:${MayaMoodPreset.encodeSet(nextMoods)}")
+        appendDiagnostic("Maya active moods (toggleAll): ${MayaMoodPreset.encodeSet(nextMoods)}")
+    }
+
     fun previewMayaStyle(style: com.example.model.MayaStylePreset) {
         val state = uiState.value
         val styleLabelRes = when (style) {
@@ -3514,6 +3535,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissTtsError() {
         runtimeState.update { it.copy(ttsError = null) }
+    }
+
+    fun retryTtsAfterError() {
+        runtimeState.update { it.copy(ttsError = null) }
+        voiceController.retryLastTts()
     }
 
     fun openAndroidTtsSettings() {

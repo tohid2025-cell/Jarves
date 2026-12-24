@@ -602,7 +602,7 @@
     <string name="str_maya_mood_blend_desc">Turn on any combination of moods to blend together. At least one mood stays active.</string>
     <string name="str_maya_mood_blend_min_one_toast">Keep at least one mood active for Maya.</string>
     <string name="str_maya_mood_blend_active_summary">Active moods: %1$s</string>
-    <string name="str_maya_affectionate_soft_boundaries_note">Warm &amp; Affectionate may show brief playful teasing that softens fast — never surveillance, lasting anger, or “can\'t live without me”.</string>
+    <string name="str_maya_affectionate_soft_boundaries_note">Warm &amp; Affectionate stays warm, kind, and respectful even when blended — never possessiveness, jealousy, surveillance, guilt-trips, or “can\'t live without me”.</string>
     <string name="str_memory_autosave_note">Important facts, likes/dislikes, and recurring requests save silently into one permanent memory.json file. Health, passwords/PIN/OTP, bank/card info, and NID/passport numbers are never auto-saved. Say “remember this” anytime.</string>
     <string name="str_tts_error_banner_title">Voice Output Issue (Device TTS)</string>
     <string name="str_tts_error_missing_engine">No working Text-to-Speech engine found (code %1$d). Install or enable Google Speech Services, or switch Maya to ElevenLabs.</string>
@@ -618,4 +618,17 @@
     <string name="str_mic_busy_try_again">Microphone is busy right now, please try again shortly.</string>
     <string name="str_diagnostics_repeat_count_label">Repeated %1$d× (last: %2$s)</string>
     <string name="str_diagnostics_exit_time_repeated">%1$s • Repeated %2$d×</string>
+
+    <!-- v2.27 Consolidation: Toggle All Moods, Enrollment Alone Check & TTS Retry -->
+    <string name="str_maya_mood_blend_enable_all">Enable All Moods</string>
+    <string name="str_maya_mood_blend_disable_all">Turn Off Extra Moods (Keep 1)</string>
+    <string name="str_enrollment_top_start_button">Start Voice Enrollment</string>
+    <string name="str_enrollment_top_reenroll_button">Re-enroll Voice (Alone Check)</string>
+    <string name="str_enrollment_alone_dialog_title">Quiet Environment Check</string>
+    <string name="str_enrollment_alone_dialog_question">Are you alone? Can only your voice be heard?</string>
+    <string name="str_enrollment_alone_confirm_yes">Yes, I am alone</string>
+    <string name="str_enrollment_alone_confirm_no">Cancel</string>
+    <string name="str_enrollment_natural_voice_tip">Speak in your natural everyday talking voice — not a stiff reading voice.</string>
+    <string name="str_enrollment_conversation_active_block">Please stop the active conversation first before starting Voice Enrollment.</string>
+    <string name="str_tts_retry_button">Retry TTS</string>
 </resources>

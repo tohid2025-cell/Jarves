@@ -106,30 +106,51 @@ data class EnrollmentPromptItem(
     val phraseText: String
 )
 
+/**
+ * Pure gate enforcing conversation/enrollment mutual exclusion and the "Are you alone?"
+ * confirmation requirement before Voice Enrollment can start.
+ */
+object EnrollmentGatePolicy {
+    fun isConversationBusy(
+        voiceState: com.example.model.VoiceSessionState,
+        isHandsFreeSession: Boolean,
+        isLiveModeActive: Boolean
+    ): Boolean {
+        return voiceState != com.example.model.VoiceSessionState.IDLE ||
+            isHandsFreeSession ||
+            isLiveModeActive
+    }
+
+    fun canStartEnrollment(
+        conversationBusy: Boolean,
+        aloneConfirmed: Boolean
+    ): Boolean = !conversationBusy && aloneConfirmed
+}
+
 private val ENROLLMENT_PHRASES_EN = listOf(
-    EnrollmentPromptItem("Normally", "Hey Jarvis, how is my day looking and what time is it right now?"),
-    EnrollmentPromptItem("Normally", "Remember that I like short and clear spoken answers from you."),
-    EnrollmentPromptItem("A little softer", "At night, please keep all my personal notes safe inside this phone."),
-    EnrollmentPromptItem("A little faster", "Quickly remind me about morning meetings, shopping lists, and key tasks."),
-    EnrollmentPromptItem("Normally", "Check whether today will be sunny or rainy before I step outside."),
-    EnrollmentPromptItem("From a little farther away", "Hey Jarvis, I am calling from across the room, can you hear me clearly?"),
-    EnrollmentPromptItem("Clear and firm", "Only respond to my voiceprint and quietly ignore anyone else speaking."),
-    EnrollmentPromptItem("A little softer", "Clear the chat cache when I ask, while keeping my saved memories untouched."),
-    EnrollmentPromptItem("Normally", "Before leaving home, read out any urgent reminders waiting for me."),
-    EnrollmentPromptItem("A little faster", "When I say Bye Jarvis at the end, close the conversation and free the mic.")
+    EnrollmentPromptItem("Natural speaking voice", "Tell me in your own words how your morning started today."),
+    EnrollmentPromptItem("Everyday chat voice", "Say what kind of answers you like from me when we talk."),
+    EnrollmentPromptItem("Relaxed, slightly softer", "Imagine you are talking quietly at night and say what you need reminded."),
+    EnrollmentPromptItem("Normal quick chat", "Mention two or three tasks you usually do every day."),
+    EnrollmentPromptItem("Natural speaking voice", "Talk briefly about today's weather or what you plan to do outside."),
+    EnrollmentPromptItem("From a little farther away", "Call out naturally like you are speaking from across the room."),
+    EnrollmentPromptItem("Clear everyday voice", "Say in your own words that I should only respond to your voice."),
+    EnrollmentPromptItem("Relaxed, slightly softer", "Say what things you want kept safe even if chat cache is cleared."),
+    EnrollmentPromptItem("Natural speaking voice", "Speak as if leaving home and asking for your urgent reminders."),
+    EnrollmentPromptItem("Normal quick chat", "Say goodbye naturally to finish and free the microphone.")
 )
 
 private val ENROLLMENT_PHRASES_BN = listOf(
-    EnrollmentPromptItem("স্বাভাবিকভাবে", "হ্যালো জারভিস, আজকের দিনটা কেমন যাবে আর এখন সময় কত হয়েছে?"),
-    EnrollmentPromptItem("স্বাভাবিকভাবে", "মনে রাখো, আমি সবসময় সহজ আর সংক্ষিপ্ত উত্তর শুনতে পছন্দ করি।"),
-    EnrollmentPromptItem("একটু আস্তে", "রাতে কাজের সময় আমার ফোনের সব নোট চুপচাপ নিরাপদে রাখবে।"),
-    EnrollmentPromptItem("একটু দ্রুত", "সকালের মিটিং, বাজারের তালিকা আর জরুরি কাজগুলো দ্রুত মনে করিয়ে দাও।"),
-    EnrollmentPromptItem("স্বাভাবিকভাবে", "বাইরে যাওয়ার আগে আকাশে মেঘ নাকি রোদ উঠবে তা একটু খুঁজে বলো।"),
-    EnrollmentPromptItem("একটু দূর থেকে", "হেই জারভিস, আমি ঘরের অন্য পাশ থেকে ডাকছি, তুমি কি স্পষ্ট শুনতে পাচ্ছ?"),
-    EnrollmentPromptItem("একটু জোরালো ও স্পষ্ট", "শুধু আমার কণ্ঠ চিনে উত্তর দাও, অন্য কারও কথায় কখনো সাড়া দেবে না।"),
-    EnrollmentPromptItem("একটু আস্তে", "চ্যাট ক্যাশ পরিষ্কার করে দিলেও আমার সেভ করা মেমোরি যেন অক্ষত থাকে।"),
-    EnrollmentPromptItem("স্বাভাবিকভাবে", "পথে বেরোনোর আগে জরুরি মেসেজ আর রিমাইন্ডারগুলো একবার দেখে নিও।"),
-    EnrollmentPromptItem("একটু দ্রুত", "কথা বলা শেষ হলে বাই জারভিস বলব, তখন সাথে সাথে মাইক্রোফোন ছেড়ে দেবে।")
+    EnrollmentPromptItem("স্বাভাবিক কথা বলার ভয়েস", "নিজের মতো করে বলুন আজকের সকালটা আপনার কেমন কেটেছে।"),
+    EnrollmentPromptItem("সাধারণ আড্ডার ভয়েস", "আমার কাছ থেকে আপনি কেমন সহজ ও সংক্ষিপ্ত উত্তর শুনতে চান বলুন।"),
+    EnrollmentPromptItem("একটু আস্তে, স্বাভাবিকভাবে", "রাতে চুপচাপ কথা বলার মতো করে আপনার দরকারি নোটের কথা বলুন।"),
+    EnrollmentPromptItem("একটু দ্রুত, স্বাভাবিক ভয়েসে", "প্রতিদিনের ২-৩টি জরুরি কাজ বা বাজারের তালিকার কথা নিজের মতো বলুন।"),
+    EnrollmentPromptItem("স্বাভাবিক কথা বলার ভয়েস", "আজ বাইরে আবহাওয়া কেমন বা কোথায় যেতে পারেন তা সংক্ষেপে বলুন।"),
+    EnrollmentPromptItem("একটু দূর থেকে ডাকুন", "ঘরের অন্য পাশ থেকে স্বাভাবিক গলায় ডাকার মতো করে কথা বলুন।"),
+    EnrollmentPromptItem("স্পষ্ট ও স্বাভাবিক ভয়েসে", "নিজের ভাষায় বলুন যে শুধু আপনার কণ্ঠ চিনেই যেন উত্তর দেওয়া হয়।"),
+    EnrollmentPromptItem("একটু আস্তে, স্বাভাবিকভাবে", "চ্যাট ক্যাশ পরিষ্কার হলেও মেমোরি যেন নিরাপদ থাকে তা নিজের মতো বলুন।"),
+    EnrollmentPromptItem("স্বাভাবিক কথা বলার ভয়েস", "বাইরে বের হওয়ার আগে জরুরি রিমাইন্ডার শোনার কথা স্বাভাবিকভাবে বলুন।"),
+    EnrollmentPromptItem("একটু দ্রুত, স্বাভাবিক ভয়েসে", "কথা শেষ করার মতো করে বাই জার্ভিস বলে স্বাভাবিকভাবে বিদায় নিন।")
 )
 
 @Composable
@@ -196,10 +217,30 @@ fun VoiceEnrollmentScreen(
     var micAmplitude by remember { mutableFloatStateOf(0f) }
     var enrollmentError by remember { mutableStateOf<String?>(null) }
     var retryWarningText by remember { mutableStateOf<String?>(null) }
-    var showEnrollFlow by remember(verification.hasVoiceprint) {
-        mutableStateOf(!verification.hasVoiceprint)
-    }
+    var aloneConfirmed by remember { mutableStateOf(false) }
+    var showAloneConfirmDialog by remember { mutableStateOf(false) }
+    var showEnrollFlow by remember { mutableStateOf(false) }
     val collectedEmbeddings = remember { mutableStateListOf<FloatArray>() }
+    val isConversationBusy = EnrollmentGatePolicy.isConversationBusy(
+        voiceState = uiState.voiceState,
+        isHandsFreeSession = uiState.isHandsFreeSession,
+        isLiveModeActive = uiState.isLiveSpeaking ||
+            uiState.voiceState == com.example.model.VoiceSessionState.LIVE_ACTIVE
+    )
+
+    fun requestStartEnrollmentFlow() {
+        if (isConversationBusy) {
+            showEnrollFlow = false
+            enrollmentError = AppStrings.get(
+                uiState.language,
+                R.string.str_enrollment_conversation_active_block
+            )
+            return
+        }
+        enrollmentError = null
+        retryWarningText = null
+        showAloneConfirmDialog = true
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -391,6 +432,17 @@ fun VoiceEnrollmentScreen(
 
     fun startOrStopPhrase() {
         if (isProcessingPhrase || isTestingVoice || isStartingMic) return
+        if (isConversationBusy) {
+            enrollmentError = AppStrings.get(
+                uiState.language,
+                R.string.str_enrollment_conversation_active_block
+            )
+            return
+        }
+        if (!EnrollmentGatePolicy.canStartEnrollment(isConversationBusy, aloneConfirmed)) {
+            showAloneConfirmDialog = true
+            return
+        }
         if (!verification.isModelPresent) {
             enrollmentError = String.format(
                 strings.enrollmentModelErrorPrefix,
@@ -669,6 +721,130 @@ fun VoiceEnrollmentScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary
                 )
+            }
+
+            if (showAloneConfirmDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        showAloneConfirmDialog = false
+                        if (!aloneConfirmed) showEnrollFlow = false
+                    },
+                    containerColor = SurfaceElevated,
+                    title = {
+                        Text(
+                            text = AppStrings.get(uiState.language, R.string.str_enrollment_alone_dialog_title),
+                            color = TextPrimary
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = AppStrings.get(uiState.language, R.string.str_enrollment_alone_dialog_question),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = AppStrings.get(uiState.language, R.string.str_enrollment_natural_voice_tip),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showAloneConfirmDialog = false
+                                if (isConversationBusy) {
+                                    aloneConfirmed = false
+                                    showEnrollFlow = false
+                                    enrollmentError = AppStrings.get(
+                                        uiState.language,
+                                        R.string.str_enrollment_conversation_active_block
+                                    )
+                                } else {
+                                    aloneConfirmed = true
+                                    collectedEmbeddings.clear()
+                                    currentPhraseIdx = 0
+                                    enrollmentError = null
+                                    retryWarningText = null
+                                    showEnrollFlow = true
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            modifier = Modifier.testTag("enrollment_alone_confirm_button")
+                        ) {
+                            Text(AppStrings.get(uiState.language, R.string.str_enrollment_alone_confirm_yes))
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showAloneConfirmDialog = false
+                                aloneConfirmed = false
+                                showEnrollFlow = false
+                            },
+                            modifier = Modifier.testTag("enrollment_alone_cancel_button")
+                        ) {
+                            Text(
+                                AppStrings.get(uiState.language, R.string.str_enrollment_alone_confirm_no),
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                )
+            }
+
+            // Prominent top button requiring "Are you alone?" confirmation before enrollment starts
+            Button(
+                onClick = { requestStartEnrollmentFlow() },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isConversationBusy) SurfaceElevated else CyanPulse,
+                    contentColor = if (isConversationBusy) AmberWarn else BgObsidian
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("enrollment_top_start_button")
+            ) {
+                Icon(
+                    imageVector = JarvisIcons.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = AppStrings.get(
+                        uiState.language,
+                        if (verification.hasVoiceprint) {
+                            R.string.str_enrollment_top_reenroll_button
+                        } else {
+                            R.string.str_enrollment_top_start_button
+                        }
+                    ),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (isConversationBusy) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AmberWarn.copy(alpha = 0.16f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("enrollment_conversation_busy_banner")
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, R.string.str_enrollment_conversation_active_block),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberWarn,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
 
             // On-device privacy & replace info card
@@ -1015,13 +1191,7 @@ fun VoiceEnrollmentScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    collectedEmbeddings.clear()
-                                    currentPhraseIdx = 0
-                                    enrollmentError = null
-                                    retryWarningText = null
-                                    showEnrollFlow = true
-                                },
+                                onClick = { requestStartEnrollmentFlow() },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -1041,11 +1211,12 @@ fun VoiceEnrollmentScreen(
                             OutlinedButton(
                                 onClick = {
                                     activeJob?.cancel()
-                                    recorder.release()
+                                    recorder.releaseAsync()
                                     isStartingMic = false
                                     isRecording = false
                                     isProcessingPhrase = false
                                     isTestingVoice = false
+                                    aloneConfirmed = false
                                     collectedEmbeddings.clear()
                                     currentPhraseIdx = 0
                                     testResultText = null
@@ -1053,7 +1224,7 @@ fun VoiceEnrollmentScreen(
                                     enrollmentError = null
                                     retryWarningText = null
                                     onDeleteVoiceprint()
-                                    showEnrollFlow = true
+                                    showEnrollFlow = false
                                 },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
                                 shape = RoundedCornerShape(14.dp),

@@ -602,7 +602,7 @@
     <string name="str_maya_mood_blend_desc">যেকোনো একাধিক মেজাজ একসাথে চালু রাখলে সেগুলো মিশিয়ে কথা বলবে। কমপক্ষে ১টি মেজাজ চালু থাকবে।</string>
     <string name="str_maya_mood_blend_min_one_toast">মায়ার জন্য কমপক্ষে একটি মেজাজ চালু রাখতে হবে।</string>
     <string name="str_maya_mood_blend_active_summary">চালু মেজাজ: %1$s</string>
-    <string name="str_maya_affectionate_soft_boundaries_note">উষ্ণ ও স্নেহশীল মুডে এক-কথায় দ্রুত গলে যাওয়া হালকা মজার অভিমান থাকতে পারে — কখনো নজরদারি, দীর্ঘ রাগ বা “আমাকে ছাড়া চলবে না” ধরনের কথা নয়।</string>
+    <string name="str_maya_affectionate_soft_boundaries_note">উষ্ণ ও স্নেহশীল মুড অন্য মেজাজের সাথে মিশলেও কখনো অধিকারবোধ, ঈর্ষা, নজরদারি, অপরাধবোধ বা “আমাকে ছাড়া চলবে না” বলবে না।</string>
     <string name="str_memory_autosave_note">গুরুত্বপূর্ণ তথ্য, পছন্দ-অপছন্দ ও নিয়মিত অনুরোধ চুপচাপ একটি স্থায়ী memory.json ফাইলে অটো-সেভ হবে। স্বাস্থ্য, পাসওয়ার্ড/পিন/OTP, ব্যাংক/কার্ড ও NID/পাসপোর্ট তথ্য কখনো অটো-সেভ হবে না। প্রয়োজনে “এটা মনে রাখো” বলুন।</string>
     <string name="str_tts_error_banner_title">ভয়েস আউটপুট সমস্যা (Device TTS)</string>
     <string name="str_tts_error_missing_engine">সচল কোনো Text-to-Speech ইঞ্জিন পাওয়া যায়নি (কোড %1$d)। Google Speech Services চালু/ইনস্টল করুন অথবা ElevenLabs ব্যবহার করুন।</string>
@@ -618,4 +618,17 @@
     <string name="str_mic_busy_try_again">মাইক এখন ব্যস্ত, একটু পরে আবার চেষ্টা করুন</string>
     <string name="str_diagnostics_repeat_count_label">%1$d বার হয়েছে (শেষ: %2$s)</string>
     <string name="str_diagnostics_exit_time_repeated">%1$s • %2$d বার</string>
+
+    <!-- v2.27 Consolidation: Toggle All Moods, Enrollment Alone Check & TTS Retry -->
+    <string name="str_maya_mood_blend_enable_all">সব মেজাজ চালু</string>
+    <string name="str_maya_mood_blend_disable_all">অতিরিক্ত মেজাজ বন্ধ (১টি চালু রাখো)</string>
+    <string name="str_enrollment_top_start_button">এনরোলমেন্ট শুরু করুন</string>
+    <string name="str_enrollment_top_reenroll_button">পুনরায় এনরোল করুন (একা যাচাই)</string>
+    <string name="str_enrollment_alone_dialog_title">নিরিবিলি পরিবেশ যাচাই</string>
+    <string name="str_enrollment_alone_dialog_question">আপনি একা আছেন কি? শুধু আপনার ভয়েস শোনা যাচ্ছে কি?</string>
+    <string name="str_enrollment_alone_confirm_yes">হ্যাঁ, আমি একা আছি</string>
+    <string name="str_enrollment_alone_confirm_no">বাতিল</string>
+    <string name="str_enrollment_natural_voice_tip">স্বাভাবিকভাবে নিজের কথা বলার ভয়েসে বলুন — পড়ার ভয়েসে নয়।</string>
+    <string name="str_enrollment_conversation_active_block">ভয়েস এনরোলমেন্ট শুরু করার আগে চলমান কথোপকথন বন্ধ করুন।</string>
+    <string name="str_tts_retry_button">আবার চেষ্টা করুন</string>
 </resources>

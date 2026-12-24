@@ -1135,8 +1135,8 @@ class ExampleUnitTest {
             moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
         )
         assertTrue(bnPrompt.contains("ঘুমিয়েছো?"))
-        assertTrue(bnPrompt.contains("ক্ষণস্থায়ী অভিমান"))
-        assertTrue(bnPrompt.contains("বেশিক্ষণ রাগ"))
+        assertTrue(bnPrompt.contains("অন্য যেকোনো মেজাজের সাথে মিশলেও"))
+        assertTrue(bnPrompt.contains("অধিকারবোধ, ঈর্ষা, নজরদারি"))
         assertTrue(bnPrompt.contains("কার সাথে ছিলে?"))
         assertTrue(bnPrompt.contains("আমাকে ছাড়া চলবে না"))
         assertTrue(bnPrompt.contains("বাস্তব সম্পর্কের বিকল্প নও"))
@@ -1146,8 +1146,8 @@ class ExampleUnitTest {
             moodPreset = com.example.model.MayaMoodPreset.WARM_AFFECTIONATE
         )
         assertTrue(enPrompt.contains("Did you sleep well?"))
-        assertTrue(enPrompt.contains("mock-pout"))
-        assertTrue(enPrompt.contains("Never hold a grudge"))
+        assertTrue(enPrompt.contains("Even when blended with ANY other mood"))
+        assertTrue(enPrompt.contains("NEVER express possessiveness, jealousy, monitoring/surveillance, guilt-trips"))
         assertTrue(enPrompt.contains("who were you with?"))
         assertTrue(enPrompt.contains("cannot replace real human relationships"))
     }
@@ -1206,18 +1206,35 @@ class ExampleUnitTest {
         )
         assertEquals(setOf(com.example.model.MayaMoodPreset.WARM_CARING), neverEmpty)
 
-        // Blended prompt includes ALL active moods
+        // Toggle-all enables all 5 moods; tapping again collapses back to 1 primary active
+        val allEnabled = com.example.model.MayaMoodPreset.toggleAll(
+            current = setOf(com.example.model.MayaMoodPreset.WARM_CARING),
+            primaryFallback = com.example.model.MayaMoodPreset.WARM_CARING
+        )
+        assertEquals(com.example.model.MayaMoodPreset.entries.size, allEnabled.size)
+        val collapsed = com.example.model.MayaMoodPreset.toggleAll(
+            current = allEnabled,
+            primaryFallback = com.example.model.MayaMoodPreset.CALM_THOUGHTFUL
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.CALM_THOUGHTFUL), collapsed)
+
+        // Blended prompt includes ALL active moods, conflict resolution, and strict zero-possessiveness rules
         val blendedPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
             language = AppLanguage.ENGLISH,
             activeMoods = setOf(
                 com.example.model.MayaMoodPreset.WARM_AFFECTIONATE,
-                com.example.model.MayaMoodPreset.CALM_THOUGHTFUL
+                com.example.model.MayaMoodPreset.CALM_THOUGHTFUL,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL,
+                com.example.model.MayaMoodPreset.SUPPORTIVE_HONEST
             )
         )
         assertTrue(blendedPrompt.contains("BLENDED MOODS"))
+        assertTrue(blendedPrompt.contains("MOOD CONFLICT RESOLUTION"))
         assertTrue(blendedPrompt.contains("Warm & Affectionate"))
         assertTrue(blendedPrompt.contains("Calm & Thoughtful"))
-        assertTrue(blendedPrompt.contains("mock-pout"))
+        assertTrue(blendedPrompt.contains("strictly zero possessiveness, jealousy, surveillance, mock-pout pressure, or dependency"))
+        assertTrue(blendedPrompt.contains("Even when blended with ANY other mood"))
+        assertTrue(blendedPrompt.contains("আমাকে ছাড়া চলবে না"))
 
         // Each Maya Style preset has a distinct (rate, pitch) pair for audio previews
         val tunings = com.example.model.MayaStylePreset.entries.map { it.sampleRate to it.samplePitch }.toSet()
@@ -1558,6 +1575,44 @@ class ExampleUnitTest {
         )
         assertTrue(report.contains("Repeat Count: 3x"))
         assertTrue(report.contains("Last Seen:"))
+    }
+
+    @Test
+    fun v227EnrollmentGateBlocksActiveConversationAndRequiresAloneConfirm() {
+        val gate = com.example.ui.screens.EnrollmentGatePolicy
+        assertFalse(
+            gate.isConversationBusy(
+                voiceState = com.example.model.VoiceSessionState.IDLE,
+                isHandsFreeSession = false,
+                isLiveModeActive = false
+            )
+        )
+        assertTrue(
+            gate.isConversationBusy(
+                voiceState = com.example.model.VoiceSessionState.LISTENING,
+                isHandsFreeSession = false,
+                isLiveModeActive = false
+            )
+        )
+        assertTrue(
+            gate.isConversationBusy(
+                voiceState = com.example.model.VoiceSessionState.IDLE,
+                isHandsFreeSession = true,
+                isLiveModeActive = false
+            )
+        )
+        assertTrue(
+            gate.isConversationBusy(
+                voiceState = com.example.model.VoiceSessionState.IDLE,
+                isHandsFreeSession = false,
+                isLiveModeActive = true
+            )
+        )
+
+        assertFalse(gate.canStartEnrollment(conversationBusy = true, aloneConfirmed = true))
+        assertFalse(gate.canStartEnrollment(conversationBusy = false, aloneConfirmed = false))
+        assertFalse(gate.canStartEnrollment(conversationBusy = true, aloneConfirmed = false))
+        assertTrue(gate.canStartEnrollment(conversationBusy = false, aloneConfirmed = true))
     }
 }
 
