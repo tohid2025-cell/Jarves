@@ -628,6 +628,59 @@ fun TalkScreen(
                     }
                 }
 
+                // Uncertain voice confirmation tick card — placed ABOVE the X/20 progress bar (v2.32)
+                AnimatedVisibility(visible = uiState.pendingUncertainVoicePrompt) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberWarn.copy(alpha = 0.18f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.75f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("speaking_alone_confirm_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_speaking_alone_confirm_question
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            androidx.compose.material3.TextButton(
+                                onClick = onConfirmSpeakingAloneYes,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("speaking_alone_yes_button")
+                            ) {
+                                Text(
+                                    text = "✓ ${AppStrings.get(uiState.language, com.example.R.string.str_yes)}",
+                                    color = EmeraldOk,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = onConfirmSpeakingAloneNo,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("speaking_alone_no_button")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_no),
+                                    color = RoseAlert,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Persistent 2-Stage (10 + 10 = 20) Enrollment Progress Bar at the top of Home
                 val enrolledCount = uiState.enrollmentVerifiedCount.coerceIn(0, uiState.enrollmentTotalTarget)
                 val enrollFraction = com.example.voice.EnrollmentStagePolicy.progressFraction(enrolledCount)
@@ -695,58 +748,6 @@ fun TalkScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("home_enrollment_failure_reason")
                             )
-                        }
-                    }
-                }
-
-                // Uncertain voice confirmation prompt ("Is it just you speaking?")
-                AnimatedVisibility(visible = uiState.pendingUncertainVoicePrompt) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AmberWarn.copy(alpha = 0.16f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("speaking_alone_confirm_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = AppStrings.get(
-                                    uiState.language,
-                                    com.example.R.string.str_speaking_alone_confirm_question
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            androidx.compose.material3.TextButton(
-                                onClick = onConfirmSpeakingAloneYes,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("speaking_alone_yes_button")
-                            ) {
-                                Text(
-                                    text = AppStrings.get(uiState.language, com.example.R.string.str_yes),
-                                    color = EmeraldOk,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            androidx.compose.material3.TextButton(
-                                onClick = onConfirmSpeakingAloneNo,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("speaking_alone_no_button")
-                            ) {
-                                Text(
-                                    text = AppStrings.get(uiState.language, com.example.R.string.str_no),
-                                    color = RoseAlert,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                         }
                     }
                 }

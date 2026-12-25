@@ -12,8 +12,10 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Switch languages anytime using the **`EN | বাং`** toggle on the **Home** screen or inside **Settings**.
 - Voice recognition works in both **English** and **Bangla**.
 
-## Current Features (v2.31 — versionCode 42)
+## Current Features (v2.32 — versionCode 43)
 
+- Voice enrollment uncertain-voice confirmation tick card placed **above** the `X / 20` progress bar (`"Was this only you speaking?"`) when **Speaking Alone** detects an uncertain or possible other voice — Yes adds +1, No discards without advancing, asked at most once per sentence, and every tick logs as `INFO` in Diagnostics
+- Upgraded Maya **Custom Mood (Custom Character)** with built-in **Deep Analysis** (`"Do you mean…?"`), **Loving Emotion**, respect for outside relationships, honest non-pressuring opinion, and a separate manual **Forbidden Behaviors** box whose entries are automatically excluded from custom descriptions and strictly blocked in responses
 - Modular Settings Hub with 11 lightweight category cards, 180ms slide transitions, scroll restoration, and lazy loading
 - Music section with zero-copy SAF folder picker, Notification Access controls (YouTube Music / Spotify), foreground-only corner audio-only mini webpage (5s/10s pause auto-resume, no downloads, no background playback, no ad skipping), Mute Mic During Ads toggle (default OFF), YouTube policy notice, Jarvis/Maya voice music control, and auto-pause while speaking
 - Dynamic Capability Registry injected into every turn with explicit EN/BN disabled reasons (e.g., `"Calling permission is not granted."`)

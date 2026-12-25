@@ -202,7 +202,7 @@ fun SettingsScreen(
     onToggleMayaMood: (MayaMoodPreset) -> Unit = {},
     onToggleAllMayaMoods: () -> Unit = {},
     onToggleMayaCustomMood: (Boolean) -> Unit = {},
-    onSaveMayaCustomMoodDescription: (String) -> Unit = {},
+    onSaveMayaCustomMoodDescription: (String, String) -> Unit = { _, _ -> },
     onPreviewMayaStyle: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
@@ -2270,8 +2270,17 @@ fun SettingsScreen(
                 var customMoodDraft by remember(uiState.mayaConfig.customMoodDescription) {
                     mutableStateOf(uiState.mayaConfig.customMoodDescription)
                 }
+                var customForbiddenDraft by remember(uiState.mayaConfig.customForbiddenBehaviors) {
+                    mutableStateOf(uiState.mayaConfig.customForbiddenBehaviors)
+                }
                 val hasForbiddenDraft = remember(customMoodDraft) {
-                    com.example.model.CustomMoodSafetyGuard.containsForbiddenDependency(customMoodDraft)
+                    com.example.model.CustomMoodSafetyGuard.containsForbiddenBoundary(customMoodDraft)
+                }
+                val matchedManualForbidden = remember(customMoodDraft, customForbiddenDraft) {
+                    com.example.model.CustomMoodSafetyGuard.findMatchedManualForbidden(
+                        description = customMoodDraft,
+                        manualForbiddenRaw = customForbiddenDraft
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -2318,6 +2327,14 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("maya_custom_mood_switch")
                             )
                         }
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_maya_custom_pillars_hint
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOk
+                        )
                         OutlinedTextField(
                             value = customMoodDraft,
                             onValueChange = {
@@ -2347,6 +2364,35 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("maya_custom_mood_input")
                         )
+                        OutlinedTextField(
+                            value = customForbiddenDraft,
+                            onValueChange = {
+                                if (it.length <= com.example.model.CustomMoodSafetyGuard.MAX_FORBIDDEN_BEHAVIORS_CHARS) {
+                                    customForbiddenDraft = it
+                                }
+                            },
+                            label = {
+                                Text(
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_forbidden_label
+                                    )
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_forbidden_hint
+                                    )
+                                )
+                            },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("maya_custom_forbidden_input")
+                        )
                         if (hasForbiddenDraft) {
                             Text(
                                 text = AppStrings.get(
@@ -2358,6 +2404,18 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("maya_custom_mood_forbidden_warning")
                             )
                         }
+                        if (matchedManualForbidden.isNotEmpty()) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_maya_custom_forbidden_match_warning_fmt,
+                                    matchedManualForbidden.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoseAlert,
+                                modifier = Modifier.testTag("maya_custom_manual_forbidden_warning")
+                            )
+                        }
                         Text(
                             text = AppStrings.get(
                                 uiState.language,
@@ -2367,7 +2425,7 @@ fun SettingsScreen(
                             color = AmberWarn
                         )
                         Button(
-                            onClick = { onSaveMayaCustomMoodDescription(customMoodDraft) },
+                            onClick = { onSaveMayaCustomMoodDescription(customMoodDraft, customForbiddenDraft) },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CyanPulse,

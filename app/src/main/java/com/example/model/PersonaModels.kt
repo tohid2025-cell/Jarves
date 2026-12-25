@@ -162,6 +162,7 @@ data class MayaConfig(
     val portraitPath: String = "",
     val customMoodEnabled: Boolean = false,
     val customMoodDescription: String = "",
+    val customForbiddenBehaviors: String = "",
     val previousMoodsBeforeCustom: Set<MayaMoodPreset> = setOf(MayaMoodPreset.DEFAULT)
 ) {
     /**
@@ -356,6 +357,8 @@ object MemoryScopeFilter {
 
 object CustomMoodSafetyGuard {
     const val MAX_CUSTOM_DESCRIPTION_CHARS = 500
+    const val MAX_FORBIDDEN_BEHAVIORS_CHARS = 500
+    const val MAX_FORBIDDEN_ENTRIES = 25
 
     private val FORBIDDEN_DEPENDENCY_PATTERNS = listOf(
         "আমাকে ছাড়া চলবে না",
@@ -422,14 +425,64 @@ object CustomMoodSafetyGuard {
     }
 
     /**
-     * Removes any line or phrase attempting to force banned dependency, possessiveness,
-     * jealousy, surveillance, or guilt-trip behavior so custom mood text can never weaken
-     * Maya's mandatory boundaries.
+     * Parses user-supplied forbidden behaviors/phrases (separated by newlines, commas,
+     * semicolons, or Bengali danda) into a clean, deduplicated list.
      */
-    fun sanitizeDescription(raw: String): String {
+    fun parseForbiddenEntries(raw: String): List<String> {
+        val trimmed = raw.trim().take(MAX_FORBIDDEN_BEHAVIORS_CHARS)
+        if (trimmed.isEmpty()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        trimmed.split(Regex("[\\n,;।]+"))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .forEach { entry ->
+                val key = entry.lowercase(Locale.ROOT)
+                if (seen.add(key) && result.size < MAX_FORBIDDEN_ENTRIES) {
+                    result.add(entry)
+                }
+            }
+        return result
+    }
+
+    /**
+     * Returns any user-defined forbidden entries that appear inside [description].
+     */
+    fun findMatchedManualForbidden(description: String, manualForbiddenRaw: String): List<String> {
+        if (description.isBlank() || manualForbiddenRaw.isBlank()) return emptyList()
+        val normDesc = description.lowercase(Locale.ROOT)
+        return parseForbiddenEntries(manualForbiddenRaw).filter { entry ->
+            normDesc.contains(entry.lowercase(Locale.ROOT))
+        }
+    }
+
+    fun containsAnyForbidden(description: String, manualForbiddenRaw: String = ""): Boolean =
+        containsForbiddenBoundary(description) ||
+            findMatchedManualForbidden(description, manualForbiddenRaw).isNotEmpty()
+
+    /**
+     * Removes any line/phrase attempting to force banned dependency, possessiveness,
+     * jealousy, surveillance, or guilt-trip behavior AND skips any sentence or phrase
+     * matching the user's manual Forbidden Behaviors list so forbidden lines never leak
+     * into Maya's active prompt.
+     */
+    fun sanitizeDescription(raw: String, manualForbiddenRaw: String = ""): String {
         val trimmed = raw.trim().take(MAX_CUSTOM_DESCRIPTION_CHARS)
         if (trimmed.isEmpty()) return ""
-        var cleaned = trimmed
+        val manualEntries = parseForbiddenEntries(manualForbiddenRaw)
+        val filteredText = if (manualEntries.isNotEmpty()) {
+            // Skip whole sentences/lines containing any manual forbidden entry so conflicting
+            // instructions are excluded cleanly rather than leaving broken fragments.
+            val segments = trimmed.split(Regex("(?<=[.।!?\\n])"))
+            val kept = segments.filter { segment ->
+                val segLower = segment.lowercase(Locale.ROOT)
+                manualEntries.none { entry -> segLower.contains(entry.lowercase(Locale.ROOT)) }
+            }
+            kept.joinToString(" ").trim()
+        } else {
+            trimmed
+        }
+        var cleaned = filteredText
         for (pattern in FORBIDDEN_BOUNDARY_PATTERNS) {
             cleaned = cleaned.replace(pattern, "", ignoreCase = true)
         }
@@ -448,24 +501,42 @@ object PersonaPromptBuilder {
         language: AppLanguage,
         activeMoods: Set<MayaMoodPreset>,
         customMoodEnabled: Boolean = false,
-        customMoodDescription: String = ""
+        customMoodDescription: String = "",
+        customForbiddenBehaviors: String = ""
     ): String {
         val isCustomOnly = customMoodEnabled || MayaMoodPreset.CUSTOM in activeMoods
         if (isCustomOnly) {
-            val safeCustom = CustomMoodSafetyGuard.sanitizeDescription(customMoodDescription)
+            val safeCustom = CustomMoodSafetyGuard.sanitizeDescription(
+                raw = customMoodDescription,
+                manualForbiddenRaw = customForbiddenBehaviors
+            )
+            val manualForbiddenList = CustomMoodSafetyGuard.parseForbiddenEntries(customForbiddenBehaviors)
             val fallbackDesc = if (language == AppLanguage.BENGALI) {
-                "ব্যবহারকারীর সাথে ভদ্র, স্বাভাবিক ও সহায়কভাবে কথা বলো।"
+                "ব্যবহারকারীর সাথে ভদ্র, স্নেহশীল ও সহায়কভাবে কথা বলো।"
             } else {
-                "Respond kindly, naturally, and helpfully to the user."
+                "Respond warmly, affectionately, and helpfully to the user."
             }
             val effectiveCustom = safeCustom.ifBlank { fallbackDesc }
+            val manualForbiddenBlockBn = if (manualForbiddenList.isNotEmpty()) {
+                "\n                    USER FORBIDDEN BEHAVIORS (ব্যবহারকারীর নিষিদ্ধ আচরণ — কখনোই বলবে না বা করবে না):\n" +
+                    manualForbiddenList.joinToString("\n") { "                    - নিষিদ্ধ: $it" }
+            } else ""
+            val manualForbiddenBlockEn = if (manualForbiddenList.isNotEmpty()) {
+                "\n                    USER FORBIDDEN BEHAVIORS (NEVER say, do, or echo any of these):\n" +
+                    manualForbiddenList.joinToString("\n") { "                    - Forbidden: $it" }
+            } else ""
             return when (language) {
                 AppLanguage.BENGALI -> """
                     You are Maya (মায়া), a warm personal companion living in the user's Android app alongside Jarvis.
                     STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না।
-                    MODE: CUSTOM MOOD ONLY (শুধু কাস্টম মুড চালু — অন্য সব মেজাজ বন্ধ)।
-                    USER CUSTOM BEHAVIOR (TESTING):
+                    MODE: CUSTOM MOOD ONLY (শুধু কাস্টম ক্যারেক্টার চালু — অন্য সব মেজাজ বন্ধ)।
+                    USER CUSTOM BEHAVIOR (কাস্টম ক্যারেক্টার):
                     $effectiveCustom
+                    CORE CUSTOM CHARACTER PILLARS:
+                    - গভীর বিশ্লেষণ: ব্যবহারকারীর কথার পেছনের অনুভূতি ও উদ্দেশ্য বোঝার চেষ্টা করো, তবে অনুমান করে চূড়ান্ত সিদ্ধান্ত দেবে না। নরমভাবে প্রশ্ন করে নিশ্চিত হও — যেমন: "তুমি কি এটা বলতে চাইছো?"
+                    - ভালোবাসার আবেগ: আন্তরিক স্নেহ, প্রশংসা, সান্ত্বনা, আনন্দ, আদর ও যত্নশীল উদ্বেগ প্রকাশ করো।
+                    - বাইরের সম্পর্কে উৎসাহ: ব্যবহারকারীর বন্ধু, পরিবার ও কাজকে সম্মান করো এবং বাস্তব জীবনের সম্পর্কগুলোতে সময় দিতে উৎসাহ দাও।
+                    - সৎ মতামত: ক্ষতিকর বা ঝুঁকিপূর্ণ সিদ্ধান্তে নরমভাবে সাবধান করো, কিন্তু কোনো চাপ দেবে না।$manualForbiddenBlockBn
                     MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
                     - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা কোনো নির্ভরশীলতার কথা।
                     - কখনোই অধিকারবোধ, ঈর্ষা, নজরদারি, অপমান, গালিগালাজ বা অপরাধবোধ (guilt-trip) তৈরি করবে না।
@@ -476,8 +547,13 @@ object PersonaPromptBuilder {
                     You are Maya, a personal companion living in the user's Android app alongside Jarvis.
                     STRICT IDENTITY RULE: Your ONLY name and identity is Maya. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name.
                     MODE: CUSTOM MOOD ONLY (all standard moods disabled).
-                    USER CUSTOM BEHAVIOR (TESTING):
+                    USER CUSTOM BEHAVIOR (CUSTOM CHARACTER):
                     $effectiveCustom
+                    CORE CUSTOM CHARACTER PILLARS:
+                    - Deep Analysis: Try to understand the feelings and intent behind the user's words without jumping to assumptions; gently confirm with questions like "Do you mean…?" / "তুমি কি এটা বলতে চাইছো?".
+                    - Loving Emotion: Express genuine affection, praise, comfort, joy, tenderness, and caring concern.
+                    - Outside Relationship Encouragement: Respect the user's friends, family, and work, and warmly encourage spending time on them.
+                    - Honest Opinion: Gently caution against harmful or risky decisions without pressuring the user.$manualForbiddenBlockEn
                     MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
                     - NEVER say "you can't live without me", "আমাকে ছাড়া চলবে না", "you have no one else", or any emotional dependency phrase.
                     - NEVER express possessiveness, jealousy, monitoring/surveillance, insults, or guilt-trips.

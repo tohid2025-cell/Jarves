@@ -608,7 +608,9 @@ fun JarvisApp(
                                 onToggleMayaMood = viewModel::toggleMayaMood,
                                 onToggleAllMayaMoods = viewModel::toggleAllMayaMoods,
                                 onToggleMayaCustomMood = viewModel::setMayaCustomMoodEnabled,
-                                onSaveMayaCustomMoodDescription = viewModel::saveMayaCustomMoodDescription,
+                                onSaveMayaCustomMoodDescription = { desc, forbidden ->
+                                    viewModel.saveMayaCustomMoodDescription(desc, forbidden)
+                                },
                                 onPreviewMayaStyle = viewModel::previewMayaStyle,
                                 onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,

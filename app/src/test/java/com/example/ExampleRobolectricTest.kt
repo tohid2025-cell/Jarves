@@ -656,8 +656,8 @@ class ExampleRobolectricTest {
         )
         assertEquals("একা কথা বলছি", com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_off_chip))
         assertEquals("Speaking Alone", com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_off_chip))
-        assertEquals("এটা কি শুধু আপনি কথা বলছেন?", com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirm_question))
-        assertEquals("Is it just you speaking?", com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_confirm_question))
+        assertEquals("এটা কি শুধু আপনি কথা বলেছেন?", com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirm_question))
+        assertEquals("Was this only you speaking?", com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_confirm_question))
         org.junit.Assert.assertTrue(
             com.example.i18n.AppStrings.get(en, R.string.str_enrollment_milestone_10).contains("10 / 20")
         )
@@ -781,6 +781,41 @@ class ExampleRobolectricTest {
         assertEquals(1, decoded.size)
         assertEquals("YouTube", decoded[0].label)
         assertEquals("https://m.youtube.com", decoded[0].url)
+    }
+
+    @Test
+    fun v232BilingualStringsParity() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals(
+            "Was this only you speaking?",
+            com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_confirm_question)
+        )
+        assertEquals(
+            "এটা কি শুধু আপনি কথা বলেছেন?",
+            com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirm_question)
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_maya_custom_pillars_hint).contains("Do you mean")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_custom_pillars_hint).contains("তুমি কি এটা বলতে চাইছো?")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_maya_custom_forbidden_label).contains("Forbidden")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_custom_forbidden_label).contains("নিষিদ্ধ আচরণ")
+        )
+        assertFalse(
+            com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_confirmed_added).isBlank()
+        )
+        assertFalse(
+            com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirmed_added).isBlank()
+        )
     }
 }
 

@@ -665,7 +665,7 @@
     <string name="str_speaking_alone_off_chip">Speaking Alone</string>
     <string name="str_speaking_alone_on_note">Speaking Alone ON — learning your voiceprint during conversation.</string>
     <string name="str_speaking_alone_off_note">Speaking Alone OFF — automatic voiceprint learning paused.</string>
-    <string name="str_speaking_alone_confirm_question">Is it just you speaking?</string>
+    <string name="str_speaking_alone_confirm_question">Was this only you speaking?</string>
     <string name="str_speaking_alone_learned_note">Got it — blended your voice sample safely.</string>
     <string name="str_speaking_alone_discarded_note">Okay — sample discarded.</string>
     <string name="str_yes">Yes</string>
@@ -762,5 +762,13 @@
     <string name="enrollment_backup_restored_toast">Previous backup voiceprint restored.</string>
     <string name="enrollment_reenroll_backup_note">Re-enrolling saves a backup of your current voiceprint so you can restore it anytime.</string>
     <string name="enrollment_min_duration_hint">Hold clear speech for at least 3 seconds per sentence (starts progress at 2/20).</string>
+
+    <!-- v2.32 Uncertain-Voice Enrollment Tick & Custom Character Forbidden Box -->
+    <string name="str_speaking_alone_confirmed_added">Confirmed — sentence added to your voice enrollment (+1).</string>
+    <string name="str_maya_custom_pillars_hint">Built-in Custom Character traits: deep analysis (confirms with \"Do you mean…?\"), loving warmth, respect for friends/family/work, and honest non-pressuring advice.</string>
+    <string name="str_maya_custom_forbidden_label">Forbidden behaviors (never say or do)</string>
+    <string name="str_maya_custom_forbidden_hint">Write lines or phrases separated by commas or new lines...</string>
+    <string name="str_maya_custom_forbidden_skipped_notice">Matching forbidden sentences were automatically skipped from your custom description.</string>
+    <string name="str_maya_custom_forbidden_match_warning_fmt">Forbidden text detected in description (%1$s) — offending sentences will be skipped on save.</string>
 </resources>
 

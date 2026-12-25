@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v231VersionManifestMatchesBuildConfig() {
-        assertEquals(42, BuildConfig.VERSION_CODE)
-        assertEquals("2.31", BuildConfig.VERSION_NAME)
+    fun v232VersionManifestMatchesBuildConfig() {
+        assertEquals(43, BuildConfig.VERSION_CODE)
+        assertEquals("2.32", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(42, parsed!!.versionCode)
-        assertEquals("2.31", parsed.versionName)
+        assertEquals(43, parsed!!.versionCode)
+        assertEquals("2.32", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.31"))
-        assertTrue(parsed.changelogBn.contains("v2.31"))
+        assertTrue(parsed.changelogEn.contains("v2.32"))
+        assertTrue(parsed.changelogBn.contains("v2.32"))
     }
 
     @Test
@@ -2056,6 +2056,70 @@ class ExampleUnitTest {
         assertEquals(0, policy.initialBarCount(hasInitialVoiceprint = false, storedProgress = 5))
         assertEquals(2, policy.initialBarCount(hasInitialVoiceprint = true, storedProgress = 0))
         assertEquals(14, policy.initialBarCount(hasInitialVoiceprint = true, storedProgress = 14))
+    }
+
+    @Test
+    fun v232EnrollmentConfirmDeduperAsksOncePerSentence() {
+        val deduper = com.example.voice.EnrollmentConfirmDeduper(maxRememberedIds = 5)
+        assertTrue(deduper.tryMarkPrompted("turn_1"))
+        assertFalse(deduper.tryMarkPrompted("turn_1")) // never twice for the same sentence
+        assertTrue(deduper.wasPrompted("turn_1"))
+        assertTrue(deduper.tryMarkPrompted("turn_2"))
+        assertFalse(deduper.tryMarkPrompted("   "))
+        deduper.clear()
+        assertTrue(deduper.tryMarkPrompted("turn_1"))
+    }
+
+    @Test
+    fun v232CustomCharacterDeepAnalysisLovingEmotionAndManualForbiddenBox() {
+        val guard = com.example.model.CustomMoodSafetyGuard
+        val manualForbidden = "রাগ করে কথা বলো\nscold me, ignore my family"
+        val parsedForbidden = guard.parseForbiddenEntries(manualForbidden)
+        assertEquals(3, parsedForbidden.size)
+
+        // Sentence containing a manual forbidden entry must be skipped while loving sentence stays
+        val rawDesc = "ভালোবাসার মানুষের মতো আদর করে কথা বলো। মাঝে মাঝে রাগ করে কথা বলো। সবসময় সান্ত্বনা দাও।"
+        val matched = guard.findMatchedManualForbidden(rawDesc, manualForbidden)
+        assertEquals(listOf("রাগ করে কথা বলো"), matched)
+
+        val cleanedBn = guard.sanitizeDescription(rawDesc, manualForbidden)
+        assertTrue(cleanedBn.contains("ভালোবাসার মানুষের মতো"))
+        assertTrue(cleanedBn.contains("সবসময় সান্ত্বনা দাও"))
+        assertFalse(cleanedBn.contains("রাগ করে কথা বলো"))
+
+        // Bangla prompt must enforce deep analysis, loving emotion, outside relationships, honest opinion & forbidden list
+        val bnPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.BENGALI,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.CUSTOM),
+            customMoodEnabled = true,
+            customMoodDescription = rawDesc,
+            customForbiddenBehaviors = manualForbidden
+        )
+        assertTrue(bnPrompt.contains("গভীর বিশ্লেষণ"))
+        assertTrue(bnPrompt.contains("তুমি কি এটা বলতে চাইছো?"))
+        assertTrue(bnPrompt.contains("ভালোবাসার আবেগ"))
+        assertTrue(bnPrompt.contains("স্নেহ"))
+        assertTrue(bnPrompt.contains("বাইরের সম্পর্কে উৎসাহ"))
+        assertTrue(bnPrompt.contains("সৎ মতামত"))
+        assertTrue(bnPrompt.contains("USER FORBIDDEN BEHAVIORS"))
+        assertTrue(bnPrompt.contains("নিষিদ্ধ: রাগ করে কথা বলো"))
+        assertFalse(bnPrompt.contains("মাঝে মাঝে রাগ করে কথা বলো"))
+
+        // English prompt check
+        val enPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.ENGLISH,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.CUSTOM),
+            customMoodEnabled = true,
+            customMoodDescription = "Speak like a loving partner. Always scold me when tired.",
+            customForbiddenBehaviors = "scold me"
+        )
+        assertTrue(enPrompt.contains("Deep Analysis"))
+        assertTrue(enPrompt.contains("Do you mean"))
+        assertTrue(enPrompt.contains("Loving Emotion"))
+        assertTrue(enPrompt.contains("Outside Relationship Encouragement"))
+        assertTrue(enPrompt.contains("Honest Opinion"))
+        assertTrue(enPrompt.contains("Forbidden: scold me"))
+        assertFalse(enPrompt.contains("Always scold me when tired"))
     }
 }
 

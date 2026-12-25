@@ -243,10 +243,54 @@ sealed class AutoEnrollmentEvalOutcome {
         val metrics: AutoEnrollmentMetrics
     ) : AutoEnrollmentEvalOutcome()
 
+    /**
+     * Clear speech was captured, yet similarity fell short of auto-acceptance (e.g., possible
+     * other voice or uncertain match). Hold for a single user tick confirmation ("Was this only
+     * you speaking?") above the progress bar instead of silently dropping it.
+     */
+    data class NeedsConfirmation(
+        val embedding: FloatArray,
+        val reason: AutoEnrollmentRejectionReason,
+        val metrics: AutoEnrollmentMetrics
+    ) : AutoEnrollmentEvalOutcome()
+
     data class Rejected(
         val reason: AutoEnrollmentRejectionReason,
         val metrics: AutoEnrollmentMetrics
     ) : AutoEnrollmentEvalOutcome()
+}
+
+/**
+ * Guarantees the "Was this only you speaking?" prompt appears at most once per unique utterance.
+ */
+class EnrollmentConfirmDeduper(
+    private val maxRememberedIds: Int = 200
+) {
+    private val promptedIds = LinkedHashSet<String>()
+
+    @Synchronized
+    fun tryMarkPrompted(turnId: String): Boolean {
+        val clean = turnId.trim()
+        if (clean.isEmpty()) return false
+        if (clean in promptedIds) return false
+        if (promptedIds.size >= maxRememberedIds) {
+            val iter = promptedIds.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
+        }
+        promptedIds.add(clean)
+        return true
+    }
+
+    @Synchronized
+    fun wasPrompted(turnId: String): Boolean = turnId.trim() in promptedIds
+
+    @Synchronized
+    fun clear() {
+        promptedIds.clear()
+    }
 }
 
 object ConversationalEnrollmentPolicy {

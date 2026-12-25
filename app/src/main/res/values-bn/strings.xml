@@ -665,7 +665,7 @@
     <string name="str_speaking_alone_off_chip">একা কথা বলছি</string>
     <string name="str_speaking_alone_on_note">একা কথা বলছি চালু — কথোপকথন থেকে আপনার কণ্ঠ শেখা হবে।</string>
     <string name="str_speaking_alone_off_note">একা কথা বলছি বন্ধ — কণ্ঠ শেখা থামানো হয়েছে।</string>
-    <string name="str_speaking_alone_confirm_question">এটা কি শুধু আপনি কথা বলছেন?</string>
+    <string name="str_speaking_alone_confirm_question">এটা কি শুধু আপনি কথা বলেছেন?</string>
     <string name="str_speaking_alone_learned_note">ঠিক আছে — আপনার কণ্ঠের নমুনা নিরাপদে যোগ করা হয়েছে।</string>
     <string name="str_speaking_alone_discarded_note">ঠিক আছে — নমুনাটি বাদ দেওয়া হয়েছে।</string>
     <string name="str_yes">হ্যাঁ</string>
@@ -762,5 +762,13 @@
     <string name="enrollment_backup_restored_toast">আগের ব্যাকআপ ভয়েসপ্রিন্ট ফিরিয়ে আনা হয়েছে।</string>
     <string name="enrollment_reenroll_backup_note">নতুন করে এনরোল করলে আগের ভয়েসপ্রিন্ট ব্যাকআপ হিসেবে থাকবে — যেকোনো সময় ফিরিয়ে আনতে পারবেন।</string>
     <string name="enrollment_min_duration_hint">প্রতিটি বাক্য অন্তত ৩ সেকেন্ড পরিষ্কার করে বলুন (প্রগ্রেস বার ২/২০ থেকে শুরু হবে)।</string>
+
+    <!-- v2.32 Uncertain-Voice Enrollment Tick & Custom Character Forbidden Box -->
+    <string name="str_speaking_alone_confirmed_added">নিশ্চিত — বাক্যটি আপনার ভয়েস এনরোলমেন্টে যোগ হয়েছে (+১)।</string>
+    <string name="str_maya_custom_pillars_hint">কাস্টম ক্যারেক্টারে চালু থাকবে: গভীর বিশ্লেষণ (\"তুমি কি এটা বলতে চাইছো?\" জিজ্ঞেস করবে), ভালোবাসার আবেগ, বন্ধু/পরিবার/কাজে উৎসাহ ও চাপহীন সৎ মতামত।</string>
+    <string name="str_maya_custom_forbidden_label">নিষিদ্ধ আচরণ (যা কখনো বলবে না বা করবে না)</string>
+    <string name="str_maya_custom_forbidden_hint">কমা বা নতুন লাইনে নিষিদ্ধ কথা/আচরণ লিখুন...</string>
+    <string name="str_maya_custom_forbidden_skipped_notice">কাস্টম বর্ণনার নিষিদ্ধ বাক্যগুলো স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে।</string>
+    <string name="str_maya_custom_forbidden_match_warning_fmt">বর্ণনায় নিষিদ্ধ লেখা পাওয়া গেছে (%1$s) — সেভ করার সময় ঐ বাক্যগুলো বাদ যাবে।</string>
 </resources>
 

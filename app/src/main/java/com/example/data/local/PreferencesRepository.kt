@@ -133,6 +133,7 @@ class PreferencesRepository(private val context: Context) {
     private val mayaPortraitPathKey = stringPreferencesKey("maya_portrait_path")
     private val mayaCustomMoodEnabledKey = booleanPreferencesKey("maya_custom_mood_enabled")
     private val mayaCustomMoodDescriptionKey = stringPreferencesKey("maya_custom_mood_description")
+    private val mayaCustomForbiddenBehaviorsKey = stringPreferencesKey("maya_custom_forbidden_behaviors")
     private val mayaPreviousMoodsBeforeCustomKey = stringPreferencesKey("maya_previous_moods_before_custom")
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
@@ -216,6 +217,7 @@ class PreferencesRepository(private val context: Context) {
                     }
                     val customEnabled = prefs[mayaCustomMoodEnabledKey] ?: false
                     val customDesc = prefs[mayaCustomMoodDescriptionKey].orEmpty()
+                    val customForbidden = prefs[mayaCustomForbiddenBehaviorsKey].orEmpty()
                     val previousMoods = MayaMoodPreset.decodeStandardSet(
                         prefs[mayaPreviousMoodsBeforeCustomKey],
                         fallback = if (resolvedStyle.moodPreset == MayaMoodPreset.CUSTOM) {
@@ -252,6 +254,7 @@ class PreferencesRepository(private val context: Context) {
                         portraitPath = prefs[mayaPortraitPathKey].orEmpty(),
                         customMoodEnabled = customEnabled,
                         customMoodDescription = customDesc,
+                        customForbiddenBehaviors = customForbidden,
                         previousMoodsBeforeCustom = previousMoods
                     )
                 },
@@ -486,10 +489,19 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setMayaCustomMoodDescription(description: String) {
-        val cleaned = com.example.model.CustomMoodSafetyGuard.sanitizeDescription(description)
-        context.jarvisPrefsDataStore.edit {
-            it[mayaCustomMoodDescriptionKey] = cleaned
+    suspend fun setMayaCustomMoodDescription(description: String, forbiddenBehaviors: String? = null) {
+        context.jarvisPrefsDataStore.edit { prefs ->
+            val effectiveForbidden = forbiddenBehaviors ?: prefs[mayaCustomForbiddenBehaviorsKey].orEmpty()
+            val cleanedForbidden = effectiveForbidden.trim()
+                .take(com.example.model.CustomMoodSafetyGuard.MAX_FORBIDDEN_BEHAVIORS_CHARS)
+            val cleanedDesc = com.example.model.CustomMoodSafetyGuard.sanitizeDescription(
+                raw = description,
+                manualForbiddenRaw = cleanedForbidden
+            )
+            prefs[mayaCustomMoodDescriptionKey] = cleanedDesc
+            if (forbiddenBehaviors != null) {
+                prefs[mayaCustomForbiddenBehaviorsKey] = cleanedForbidden
+            }
         }
     }
 

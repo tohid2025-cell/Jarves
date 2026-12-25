@@ -802,8 +802,9 @@ class SpeakerVerificationCoordinator(context: Context) {
             )
         }
 
-        // v2.31: When an initial voiceprint exists, every Speaking Alone turn MUST match it
-        // to advance the progress bar from 2/20 up to 20/20.
+        // v2.31/v2.32: When an initial voiceprint exists, match Speaking Alone turns against it.
+        // Clear utterances that look uncertain / other-voice are held for a one-tap confirmation
+        // ("Was this only you speaking?") instead of being silently dropped.
         val existingPrint = cachedRecord
         if (existingPrint != null) {
             val similarityToOwner = SpeakerFeatureExtractor.cosineSimilarity(
@@ -817,7 +818,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                     metrics = baseMetrics.copy(similarityScore = similarityToOwner)
                 )
             } else {
-                com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                com.example.voice.AutoEnrollmentEvalOutcome.NeedsConfirmation(
+                    embedding = embedding,
                     reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
                     metrics = baseMetrics.copy(similarityScore = similarityToOwner)
                 )
@@ -836,7 +838,8 @@ class SpeakerVerificationCoordinator(context: Context) {
                     metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
                 )
             is EnrollmentConsistencyResult.RejectedOtherVoice ->
-                com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                com.example.voice.AutoEnrollmentEvalOutcome.NeedsConfirmation(
+                    embedding = embedding,
                     reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
                     metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
                 )
