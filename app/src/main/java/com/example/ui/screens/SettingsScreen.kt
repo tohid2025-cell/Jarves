@@ -194,6 +194,7 @@ fun SettingsScreen(
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
     onSelectMayaVoice: (JarvisVoice) -> Unit = {},
     onToggleCrowdMode: (Boolean) -> Unit = {},
+    onToggleWeakInternetClearVoice: (Boolean) -> Unit = {},
     onToggleSharedMemory: (Boolean) -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     crashAnrEventCount: Int = 0,
@@ -1408,6 +1409,36 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("crowd_mode_switch")
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_weak_internet_clear_voice_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (uiState.weakInternetClearVoiceEnabled) EmeraldOk else TextPrimary
+                                )
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_weak_internet_clear_voice_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = uiState.weakInternetClearVoiceEnabled,
+                                onCheckedChange = onToggleWeakInternetClearVoice,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BgObsidian,
+                                    checkedTrackColor = EmeraldOk
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("weak_internet_clear_voice_switch")
                             )
                         }
                     }

@@ -52,6 +52,7 @@ class LiveVoiceController(
     private val onAmplitudeChanged: (Float) -> Unit,
     private val onSessionEnded: () -> Unit,
     private val onFallbackToOffline: (String) -> Unit,
+    private val onRetryStatus: (attempt: Int, maxAttempts: Int, timeoutSec: Int, reason: String) -> Unit = { _, _, _, _ -> },
     private val onDiagnosticEvent: (String) -> Unit = {},
     private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
     private val onSpeakerMatched: ((score: Float) -> Unit)? = null,
@@ -156,6 +157,11 @@ class LiveVoiceController(
     fun isLiveActive(): Boolean = isRunning && setupCompleted
 
     fun interruptCurrentPlayback() {
+        flushAudioPlayback()
+    }
+
+    /** Public thread-safe flush invoked on every Live <-> VoiceController switch. */
+    fun flushPlaybackBuffer() {
         flushAudioPlayback()
     }
 
@@ -268,14 +274,12 @@ class LiveVoiceController(
             add(primaryModel)
             FALLBACK_LIVE_MODELS.forEach { if (it != primaryModel) add(it) }
         }
-        // Plan sequence: (model, minimalSetup) -> max 4 quick pre-setup retries
-        val attemptPlans = buildList {
-            add(primaryModel to false)
-            add(primaryModel to true)
-            retryModels.drop(1).take(2).forEach { alt ->
-                add(alt to false)
-            }
-        }
+        // v2.29: 3 escalating attempts (10s -> 15s -> 20s) before VoiceController fallback.
+        val attemptPlans = listOf(
+            primaryModel to false,
+            primaryModel to true,
+            (retryModels.firstOrNull { it != primaryModel } ?: primaryModel) to false
+        ).take(LiveRetryPolicy.MAX_ATTEMPTS)
 
         isRunning = true
         setupCompleted = false
@@ -294,28 +298,6 @@ class LiveVoiceController(
             }
         }
 
-        watchdogThread = thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog") {
-            try {
-                Thread.sleep(15_000)
-                if (sessionSeq.get() == currentSessionId && isRunning && !setupCompleted) {
-                    isRunning = false
-                    synchronized(socketLock) {
-                        try {
-                            webSocket?.cancel()
-                        } catch (_: Exception) {
-                        }
-                        webSocket = null
-                    }
-                    audioLifecycleExecutor.execute { cleanupAudio() }
-                    postToMain {
-                        onDiagnosticEvent("Live setup timed out (15s) -> VoiceController fallback")
-                        onFallbackToOffline("Gemini Live timed out (15s) — switched to VoiceController.")
-                    }
-                }
-            } catch (_: InterruptedException) {
-            }
-        }
-
         openSocketAttempt(
             sessionId = currentSessionId,
             apiKey = apiKey.trim(),
@@ -327,12 +309,7 @@ class LiveVoiceController(
     }
 
     private fun isFatalAuthOrKeyError(message: String): Boolean {
-        return message.contains("API key", ignoreCase = true) ||
-            message.contains("401", ignoreCase = true) ||
-            message.contains("403", ignoreCase = true) ||
-            message.contains("UNAUTHENTICATED", ignoreCase = true) ||
-            message.contains("PERMISSION_DENIED", ignoreCase = true) ||
-            message.contains("invalid key", ignoreCase = true)
+        return LiveRetryPolicy.isFatalAuthError(message)
     }
 
     private fun openSocketAttempt(
@@ -345,22 +322,40 @@ class LiveVoiceController(
     ) {
         if (sessionSeq.get() != sessionId || !isRunning) return
         val (liveModel, useMinimalSetup) = attemptPlans[attemptIndex]
+        val attemptTimeoutMs = LiveRetryPolicy.timeoutForAttemptMs(attemptIndex)
+        val attemptTimeoutSec = (attemptTimeoutMs / 1000L).toInt()
+        val attemptNumber = attemptIndex + 1
+        val totalAttempts = attemptPlans.size
+        val attemptClient = client.newBuilder()
+            .connectTimeout(attemptTimeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(attemptTimeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+
         val wsUrl =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
         postToMain {
             val modeTag = if (useMinimalSetup) "minimal-setup" else "full-setup"
-            onDiagnosticEvent("LiveVoiceController opening WS ($liveModel, $modeTag, voice=$voiceName) via $netName")
+            onDiagnosticEvent(
+                "LiveVoiceController opening WS ($liveModel, $modeTag, voice=$voiceName, attempt=$attemptNumber/$totalAttempts, timeout=${attemptTimeoutSec}s) via $netName"
+            )
         }
 
+        val attemptFailedFlag = AtomicBoolean(false)
         fun tryNextAttemptOrFallback(errorReason: String) {
+            if (!attemptFailedFlag.compareAndSet(false, true)) return
             if (sessionSeq.get() != sessionId) return
+            try {
+                watchdogThread?.interrupt()
+            } catch (_: Exception) {
+            }
             val nextIdx = attemptIndex + 1
             if (!setupCompleted &&
                 !isFatalAuthOrKeyError(errorReason) &&
                 nextIdx < attemptPlans.size &&
                 isRunning
             ) {
+                val nextTimeoutSec = (LiveRetryPolicy.timeoutForAttemptMs(nextIdx) / 1000L).toInt()
                 synchronized(socketLock) {
                     try {
                         webSocket?.cancel()
@@ -370,7 +365,10 @@ class LiveVoiceController(
                 }
                 postToMain {
                     val (nextModel, nextMinimal) = attemptPlans[nextIdx]
-                    onDiagnosticEvent("Retrying Live WS ($nextModel, minimal=$nextMinimal) after: $errorReason")
+                    onDiagnosticEvent(
+                        "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s, $nextModel, minimal=$nextMinimal) after: $errorReason"
+                    )
+                    onRetryStatus(nextIdx + 1, totalAttempts, nextTimeoutSec, errorReason)
                 }
                 openSocketAttempt(
                     sessionId = sessionId,
@@ -400,8 +398,22 @@ class LiveVoiceController(
             }
         }
 
+        try {
+            watchdogThread?.interrupt()
+        } catch (_: Exception) {
+        }
+        watchdogThread = thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog-$attemptNumber") {
+            try {
+                Thread.sleep(attemptTimeoutMs)
+                if (sessionSeq.get() == sessionId && isRunning && !setupCompleted) {
+                    tryNextAttemptOrFallback("SocketTimeoutException: timeout (${attemptTimeoutSec}s)")
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
+
         val request = Request.Builder().url(wsUrl).build()
-        val socket = client.newWebSocket(request, object : WebSocketListener() {
+        val socket = attemptClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (sessionSeq.get() != sessionId || !isRunning) return
                 postToMain {
@@ -1268,7 +1280,8 @@ class LiveVoiceController(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        val bufferBytes = (minBuf * 2).coerceAtLeast(4800)
+        // v2.29: Larger 4x steady playback buffer prevents tiny gaps/underruns.
+        val bufferBytes = (minBuf * 4).coerceAtLeast(19200)
 
         fun createAudioTrack(lowLatency: Boolean): AudioTrack {
             val builder = AudioTrack.Builder()
@@ -1327,13 +1340,31 @@ class LiveVoiceController(
             } catch (_: Exception) {
             }
             var writeErrorLogged = false
+            var prebuffering = true
+            val prebufferTargetBytes = 5760 // ~120ms cushion at 24kHz PCM16 mono
+            val stagedChunks = ArrayList<ByteArray>(4)
+            var stagedBytes = 0
             try {
                 while (isRunning && sessionSeq.get() == sessionId) {
                     val chunk = playbackQueue.poll(80, TimeUnit.MILLISECONDS)
                     if (chunk == null) {
+                        if (prebuffering && stagedBytes > 0) {
+                            prebuffering = false
+                            for (buffered in stagedChunks) {
+                                writePcmChunkToTrack(track, buffered, sessionId) { err ->
+                                    if (!writeErrorLogged) {
+                                        writeErrorLogged = true
+                                        postToMain { onDiagnosticEvent("AudioTrack write returned $err") }
+                                    }
+                                }
+                            }
+                            stagedChunks.clear()
+                            stagedBytes = 0
+                        }
                         if (isModelSpeaking.get() &&
                             System.currentTimeMillis() - lastAudioEnqueuedAtMs > 550L
                         ) {
+                            prebuffering = true
                             updateModelSpeaking(false)
                         }
                         continue
@@ -1341,36 +1372,69 @@ class LiveVoiceController(
                     // Empty sentinel wakes the loop immediately when stopping
                     if (chunk.isEmpty() || !isRunning || sessionSeq.get() != sessionId) break
 
-                    var offset = 0
-                    val playAmp = computeNormalizedRms(chunk, chunk.size)
-                    val nowPlay = System.currentTimeMillis()
-                    if (playAmp > 0.01f && nowPlay - lastAmplitudePostedAtMs >= 45L) {
-                        lastAmplitudePostedAtMs = nowPlay
-                        postToMain {
-                            if (isRunning && sessionSeq.get() == sessionId) {
-                                onAmplitudeChanged(playAmp)
+                    if (prebuffering) {
+                        stagedChunks.add(chunk)
+                        stagedBytes += chunk.size
+                        if (stagedBytes < prebufferTargetBytes) {
+                            continue
+                        }
+                        prebuffering = false
+                        for (buffered in stagedChunks) {
+                            writePcmChunkToTrack(track, buffered, sessionId) { err ->
+                                if (!writeErrorLogged) {
+                                    writeErrorLogged = true
+                                    postToMain { onDiagnosticEvent("AudioTrack write returned $err") }
+                                }
                             }
                         }
+                        stagedChunks.clear()
+                        stagedBytes = 0
+                        continue
                     }
-                    while (offset < chunk.size && isRunning && sessionSeq.get() == sessionId) {
-                        val written = synchronized(audioTrackLock) {
-                            if (!isRunning || audioTrack !== track) {
-                                -1
-                            } else {
-                                track.write(chunk, offset, chunk.size - offset)
-                            }
-                        }
-                        if (written < 0 && !writeErrorLogged && isRunning && sessionSeq.get() == sessionId) {
+
+                    writePcmChunkToTrack(track, chunk, sessionId) { err ->
+                        if (!writeErrorLogged) {
                             writeErrorLogged = true
-                            postToMain { onDiagnosticEvent("AudioTrack write returned $written") }
+                            postToMain { onDiagnosticEvent("AudioTrack write returned $err") }
                         }
-                        if (written <= 0) break
-                        offset += written
                     }
                 }
             } catch (_: InterruptedException) {
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    private fun writePcmChunkToTrack(
+        track: AudioTrack,
+        chunk: ByteArray,
+        sessionId: Int,
+        onErrorCode: (Int) -> Unit
+    ) {
+        var offset = 0
+        val playAmp = computeNormalizedRms(chunk, chunk.size)
+        val nowPlay = System.currentTimeMillis()
+        if (playAmp > 0.01f && nowPlay - lastAmplitudePostedAtMs >= 45L) {
+            lastAmplitudePostedAtMs = nowPlay
+            postToMain {
+                if (isRunning && sessionSeq.get() == sessionId) {
+                    onAmplitudeChanged(playAmp)
+                }
+            }
+        }
+        while (offset < chunk.size && isRunning && sessionSeq.get() == sessionId) {
+            val written = synchronized(audioTrackLock) {
+                if (!isRunning || audioTrack !== track) {
+                    -1
+                } else {
+                    track.write(chunk, offset, chunk.size - offset)
+                }
+            }
+            if (written < 0 && isRunning && sessionSeq.get() == sessionId) {
+                onErrorCode(written)
+            }
+            if (written <= 0) break
+            offset += written
         }
     }
 

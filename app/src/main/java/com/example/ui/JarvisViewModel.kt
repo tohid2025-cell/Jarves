@@ -206,7 +206,16 @@ data class JarvisUiState(
     val previewingMayaStyleId: String? = null,
     val startupModelAction: com.example.voice.verification.StartupModelDownloadAction =
         com.example.voice.verification.StartupModelDownloadAction.READY,
-    val modelDownloadDeferred: Boolean = false
+    val modelDownloadDeferred: Boolean = false,
+    val activeVoiceMode: com.example.voice.ActiveVoiceMode =
+        com.example.voice.ActiveVoiceMode.VoiceControllerManual,
+    val weakInternetClearVoiceEnabled: Boolean = false,
+    val speakingAloneEnabled: Boolean = false,
+    val pendingUncertainVoicePrompt: Boolean = false,
+    val enrollmentVerifiedCount: Int = 0,
+    val enrollmentTotalTarget: Int = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
+    val enrollmentMilestoneMessage: String? = null,
+    val incompleteSpeechPending: Boolean = false
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -230,7 +239,7 @@ data class JarvisUiState(
             (activeSlotId == "custom" && hasKeyByProvider[AiProvider.CUSTOM] == true)
 
     val willUseLiveVoiceController: Boolean
-        get() = LiveVoiceController.shouldUseLiveVoice(
+        get() = !weakInternetClearVoiceEnabled && LiveVoiceController.shouldUseLiveVoice(
             liveSwitchEnabled = useGeminiLive,
             isInternetAvailable = isOnline,
             hasGeminiKey = hasKeyByProvider[AiProvider.GEMINI] == true
@@ -342,6 +351,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var lastWakeCapturedSamples: FloatArray? = null
 
+    private val incompleteSpeechTracker = com.example.voice.IncompleteSpeechTracker()
+    private var activeSpokenPersona: AssistantPersona = AssistantPersona.JARVIS
+    private var activeSpokenText: String = ""
+    private var activeSpokenStartedAtMs: Long = 0L
+    private var pendingUncertainVoiceEmbedding: FloatArray? = null
+    private var lastUncertainPromptAtMs: Long = 0L
+    private val enrollmentEmbeddingsList = mutableListOf<FloatArray>()
+
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
         val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
@@ -388,7 +405,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val pendingMemoryConfirm: PendingMemoryConfirmRequest? = null,
         val ttsError: com.example.voice.TtsErrorInfo? = null,
         val previewingMayaStyleId: String? = null,
-        val modelDownloadDeferred: Boolean = false
+        val modelDownloadDeferred: Boolean = false,
+        val activeVoiceMode: com.example.voice.ActiveVoiceMode =
+            com.example.voice.ActiveVoiceMode.VoiceControllerManual,
+        val pendingUncertainVoicePrompt: Boolean = false,
+        val enrollmentVerifiedCount: Int = 0,
+        val enrollmentMilestoneMessage: String? = null,
+        val incompleteSpeechPending: Boolean = false
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -507,7 +530,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 isDownloading = verification.isDownloadingModel,
                 userDeferredThisSession = runtime.modelDownloadDeferred
             ),
-            modelDownloadDeferred = runtime.modelDownloadDeferred
+            modelDownloadDeferred = runtime.modelDownloadDeferred,
+            activeVoiceMode = runtime.activeVoiceMode,
+            weakInternetClearVoiceEnabled = prefs.weakInternetClearVoiceEnabled,
+            speakingAloneEnabled = prefs.speakingAloneEnabled,
+            pendingUncertainVoicePrompt = runtime.pendingUncertainVoicePrompt,
+            enrollmentVerifiedCount = runtime.enrollmentVerifiedCount,
+            enrollmentTotalTarget = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
+            enrollmentMilestoneMessage = runtime.enrollmentMilestoneMessage,
+            incompleteSpeechPending = runtime.incompleteSpeechPending
         )
     }.stateIn(
         scope = viewModelScope,
@@ -768,6 +799,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
                     liveVoiceController.crowdModeEnabled = prefs.crowdModeEnabled
+                    speakerVerifier.speakingAloneLearningEnabled = prefs.speakingAloneEnabled
+                    speakerVerifier.onUncertainVoiceSample = { embedding, score ->
+                        viewModelScope.launch(Dispatchers.Main) {
+                            val now = System.currentTimeMillis()
+                            if (com.example.voice.SpeakingAlonePolicy.shouldPromptUncertain(
+                                    speakingAloneEnabled = latestPrefsSnapshot.speakingAloneEnabled,
+                                    score = score,
+                                    lastPromptAtMs = lastUncertainPromptAtMs,
+                                    nowMs = now
+                                )
+                            ) {
+                                lastUncertainPromptAtMs = now
+                                pendingUncertainVoiceEmbedding = embedding
+                                runtimeState.update { it.copy(pendingUncertainVoicePrompt = true) }
+                            }
+                        }
+                    }
                     FloatingOrbBus.updateState { current ->
                         current.copy(
                             sizeDp = prefs.floatingOrbSizeDp,
@@ -1133,6 +1181,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.Live,
                         isWakeWordStandby = false,
                         partialTranscript = "",
                         statusBanner = AppStrings.forLanguage(uiState.value.language).liveSessionActive,
@@ -1242,6 +1291,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val hasByeTag = reply.contains("[BYE_JARVIS]", ignoreCase = true)
                 val cleanReply = reply.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
                 if (cleanReply.isNotEmpty()) {
+                    activeSpokenPersona = state.activePersona
+                    activeSpokenText = cleanReply
+                    activeSpokenStartedAtMs = System.currentTimeMillis()
                     repository.addMessage(
                         role = "assistant",
                         content = cleanReply,
@@ -1288,9 +1340,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.Main) {
                 voiceStartupWatchdogJob?.cancel()
                 val lang = uiState.value.language
+                recordActiveSpeechInterrupted()
+                flushAndResetAudio()
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
                 ScreenFrameBus.stopSharing(getApplication())
                 appendDiagnostic("Fallback to VoiceController: $reason")
+                val fallbackNotice = AppStrings.get(lang, R.string.str_live_fallback_notice)
                 val isAuthOrKeyError = reason.contains("API key", ignoreCase = true) ||
                     reason.contains("401", ignoreCase = true) ||
                     reason.contains("403", ignoreCase = true) ||
@@ -1303,6 +1358,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     runtimeState.update {
                         it.copy(
                             voiceState = VoiceSessionState.IDLE,
+                            activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerFallback,
                             partialTranscript = "",
                             statusBanner = null,
                             errorMessage = reason,
@@ -1320,8 +1376,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LISTENING,
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerFallback,
                         partialTranscript = "",
-                        statusBanner = if (showRedMicError) null else reason,
+                        statusBanner = if (showRedMicError) null else fallbackNotice,
                         errorMessage = if (showRedMicError) reason else it.errorMessage,
                         audioAmplitude = 0f,
                         isCameraLiveActive = false,
@@ -1333,6 +1390,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     lang,
                     muteBeeps = runtimeState.value.isHandsFreeSession || uiState.value.wakeWordEnabled
                 )
+            }
+        },
+        onRetryStatus = { attempt, maxAttempts, timeoutSec, _ ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val lang = uiState.value.language
+                val retryBanner = AppStrings.get(
+                    lang,
+                    R.string.str_live_retrying_banner,
+                    attempt,
+                    maxAttempts,
+                    timeoutSec
+                )
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LIVE_CONNECTING,
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.LiveRetrying(
+                            attempt = attempt,
+                            maxAttempts = maxAttempts,
+                            timeoutSeconds = timeoutSec
+                        ),
+                        statusBanner = retryBanner
+                    )
+                }
             }
         },
         onDiagnosticEvent = { event ->
@@ -1366,6 +1446,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.Main) {
                 activeSendJob?.cancel()
                 activeSendJob = null
+                recordActiveSpeechInterrupted()
                 val note = AppStrings.get(
                     latestPrefsSnapshot.language,
                     com.example.R.string.str_barge_in_paused_voice_check_note
@@ -1788,7 +1869,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
         refreshConnectivitySnapshot()
         val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
-        val useLiveVoice = LiveVoiceController.shouldUseLiveVoice(
+        val useLiveVoice = !state.weakInternetClearVoiceEnabled && LiveVoiceController.shouldUseLiveVoice(
             liveSwitchEnabled = state.useGeminiLive,
             isInternetAvailable = online,
             hasGeminiKey = geminiKey.isNotBlank()
@@ -1796,7 +1877,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         wakeWordController.stopStandbyAndWait()
         LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
-        voiceController.stopSpeaking()
+        flushAndResetAudio()
 
         if (useLiveVoice) {
             LiveVoiceServiceBus.startIfPermitted(getApplication())
@@ -1804,6 +1885,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LIVE_CONNECTING,
+                    activeVoiceMode = com.example.voice.ActiveVoiceMode.LiveRetrying(
+                        attempt = 1,
+                        maxAttempts = com.example.voice.LiveRetryPolicy.MAX_ATTEMPTS,
+                        timeoutSeconds = com.example.voice.LiveRetryPolicy.TIMEOUT_SCHEDULE_SEC.first()
+                    ),
                     isWakeWordStandby = false,
                     errorMessage = null,
                     statusBanner = strings.connectingLive
@@ -1851,6 +1937,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update {
                 it.copy(
                     voiceState = VoiceSessionState.LISTENING,
+                    activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerManual,
                     isWakeWordStandby = false,
                     partialTranscript = "",
                     statusBanner = offlineBanner ?: it.statusBanner,
@@ -1866,10 +1953,55 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun flushAndResetAudio() {
+        try {
+            liveVoiceController.flushPlaybackBuffer()
+        } catch (_: Exception) {
+        }
+        try {
+            elevenLabsTtsClient.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            voiceController.stopSpeaking()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun recordActiveSpeechInterrupted() {
+        val text = activeSpokenText
+        if (text.isBlank() || activeSpokenStartedAtMs <= 0L) return
+        val elapsedMs = (System.currentTimeMillis() - activeSpokenStartedAtMs).coerceAtLeast(0L)
+        val estimatedTotalMs = (text.length * 68L).coerceAtLeast(1800L)
+        val fraction = (elapsedMs.toFloat() / estimatedTotalMs.toFloat()).coerceIn(0f, 0.85f)
+        val remaining = com.example.voice.IncompleteSpeechTracker.computeRemainingSlice(text, fraction)
+        if (remaining.length >= 12) {
+            incompleteSpeechTracker.recordInterrupted(
+                persona = activeSpokenPersona,
+                fullText = text,
+                remainingText = remaining
+            )
+            runtimeState.update { it.copy(incompleteSpeechPending = true) }
+        }
+        activeSpokenStartedAtMs = 0L
+    }
+
+    fun resumeIncompleteSpeech() {
+        val state = uiState.value
+        val entry = incompleteSpeechTracker.consumeIfValid(state.activePersona) ?: run {
+            runtimeState.update { it.copy(incompleteSpeechPending = false) }
+            return
+        }
+        val prefix = AppStrings.get(state.language, R.string.str_incomplete_resume_prefix)
+        val resumed = "$prefix ${entry.remainingText}"
+        runtimeState.update { it.copy(incompleteSpeechPending = false) }
+        postLocalAssistantReply(resumed, state, fromVoice = true)
+    }
+
     fun stopSpeaking() {
+        recordActiveSpeechInterrupted()
         bargeInListener.stop()
-        elevenLabsTtsClient.stop()
-        voiceController.stopSpeaking()
+        flushAndResetAudio()
         runtimeState.update {
             if (it.voiceState == VoiceSessionState.SPEAKING) {
                 it.copy(voiceState = VoiceSessionState.IDLE)
@@ -1884,9 +2016,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
      * without closing the Live session or disabling hands-free/wake standby.
      */
     fun stopSpeechOnly() {
+        recordActiveSpeechInterrupted()
         bargeInListener.stop()
-        elevenLabsTtsClient.stop()
-        voiceController.stopSpeaking()
+        flushAndResetAudio()
         if (liveVoiceController.isLiveActive()) {
             liveVoiceController.interruptCurrentPlayback()
         }
@@ -1904,6 +2036,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         state: JarvisUiState,
         flushExisting: Boolean = true
     ) {
+        activeSpokenPersona = state.activePersona
+        activeSpokenText = text
+        activeSpokenStartedAtMs = System.currentTimeMillis()
         if (state.activePersona == AssistantPersona.MAYA) {
             val mayaCfg = state.mayaConfig
             val mayaVoice = mayaCfg.voice // Isolated Maya voice (default Aoede -> female device TTS)
@@ -2327,6 +2462,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             if (targetPersona != null) {
                 switchPersonaWithGreeting(targetPersona, fromLiveVoice = false)
                 return
+            }
+
+            // 0b. Incomplete-speech resume ("continue" / "বাকিটা বলো" / "শেষ করো")
+            if (com.example.voice.IncompleteSpeechTracker.isContinueIntent(text) &&
+                incompleteSpeechTracker.peekValid(state.activePersona) != null
+            ) {
+                resumeIncompleteSpeech()
+                return
+            }
+            // Refresh pending indicator if expired (10-min TTL)
+            if (incompleteSpeechTracker.peekValid(state.activePersona) == null &&
+                runtimeState.value.incompleteSpeechPending
+            ) {
+                runtimeState.update { it.copy(incompleteSpeechPending = false) }
             }
 
             // 1. Emotion keyword hint: NEVER auto-classify or auto-save; always ask "এটা কি ধরে রাখবেন?"
@@ -3325,6 +3474,86 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
+        }
+    }
+
+    fun setWeakInternetClearVoiceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setWeakInternetClearVoiceEnabled(enabled)
+            if (enabled) {
+                flushAndResetAudio()
+                if (liveVoiceController.isLiveActive()) {
+                    liveVoiceController.stopSession(notifyEnded = false)
+                }
+                runtimeState.update {
+                    it.copy(
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerManual,
+                        statusBanner = AppStrings.get(
+                            uiState.value.language,
+                            R.string.str_weak_internet_clear_voice_on_note
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun setSpeakingAloneEnabled(enabled: Boolean) {
+        speakerVerifier.speakingAloneLearningEnabled = enabled
+        viewModelScope.launch {
+            prefsRepo.setSpeakingAloneEnabled(enabled)
+            if (!enabled) {
+                pendingUncertainVoiceEmbedding = null
+                runtimeState.update {
+                    it.copy(
+                        pendingUncertainVoicePrompt = false,
+                        statusBanner = AppStrings.get(
+                            uiState.value.language,
+                            R.string.str_speaking_alone_off_note
+                        )
+                    )
+                }
+            } else {
+                runtimeState.update {
+                    it.copy(
+                        statusBanner = AppStrings.get(
+                            uiState.value.language,
+                            R.string.str_speaking_alone_on_note
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmSpeakingAloneYes() {
+        val sample = pendingUncertainVoiceEmbedding
+        pendingUncertainVoiceEmbedding = null
+        runtimeState.update { it.copy(pendingUncertainVoicePrompt = false) }
+        if (sample != null) {
+            speakerVerifier.confirmBlendVoiceSample(sample).onSuccess {
+                runtimeState.update {
+                    it.copy(
+                        statusBanner = AppStrings.get(
+                            uiState.value.language,
+                            R.string.str_speaking_alone_learned_note
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmSpeakingAloneNo() {
+        pendingUncertainVoiceEmbedding = null
+        runtimeState.update {
+            it.copy(
+                pendingUncertainVoicePrompt = false,
+                statusBanner = AppStrings.get(
+                    uiState.value.language,
+                    R.string.str_speaking_alone_discarded_note
+                )
+            )
         }
     }
 
@@ -4484,6 +4713,49 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             withTimeout(10_000L) { deferred.await() }
         } catch (t: Throwable) {
             Result.failure(t)
+        }
+    }
+
+    fun submitEnrollmentEmbedding(embedding: FloatArray): Boolean {
+        val lang = uiState.value.language
+        val eval = com.example.voice.verification.EnrollmentConsistencyGate.evaluatePhrase(
+            candidate = embedding,
+            acceptedEmbeddings = enrollmentEmbeddingsList
+        )
+        if (eval !is com.example.voice.verification.EnrollmentConsistencyResult.Accepted) return false
+        enrollmentEmbeddingsList.add(embedding)
+        val count = enrollmentEmbeddingsList.size.coerceAtMost(
+            com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+        )
+        val milestone = com.example.voice.EnrollmentStagePolicy.milestoneReached(count)
+        val milestoneMsg = when (milestone) {
+            com.example.voice.EnrollmentStagePolicy.STAGE_ONE_TARGET -> {
+                saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                AppStrings.get(lang, R.string.str_enrollment_milestone_10)
+            }
+            com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET -> {
+                saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                AppStrings.get(lang, R.string.str_enrollment_milestone_20)
+            }
+            else -> null
+        }
+        runtimeState.update {
+            it.copy(
+                enrollmentVerifiedCount = count,
+                enrollmentMilestoneMessage = milestoneMsg,
+                statusBanner = milestoneMsg ?: it.statusBanner
+            )
+        }
+        return true
+    }
+
+    fun resetEnrollmentSession() {
+        enrollmentEmbeddingsList.clear()
+        runtimeState.update {
+            it.copy(
+                enrollmentVerifiedCount = 0,
+                enrollmentMilestoneMessage = null
+            )
         }
     }
 

@@ -195,6 +195,10 @@ fun TalkScreen(
     onDownloadVoiceModel: () -> Unit = {},
     onRetryVoiceModelDownload: () -> Unit = {},
     onDismissVoiceModelPrompt: () -> Unit = {},
+    onToggleSpeakingAlone: (Boolean) -> Unit = {},
+    onConfirmSpeakingAloneYes: () -> Unit = {},
+    onConfirmSpeakingAloneNo: () -> Unit = {},
+    onResumeIncompleteSpeech: () -> Unit = {},
     onDismissBanner: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -538,6 +542,228 @@ fun TalkScreen(
                         .padding(start = 42.dp)
                         .testTag("header_model_subtitle")
                 )
+            }
+
+            // v2.29 Home-Top Strip: Active Voice Mode Pill + "Speaking Alone" Button + Persistent 20-Phrase (10+10) Enrollment Bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val modeText = when (val mode = uiState.activeVoiceMode) {
+                        com.example.voice.ActiveVoiceMode.Live ->
+                            AppStrings.get(uiState.language, com.example.R.string.str_voice_mode_live)
+                        is com.example.voice.ActiveVoiceMode.LiveRetrying ->
+                            AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_voice_mode_retrying,
+                                mode.attempt,
+                                mode.maxAttempts,
+                                mode.timeoutSeconds
+                            )
+                        com.example.voice.ActiveVoiceMode.VoiceControllerFallback ->
+                            AppStrings.get(uiState.language, com.example.R.string.str_voice_mode_vc_fallback)
+                        com.example.voice.ActiveVoiceMode.VoiceControllerManual ->
+                            AppStrings.get(uiState.language, com.example.R.string.str_voice_mode_vc)
+                    }
+                    val modeColor = when (uiState.activeVoiceMode) {
+                        com.example.voice.ActiveVoiceMode.Live -> EmeraldOk
+                        is com.example.voice.ActiveVoiceMode.LiveRetrying -> AmberWarn
+                        com.example.voice.ActiveVoiceMode.VoiceControllerFallback -> AmberWarn
+                        com.example.voice.ActiveVoiceMode.VoiceControllerManual -> SkyAccent
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = modeColor.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, modeColor.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_voice_mode_badge")
+                    ) {
+                        Text(
+                            text = modeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = modeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { onToggleSpeakingAlone(!uiState.speakingAloneEnabled) },
+                        shape = RoundedCornerShape(50),
+                        color = if (uiState.speakingAloneEnabled) EmeraldOk.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.10f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (uiState.speakingAloneEnabled) EmeraldOk.copy(alpha = 0.7f) else JarvisGlass.BorderLight
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_speaking_alone_button")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                if (uiState.speakingAloneEnabled) {
+                                    com.example.R.string.str_speaking_alone_on_chip
+                                } else {
+                                    com.example.R.string.str_speaking_alone_off_chip
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (uiState.speakingAloneEnabled) EmeraldOk else TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                // Persistent 2-Stage (10 + 10 = 20) Enrollment Progress Bar at the top of Home
+                val enrolledCount = uiState.enrollmentVerifiedCount.coerceIn(0, uiState.enrollmentTotalTarget)
+                val enrollFraction = com.example.voice.EnrollmentStagePolicy.progressFraction(enrolledCount)
+                val enrollStage = com.example.voice.EnrollmentStagePolicy.currentStage(enrolledCount)
+                val animatedHomeEnroll by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = enrollFraction,
+                    label = "home_enrollment_progress"
+                )
+                Surface(
+                    onClick = onOpenEnrollment,
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("home_enrollment_progress_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_home_enrollment_stage_label,
+                                    enrollStage
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$enrolledCount / ${uiState.enrollmentTotalTarget}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (enrolledCount >= uiState.enrollmentTotalTarget) EmeraldOk else CyanPulse,
+                                modifier = Modifier.testTag("home_enrollment_count_text")
+                            )
+                        }
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { animatedHomeEnroll },
+                            color = if (enrolledCount >= uiState.enrollmentTotalTarget) EmeraldOk else CyanPulse,
+                            trackColor = SurfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .testTag("home_enrollment_progress_bar")
+                        )
+                    }
+                }
+
+                // Uncertain voice confirmation prompt ("Is it just you speaking?")
+                AnimatedVisibility(visible = uiState.pendingUncertainVoicePrompt) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("speaking_alone_confirm_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_speaking_alone_confirm_question
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            androidx.compose.material3.TextButton(
+                                onClick = onConfirmSpeakingAloneYes,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("speaking_alone_yes_button")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_yes),
+                                    color = EmeraldOk,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = onConfirmSpeakingAloneNo,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("speaking_alone_no_button")
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, com.example.R.string.str_no),
+                                    color = RoseAlert,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Optional resume chip for incomplete Maya/Jarvis reply (10-min TTL)
+                AnimatedVisibility(visible = uiState.incompleteSpeechPending) {
+                    Surface(
+                        onClick = onResumeIncompleteSpeech,
+                        shape = RoundedCornerShape(10.dp),
+                        color = VioletAccent.copy(alpha = 0.18f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, VioletAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("incomplete_speech_resume_chip")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_incomplete_resume_chip
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
             }
 
             // Compact Jarvis | Maya Persona Switch + Short Active Model Chip + Voice Chip + Provider Chips

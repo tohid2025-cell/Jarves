@@ -479,6 +479,10 @@ fun JarvisApp(
                                 onDownloadVoiceModel = viewModel::allowMeteredModelDownload,
                                 onRetryVoiceModelDownload = viewModel::retryModelDownload,
                                 onDismissVoiceModelPrompt = viewModel::dismissModelDownloadPrompt,
+                                onToggleSpeakingAlone = viewModel::setSpeakingAloneEnabled,
+                                onConfirmSpeakingAloneYes = viewModel::confirmSpeakingAloneYes,
+                                onConfirmSpeakingAloneNo = viewModel::confirmSpeakingAloneNo,
+                                onResumeIncompleteSpeech = viewModel::resumeIncompleteSpeech,
                                 onDismissBanner = viewModel::dismissBanner,
                                 onDismissError = viewModel::dismissError
                             )
@@ -596,6 +600,7 @@ fun JarvisApp(
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,
                                 onSelectMayaVoice = viewModel::setMayaVoice,
                                 onToggleCrowdMode = viewModel::setCrowdModeEnabled,
+                                onToggleWeakInternetClearVoice = viewModel::setWeakInternetClearVoiceEnabled,
                                 onToggleSharedMemory = viewModel::setSharedMemoryEnabled,
                                 onOpenDiagnostics = { navController.navigate(JarvisRoutes.DIAGNOSTICS) },
                                 crashAnrEventCount = crashAnrEventCount,
@@ -619,6 +624,8 @@ fun JarvisApp(
                                 onPrepareEnrollment = viewModel::preloadSpeakerModel,
                                 onComputePhraseEmbedding = viewModel::computeEnrollmentEmbedding,
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
+                                onSubmitEnrollmentEmbedding = viewModel::submitEnrollmentEmbedding,
+                                onResetEnrollmentSession = viewModel::resetEnrollmentSession,
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
                                 onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
                                 onDownloadModel = viewModel::downloadSpeakerModel,

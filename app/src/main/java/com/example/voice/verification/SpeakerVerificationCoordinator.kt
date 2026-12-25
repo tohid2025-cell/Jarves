@@ -445,6 +445,41 @@ class SpeakerVerificationCoordinator(context: Context) {
         return Result.success(saved)
     }
 
+    @Volatile
+    var speakingAloneLearningEnabled: Boolean = false
+
+    @Volatile
+    var onUncertainVoiceSample: ((embedding: FloatArray, score: Float) -> Unit)? = null
+
+    fun confirmBlendVoiceSample(sampleEmbedding: FloatArray): Result<VoiceprintRecord> {
+        val enrolled = cachedRecord
+            ?: return Result.failure(IllegalStateException("No enrolled voiceprint found."))
+        val normalized = SpeakerFeatureExtractor.l2Normalize(sampleEmbedding)
+        if (normalized.size != enrolled.learnedEmbedding.size) {
+            return Result.failure(IllegalStateException("Voice sample dimensions do not match."))
+        }
+        val blended = SpeakerFeatureExtractor.l2Normalize(
+            FloatArray(enrolled.learnedEmbedding.size) { i ->
+                enrolled.learnedEmbedding[i] * 0.85f + normalized[i] * 0.15f
+            }
+        )
+        val persisted = store.updateLearnedEmbedding(
+            newLearnedEmbedding = blended,
+            adaptationCount = enrolled.adaptationCount + 1,
+            driftLocked = false
+        ) ?: return Result.failure(IllegalStateException("Failed to persist blended voiceprint."))
+        cachedRecord = persisted
+        _state.update {
+            it.copy(
+                adaptationCount = persisted.adaptationCount,
+                isDriftLocked = persisted.driftLocked,
+                baselineSimilarity = persisted.baselineSimilarity,
+                lastStatusNote = "Confirmed owner sample blended (#${persisted.adaptationCount})"
+            )
+        }
+        return Result.success(persisted)
+    }
+
     fun resetLearnedVoiceprint(): Result<VoiceprintRecord> {
         val reset = store.resetToOriginalVoiceprint()
             ?: return Result.failure(IllegalStateException("No enrolled voiceprint to reset."))
@@ -551,50 +586,52 @@ class SpeakerVerificationCoordinator(context: Context) {
         val score = SpeakerFeatureExtractor.cosineSimilarity(embedding, enrolled.learnedEmbedding)
         val accepted = score >= effThreshold
 
-        // 2. Conservative online adaptive learning on clean high-confidence owner speech
+        // 2. Conservative online adaptive learning gated by "Speaking Alone" mode
         var adaptationApplied = false
         var updatedRec = enrolled
-        if (accepted &&
-            allowAdaptiveLearning &&
+        if (speakingAloneLearningEnabled &&
             !isAssistantSpeaking &&
             !enrolled.driftLocked &&
-            score >= AdaptiveVoiceprintConfig.LEARNING_MIN_SCORE &&
             vad.activeDurationMs >= AdaptiveVoiceprintConfig.MIN_LEARNING_SPEECH_MS
         ) {
-            val isSingleVoice = checkSingleSpeakerConsistency(candidate)
-            when (
-                val step = AdaptiveVoiceprintEngine.evaluateAdaptation(
-                    originalEmbedding = enrolled.originalEmbedding,
-                    currentLearnedEmbedding = enrolled.learnedEmbedding,
-                    sampleEmbedding = embedding,
-                    scoreAgainstLearned = score,
-                    currentAdaptationCount = enrolled.adaptationCount,
-                    alreadyDriftLocked = enrolled.driftLocked,
-                    activeSpeechMs = vad.activeDurationMs,
-                    isAssistantSpeaking = isAssistantSpeaking,
-                    isSingleCleanVoice = isSingleVoice
-                )
-            ) {
-                is AdaptiveVoiceprintEngine.AdaptStepResult.Updated -> {
-                    val persisted = store.updateLearnedEmbedding(
-                        newLearnedEmbedding = step.newLearnedEmbedding,
-                        adaptationCount = step.newAdaptationCount,
-                        driftLocked = false
+            if (accepted && com.example.voice.SpeakingAlonePolicy.shouldLearnSilently(true, score)) {
+                val isSingleVoice = checkSingleSpeakerConsistency(candidate)
+                when (
+                    val step = AdaptiveVoiceprintEngine.evaluateAdaptation(
+                        originalEmbedding = enrolled.originalEmbedding,
+                        currentLearnedEmbedding = enrolled.learnedEmbedding,
+                        sampleEmbedding = embedding,
+                        scoreAgainstLearned = score,
+                        currentAdaptationCount = enrolled.adaptationCount,
+                        alreadyDriftLocked = enrolled.driftLocked,
+                        activeSpeechMs = vad.activeDurationMs,
+                        isAssistantSpeaking = isAssistantSpeaking,
+                        isSingleCleanVoice = isSingleVoice
                     )
-                    if (persisted != null) {
-                        cachedRecord = persisted
-                        updatedRec = persisted
-                        adaptationApplied = true
+                ) {
+                    is AdaptiveVoiceprintEngine.AdaptStepResult.Updated -> {
+                        val persisted = store.updateLearnedEmbedding(
+                            newLearnedEmbedding = step.newLearnedEmbedding,
+                            adaptationCount = step.newAdaptationCount,
+                            driftLocked = false
+                        )
+                        if (persisted != null) {
+                            cachedRecord = persisted
+                            updatedRec = persisted
+                            adaptationApplied = true
+                        }
                     }
-                }
-                is AdaptiveVoiceprintEngine.AdaptStepResult.DriftLocked -> {
-                    val locked = store.markDriftLocked(true)
-                    if (locked != null) {
-                        cachedRecord = locked
-                        updatedRec = locked
+                    is AdaptiveVoiceprintEngine.AdaptStepResult.DriftLocked -> {
+                        val locked = store.markDriftLocked(true)
+                        if (locked != null) {
+                            cachedRecord = locked
+                            updatedRec = locked
+                        }
                     }
+                    is AdaptiveVoiceprintEngine.AdaptStepResult.Skipped -> Unit
                 }
-                is AdaptiveVoiceprintEngine.AdaptStepResult.Skipped -> Unit
+            } else if (score in com.example.voice.SpeakingAlonePolicy.UNCERTAIN_LOW_SCORE..<com.example.voice.SpeakingAlonePolicy.CLEAN_LEARN_MIN_SCORE) {
+                onUncertainVoiceSample?.invoke(embedding.copyOf(), score)
             }
         }
 

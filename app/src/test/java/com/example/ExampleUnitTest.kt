@@ -1616,9 +1616,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v228VersionManifestMatchesBuildConfig() {
-        assertEquals(39, BuildConfig.VERSION_CODE)
-        assertEquals("2.28", BuildConfig.VERSION_NAME)
+    fun v229VersionManifestMatchesBuildConfig() {
+        assertEquals(40, BuildConfig.VERSION_CODE)
+        assertEquals("2.29", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1630,11 +1630,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(39, parsed!!.versionCode)
-        assertEquals("2.28", parsed.versionName)
+        assertEquals(40, parsed!!.versionCode)
+        assertEquals("2.29", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.28"))
-        assertTrue(parsed.changelogBn.contains("v2.28"))
+        assertTrue(parsed.changelogEn.contains("v2.29"))
+        assertTrue(parsed.changelogBn.contains("v2.29"))
     }
 
     @Test
@@ -1714,6 +1714,63 @@ class ExampleUnitTest {
         assertEquals(1f, gate.computeVerifiedProgress(10, 10), 0.0001f)
         assertEquals(1f, gate.computeVerifiedProgress(12, 10), 0.0001f)
         org.junit.Assert.assertNotNull(action)
+    }
+
+    @Test
+    fun v229LiveRetryEscalationIncompleteResumeEnrollmentStagesAndSpeakingAlone() {
+        // 1. Live retry schedule: 3 escalating attempts (10s -> 15s -> 20s)
+        val retry = com.example.voice.LiveRetryPolicy
+        assertEquals(3, retry.MAX_ATTEMPTS)
+        assertEquals(10_000L, retry.timeoutForAttemptMs(0))
+        assertEquals(15_000L, retry.timeoutForAttemptMs(1))
+        assertEquals(20_000L, retry.timeoutForAttemptMs(2))
+        assertTrue(retry.isTimeoutOrTransientError("Live failed (SocketTimeoutException: timeout)"))
+        assertTrue(retry.shouldRetry("SocketTimeoutException: timeout", 0))
+        assertTrue(retry.shouldRetry("SocketTimeoutException: timeout", 1))
+        assertFalse(retry.shouldRetry("SocketTimeoutException: timeout", 2))
+        assertFalse(retry.shouldRetry("HTTP 401 UNAUTHENTICATED invalid API key", 0))
+
+        // 2. Incomplete speech tracker (per-persona isolation, 10-min TTL, continue intent)
+        val tracker = com.example.voice.IncompleteSpeechTracker(ttlMs = 10L * 60L * 1000L)
+        val jarvis = com.example.model.AssistantPersona.JARVIS
+        val maya = com.example.model.AssistantPersona.MAYA
+        tracker.recordInterrupted(
+            persona = maya,
+            fullText = "First sentence here. Second sentence that was cut off midway.",
+            remainingText = "Second sentence that was cut off midway.",
+            nowMs = 1000L
+        )
+        assertNull(tracker.peekValid(jarvis, nowMs = 2000L))
+        org.junit.Assert.assertNotNull(tracker.peekValid(maya, nowMs = 60_000L))
+        // Expires cleanly after 10 minutes
+        assertNull(tracker.peekValid(maya, nowMs = 1000L + 10L * 60L * 1000L + 1L))
+        assertTrue(com.example.voice.IncompleteSpeechTracker.isContinueIntent("বাকিটা বলো"))
+        assertTrue(com.example.voice.IncompleteSpeechTracker.isContinueIntent("please continue"))
+        assertFalse(com.example.voice.IncompleteSpeechTracker.isContinueIntent("What is today's weather?"))
+        val slice = com.example.voice.IncompleteSpeechTracker.computeRemainingSlice(
+            "One two three. Four five six seven eight nine ten.",
+            0.35f
+        )
+        assertTrue(slice.contains("Four"))
+
+        // 3. Enrollment 10 + 10 = 20 stages & milestones
+        val stages = com.example.voice.EnrollmentStagePolicy
+        assertEquals(1, stages.currentStage(0))
+        assertEquals(1, stages.currentStage(9))
+        assertEquals(2, stages.currentStage(10))
+        assertEquals(10, stages.milestoneReached(10))
+        assertEquals(20, stages.milestoneReached(20))
+        assertNull(stages.milestoneReached(14))
+        assertEquals(0.7f, stages.progressFraction(14), 0.0001f)
+
+        // 4. Speaking Alone adaptive learning + 5-min anti-nag cooldown
+        val alone = com.example.voice.SpeakingAlonePolicy
+        assertFalse(alone.shouldLearnSilently(speakingAloneEnabled = false, score = 0.90f))
+        assertTrue(alone.shouldLearnSilently(speakingAloneEnabled = true, score = 0.72f))
+        assertFalse(alone.shouldPromptUncertain(speakingAloneEnabled = false, score = 0.50f, lastPromptAtMs = 0L, nowMs = 10_000L))
+        assertTrue(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 0L, nowMs = 10_000L))
+        assertFalse(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 10_000L, nowMs = 60_000L))
+        assertTrue(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 10_000L, nowMs = 10_000L + alone.COOLDOWN_MS))
     }
 }
 

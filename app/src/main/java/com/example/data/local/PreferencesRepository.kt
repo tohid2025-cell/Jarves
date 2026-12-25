@@ -70,7 +70,9 @@ data class JarvisPreferencesSnapshot(
     val mayaConfig: MayaConfig = MayaConfig(),
     val crowdModeEnabled: Boolean = false,
     val sharedMemoryEnabled: Boolean = true,
-    val memoryMigrationV227Done: Boolean = false
+    val memoryMigrationV227Done: Boolean = false,
+    val weakInternetClearVoiceEnabled: Boolean = false,
+    val speakingAloneEnabled: Boolean = false
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -128,6 +130,8 @@ class PreferencesRepository(private val context: Context) {
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
     private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
+    private val weakInternetClearVoiceEnabledKey = booleanPreferencesKey("weak_internet_clear_voice_enabled")
+    private val speakingAloneEnabledKey = booleanPreferencesKey("speaking_alone_enabled")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -221,7 +225,9 @@ class PreferencesRepository(private val context: Context) {
                 },
                 crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
                 sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true,
-                memoryMigrationV227Done = prefs[memoryMigrationV227DoneKey] ?: false
+                memoryMigrationV227Done = prefs[memoryMigrationV227DoneKey] ?: false,
+                weakInternetClearVoiceEnabled = prefs[weakInternetClearVoiceEnabledKey] ?: false,
+                speakingAloneEnabled = prefs[speakingAloneEnabledKey] ?: false
             )
         }
 
@@ -428,5 +434,13 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMemoryMigrationV227Done(done: Boolean) {
         context.jarvisPrefsDataStore.edit { it[memoryMigrationV227DoneKey] = done }
+    }
+
+    suspend fun setWeakInternetClearVoiceEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[weakInternetClearVoiceEnabledKey] = enabled }
+    }
+
+    suspend fun setSpeakingAloneEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[speakingAloneEnabledKey] = enabled }
     }
 }

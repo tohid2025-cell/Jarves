@@ -645,4 +645,29 @@
     <string name="str_enrollment_bar_advances_only_user_hint">শুধু আপনার যাচাইকৃত কণ্ঠ শনাক্ত হলেই বার এগোবে।</string>
     <string name="str_enrollment_other_voice_rejected">অন্য কারো কণ্ঠ বা অতিরিক্ত নয়েজ শনাক্ত হয়েছে (মিল %.2f) — বার এগোয়নি। একা থেকে আবার বলুন।</string>
     <string name="str_enrollment_invalid_speech_rejected">পরিষ্কার কণ্ঠ যাচাই করা যায়নি — বার এগোয়নি। আবার চেষ্টা করুন।</string>
+
+    <!-- v2.29 Live Retries, Clear Voice, Incomplete Resume, Home 10+10 Bar & Speaking Alone -->
+    <string name="str_voice_mode_live">মোড: Live</string>
+    <string name="str_voice_mode_retrying">মোড: Live (চেষ্টা %1$d/%2$d • %3$d সে.)</string>
+    <string name="str_voice_mode_vc">মোড: VoiceController</string>
+    <string name="str_voice_mode_vc_fallback">মোড: VoiceController (ফলব্যাক)</string>
+    <string name="str_live_retrying_banner">Live সংযোগ আবার চেষ্টা হচ্ছে (%1$d/%2$d • %3$d সে. টাইমআউট)…</string>
+    <string name="str_live_fallback_notice">৩ বার চেষ্টা করেও Live সংযোগ হয়নি — স্পষ্ট কণ্ঠের জন্য VoiceController-এ যাওয়া হয়েছে।</string>
+    <string name="str_weak_internet_clear_voice_title">দুর্বল ইন্টারনেটে পরিষ্কার কণ্ঠ</string>
+    <string name="str_weak_internet_clear_voice_desc">ইন্টারনেট দুর্বল হলে Live-এর বদলে স্থির VoiceController ব্যবহার করুন, যাতে কণ্ঠ না ভেঙে পরিষ্কার শোনা যায়।</string>
+    <string name="str_weak_internet_clear_voice_on_note">দুর্বল ইন্টারনেটে পরিষ্কার কণ্ঠ চালু — VoiceController মোড ব্যবহার হচ্ছে।</string>
+    <string name="str_incomplete_resume_prefix">আগের কথাটা শেষ হয়নি, এখান থেকে বলি:</string>
+    <string name="str_incomplete_resume_chip">অসম্পূর্ণ উত্তর বাকি আছে — চালিয়ে যেতে ট্যাপ করুন</string>
+    <string name="str_home_enrollment_stage_label">ভয়েস এনরোলমেন্ট (ধাপ %1$d/২)</string>
+    <string name="str_enrollment_milestone_10">ধাপ ১ সম্পন্ন! ১০ / ২০টি যাচাইকৃত বাক্য সেভ হয়েছে।</string>
+    <string name="str_enrollment_milestone_20">এনরোলমেন্ট সম্পন্ন! মোট ২০ / ২০টি যাচাইকৃত বাক্য সেভ হয়েছে।</string>
+    <string name="str_speaking_alone_on_chip">একা কথা বলছি: চালু</string>
+    <string name="str_speaking_alone_off_chip">একা কথা বলছি</string>
+    <string name="str_speaking_alone_on_note">একা কথা বলছি চালু — কথোপকথন থেকে আপনার কণ্ঠ শেখা হবে।</string>
+    <string name="str_speaking_alone_off_note">একা কথা বলছি বন্ধ — কণ্ঠ শেখা থামানো হয়েছে।</string>
+    <string name="str_speaking_alone_confirm_question">এটা কি শুধু আপনি কথা বলছেন?</string>
+    <string name="str_speaking_alone_learned_note">ঠিক আছে — আপনার কণ্ঠের নমুনা নিরাপদে যোগ করা হয়েছে।</string>
+    <string name="str_speaking_alone_discarded_note">ঠিক আছে — নমুনাটি বাদ দেওয়া হয়েছে।</string>
+    <string name="str_yes">হ্যাঁ</string>
+    <string name="str_no">না</string>
 </resources>

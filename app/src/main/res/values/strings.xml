@@ -645,4 +645,29 @@
     <string name="str_enrollment_bar_advances_only_user_hint">Progress advances only when your verified voice is detected.</string>
     <string name="str_enrollment_other_voice_rejected">Different voice or heavy noise detected (match %.2f) — progress bar did not advance. Please speak alone and try again.</string>
     <string name="str_enrollment_invalid_speech_rejected">Could not verify clear speech — progress bar did not advance. Please try again.</string>
+
+    <!-- v2.29 Live Retries, Clear Voice, Incomplete Resume, Home 10+10 Bar & Speaking Alone -->
+    <string name="str_voice_mode_live">Mode: Live</string>
+    <string name="str_voice_mode_retrying">Mode: Live (Retry %1$d/%2$d • %3$ds)</string>
+    <string name="str_voice_mode_vc">Mode: VoiceController</string>
+    <string name="str_voice_mode_vc_fallback">Mode: VoiceController (Fallback)</string>
+    <string name="str_live_retrying_banner">Retrying Live connection (%1$d/%2$d • %3$ds timeout)…</string>
+    <string name="str_live_fallback_notice">Live timed out after 3 retries — switched smoothly to VoiceController.</string>
+    <string name="str_weak_internet_clear_voice_title">Weak-Internet Clear Voice</string>
+    <string name="str_weak_internet_clear_voice_desc">Use steady VoiceController playback instead of Live when internet is weak so voice stays clear without cuts.</string>
+    <string name="str_weak_internet_clear_voice_on_note">Weak-Internet Clear Voice ON — using clear VoiceController mode.</string>
+    <string name="str_incomplete_resume_prefix">My previous thought wasn\'t finished — picking up from here:</string>
+    <string name="str_incomplete_resume_chip">Unfinished reply ready — tap to continue</string>
+    <string name="str_home_enrollment_stage_label">Voice Enrollment (Stage %1$d/2)</string>
+    <string name="str_enrollment_milestone_10">Stage 1 complete! 10 / 20 verified sentences saved.</string>
+    <string name="str_enrollment_milestone_20">Enrollment complete! All 20 / 20 verified sentences saved.</string>
+    <string name="str_speaking_alone_on_chip">Speaking Alone: ON</string>
+    <string name="str_speaking_alone_off_chip">Speaking Alone</string>
+    <string name="str_speaking_alone_on_note">Speaking Alone ON — learning your voiceprint during conversation.</string>
+    <string name="str_speaking_alone_off_note">Speaking Alone OFF — automatic voiceprint learning paused.</string>
+    <string name="str_speaking_alone_confirm_question">Is it just you speaking?</string>
+    <string name="str_speaking_alone_learned_note">Got it — blended your voice sample safely.</string>
+    <string name="str_speaking_alone_discarded_note">Okay — sample discarded.</string>
+    <string name="str_yes">Yes</string>
+    <string name="str_no">No</string>
 </resources>

@@ -636,6 +636,35 @@ class ExampleRobolectricTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun `v229 bilingual strings resolve for mode badge, retries, clear voice, resume, 20-phrase bar, and speaking alone`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        assertEquals("Mode: Live", com.example.i18n.AppStrings.get(en, R.string.str_voice_mode_live))
+        assertEquals("মোড: Live", com.example.i18n.AppStrings.get(bn, R.string.str_voice_mode_live))
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_live_retrying_banner, 2, 3, 15).contains("15") ||
+                com.example.i18n.AppStrings.get(bn, R.string.str_live_retrying_banner, 2, 3, 15).contains("১৫")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_incomplete_resume_prefix)
+                .contains("আগের কথাটা শেষ হয়নি")
+        )
+        assertEquals("একা কথা বলছি", com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_off_chip))
+        assertEquals("Speaking Alone", com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_off_chip))
+        assertEquals("এটা কি শুধু আপনি কথা বলছেন?", com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirm_question))
+        assertEquals("Is it just you speaking?", com.example.i18n.AppStrings.get(en, R.string.str_speaking_alone_confirm_question))
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_enrollment_milestone_10).contains("10 / 20")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_milestone_20).contains("২০ / ২০")
+        )
+    }
 }
 
 

@@ -161,6 +161,8 @@ fun VoiceEnrollmentScreen(
     onPrepareEnrollment: suspend () -> Result<Unit> = { Result.success(Unit) },
     onComputePhraseEmbedding: suspend (FloatArray) -> Result<FloatArray>,
     onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
+    onSubmitEnrollmentEmbedding: (FloatArray) -> Boolean = { true },
+    onResetEnrollmentSession: () -> Unit = {},
     onDeleteVoiceprint: () -> Unit,
     onResetLearnedVoiceprint: () -> Unit = {},
     onDownloadModel: () -> Unit,
@@ -396,26 +398,31 @@ fun VoiceEnrollmentScreen(
                                         return@fold
                                     }
                                     is com.example.voice.verification.EnrollmentConsistencyResult.Accepted -> {
+                                        if (AudioDeviceHelper.areEarphonesConnected(context)) {
+                                            enrollmentError = AppStrings.get(
+                                                uiState.language,
+                                                R.string.str_enrollment_earphones_connected_error
+                                            )
+                                            return@fold
+                                        }
+                                        val acceptedByVm = onSubmitEnrollmentEmbedding(emb)
+                                        if (!acceptedByVm) {
+                                            retryWarningText = AppStrings.get(
+                                                uiState.language,
+                                                R.string.str_enrollment_invalid_speech_rejected
+                                            )
+                                            return@fold
+                                        }
                                         collectedEmbeddings.add(emb)
                                         enrollmentError = null
                                         retryWarningText = null
-                                        if (collectedEmbeddings.size >= phrases.size) {
-                                            // Final safety check: do NOT save if earphones were plugged in during enrollment
-                                            if (AudioDeviceHelper.areEarphonesConnected(context)) {
-                                                collectedEmbeddings.removeAt(collectedEmbeddings.lastIndex)
-                                                enrollmentError = AppStrings.get(
-                                                    uiState.language,
-                                                    R.string.str_enrollment_earphones_connected_error
-                                                )
-                                                return@fold
-                                            }
-                                            // Replaces any old voiceprint completely with this verified 10-phrase set
-                                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                                        val totalVerified = (uiState.enrollmentVerifiedCount + 1).coerceAtMost(uiState.enrollmentTotalTarget)
+                                        if (totalVerified >= uiState.enrollmentTotalTarget) {
                                             collectedEmbeddings.clear()
                                             currentPhraseIdx = 0
                                             showEnrollFlow = false
                                         } else {
-                                            currentPhraseIdx = collectedEmbeddings.size.coerceAtMost(phrases.lastIndex)
+                                            currentPhraseIdx = totalVerified % phrases.size
                                         }
                                     }
                                 }
@@ -789,8 +796,7 @@ fun VoiceEnrollmentScreen(
                                     )
                                 } else {
                                     aloneConfirmed = true
-                                    collectedEmbeddings.clear()
-                                    currentPhraseIdx = 0
+                                    currentPhraseIdx = uiState.enrollmentVerifiedCount % phrases.size
                                     enrollmentError = null
                                     retryWarningText = null
                                     showEnrollFlow = true
@@ -1251,6 +1257,7 @@ fun VoiceEnrollmentScreen(
                                     isTestingVoice = false
                                     aloneConfirmed = false
                                     collectedEmbeddings.clear()
+                                    onResetEnrollmentSession()
                                     currentPhraseIdx = 0
                                     testResultText = null
                                     testResultMatched = null
@@ -1385,9 +1392,9 @@ fun VoiceEnrollmentScreen(
                             )
                         }
 
-                        val verifiedCount = collectedEmbeddings.size.coerceIn(0, phrases.size)
-                        val verifiedFraction = com.example.voice.verification.EnrollmentConsistencyGate
-                            .computeVerifiedProgress(verifiedCount, phrases.size)
+                        val totalTarget = uiState.enrollmentTotalTarget.coerceAtLeast(1)
+                        val verifiedCount = uiState.enrollmentVerifiedCount.coerceIn(0, totalTarget)
+                        val verifiedFraction = com.example.voice.EnrollmentStagePolicy.progressFraction(verifiedCount)
                         val animatedVerifiedFraction by androidx.compose.animation.core.animateFloatAsState(
                             targetValue = verifiedFraction,
                             label = "enrollment_verified_progress"
@@ -1407,7 +1414,7 @@ fun VoiceEnrollmentScreen(
                                         uiState.language,
                                         R.string.str_enrollment_verified_progress_label,
                                         verifiedCount,
-                                        phrases.size,
+                                        totalTarget,
                                         verifiedPct
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
