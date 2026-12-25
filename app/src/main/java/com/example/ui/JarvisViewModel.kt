@@ -211,6 +211,8 @@ data class JarvisUiState(
         com.example.voice.ActiveVoiceMode.VoiceControllerManual,
     val weakInternetClearVoiceEnabled: Boolean = false,
     val speakingAloneEnabled: Boolean = false,
+    val enrollmentSentenceLengthMode: com.example.voice.EnrollmentSentenceLengthMode =
+        com.example.voice.EnrollmentSentenceLengthMode.DEFAULT,
     val pendingUncertainVoicePrompt: Boolean = false,
     val enrollmentVerifiedCount: Int = 0,
     val enrollmentTotalTarget: Int = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
@@ -578,6 +580,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             activeVoiceMode = runtime.activeVoiceMode,
             weakInternetClearVoiceEnabled = prefs.weakInternetClearVoiceEnabled,
             speakingAloneEnabled = prefs.speakingAloneEnabled,
+            enrollmentSentenceLengthMode = prefs.enrollmentSentenceLengthMode,
             pendingUncertainVoicePrompt = runtime.pendingUncertainVoicePrompt,
             enrollmentVerifiedCount = runtime.enrollmentVerifiedCount,
             enrollmentTotalTarget = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
@@ -2042,6 +2045,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                 mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+                mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled,
                 capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2275,6 +2279,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
             mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
             mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+            mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled,
             capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2360,6 +2365,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+                    mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2813,6 +2819,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+                    mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -3313,6 +3320,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                 mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+                mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled,
                 capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -3917,20 +3925,55 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun setEnrollmentSentenceLengthMode(mode: com.example.voice.EnrollmentSentenceLengthMode) {
+        viewModelScope.launch {
+            prefsRepo.setEnrollmentSentenceLengthMode(mode)
+        }
+        // Strictly NEVER alters or resets enrollmentVerifiedCount or saved voiceprint.
+        appendDiagnostic("Enrollment sentence length mode set to ${mode.id} (progress unchanged=${runtimeState.value.enrollmentVerifiedCount}/20)")
+    }
+
+    fun addMayaCustomForbiddenItem(rawText: String) {
+        val current = uiState.value.mayaConfig.customForbiddenItems
+        val updated = com.example.model.CustomMoodSafetyGuard.addCustomForbiddenItem(current, rawText)
+        if (updated === current || updated.size == current.size) return
+        viewModelScope.launch {
+            prefsRepo.setMayaCustomForbiddenItems(updated)
+        }
+        appendDiagnostic("Maya custom forbidden item added (total=${updated.size})")
+    }
+
+    fun toggleMayaCustomForbiddenItem(itemId: String, enabled: Boolean) {
+        val current = uiState.value.mayaConfig.customForbiddenItems
+        val updated = com.example.model.CustomMoodSafetyGuard.toggleCustomForbiddenItem(current, itemId, enabled)
+        if (updated === current) return
+        viewModelScope.launch {
+            prefsRepo.setMayaCustomForbiddenItems(updated)
+        }
+        appendDiagnostic("Maya custom forbidden item toggled id=$itemId enabled=$enabled")
+    }
+
+    fun removeMayaCustomForbiddenItem(itemId: String) {
+        val current = uiState.value.mayaConfig.customForbiddenItems
+        val updated = com.example.model.CustomMoodSafetyGuard.removeCustomForbiddenItem(current, itemId)
+        if (updated.size == current.size) return
+        viewModelScope.launch {
+            prefsRepo.setMayaCustomForbiddenItems(updated)
+        }
+        appendDiagnostic("Maya custom forbidden item removed id=$itemId (remaining=${updated.size})")
+    }
+
     fun saveMayaCustomMoodDescription(
         rawDescription: String,
         rawForbiddenBehaviors: String = uiState.value.mayaConfig.customForbiddenBehaviors
     ) {
         val currentState = uiState.value
-        val matchedManual = com.example.model.CustomMoodSafetyGuard.findMatchedManualForbidden(
-            description = rawDescription,
-            manualForbiddenRaw = rawForbiddenBehaviors
-        )
-        val hadSystemForbidden = com.example.model.CustomMoodSafetyGuard.containsForbiddenBoundary(rawDescription)
-        val hadAnyForbidden = hadSystemForbidden || matchedManual.isNotEmpty()
-        val sanitized = com.example.model.CustomMoodSafetyGuard.sanitizeDescription(
+        val activeItems = currentState.mayaConfig.customForbiddenItems.ifEmpty {
+            com.example.model.CustomMoodSafetyGuard.decodeForbiddenItems("", rawForbiddenBehaviors)
+        }
+        val sanitizedResult = com.example.model.CustomMoodSafetyGuard.sanitizeWithDetails(
             raw = rawDescription,
-            manualForbiddenRaw = rawForbiddenBehaviors
+            customItems = activeItems
         )
         val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
             currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
@@ -3941,23 +3984,32 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             prefsRepo.setMayaCustomMoodDescription(
-                description = sanitized,
-                forbiddenBehaviors = rawForbiddenBehaviors
+                description = sanitizedResult.cleanedText,
+                forbiddenBehaviors = activeItems.filter { it.enabled }.joinToString("\n") { it.text }
             )
         }
-        val banner = AppStrings.get(
-            currentState.language,
-            when {
-                hadSystemForbidden -> R.string.str_maya_custom_mood_forbidden_blocked
-                matchedManual.isNotEmpty() -> R.string.str_maya_custom_forbidden_skipped_notice
-                else -> R.string.str_maya_custom_mood_saved
+        val lang = currentState.language
+        val reasonParts = buildList {
+            sanitizedResult.removedPermanentCategories.forEach { cat ->
+                add(if (lang == AppLanguage.BENGALI) cat.labelBn else cat.labelEn)
             }
-        )
+            addAll(sanitizedResult.removedCustomEntries)
+        }
+        val banner = if (sanitizedResult.hadAnyRemoval) {
+            AppStrings.get(
+                lang,
+                R.string.str_maya_custom_removed_reason_fmt,
+                reasonParts.joinToString(", ")
+            )
+        } else {
+            AppStrings.get(lang, R.string.str_maya_custom_mood_saved)
+        }
         runtimeState.update { it.copy(statusBanner = banner) }
         appendDiagnostic(
-            when {
-                hadAnyForbidden -> "Maya Custom mood sanitized (systemBlocked=$hadSystemForbidden, manualSkipped=${matchedManual.size})"
-                else -> "Maya Custom mood saved (${sanitized.length} chars, forbiddenEntries=${com.example.model.CustomMoodSafetyGuard.parseForbiddenEntries(rawForbiddenBehaviors).size})"
+            if (sanitizedResult.hadAnyRemoval) {
+                "Maya Custom mood sanitized (removedRules=${reasonParts.joinToString(", ")})"
+            } else {
+                "Maya Custom mood saved (${sanitizedResult.cleanedText.length} chars, customForbiddenCount=${activeItems.count { it.enabled }})"
             }
         )
     }
@@ -5037,6 +5089,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             com.example.voice.AutoEnrollmentRejectionReason.MODEL_MISSING -> R.string.str_enroll_reject_model_missing
             com.example.voice.AutoEnrollmentRejectionReason.TOO_QUIET -> R.string.str_enroll_reject_too_quiet
             com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT -> R.string.str_enroll_reject_too_short
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_LONG -> R.string.str_enroll_reject_too_long
             com.example.voice.AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH -> R.string.str_enroll_reject_no_speech
             com.example.voice.AutoEnrollmentRejectionReason.MULTI_SPEAKER_NOISE -> R.string.str_enroll_reject_noise
             com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE -> R.string.str_enroll_reject_other_voice
@@ -5083,11 +5136,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val sessionSnapshot = enrollmentEmbeddingsList.toList()
+        val lengthMode = uiState.value.enrollmentSentenceLengthMode
         viewModelScope.launch(Dispatchers.Default) {
             val outcome = speakerVerifier.evaluateTurnForAutoEnrollment(
                 source = source,
                 samples = samples,
-                acceptedSessionEmbeddings = sessionSnapshot
+                acceptedSessionEmbeddings = sessionSnapshot,
+                sentenceLengthMode = lengthMode
             )
             withContext(Dispatchers.Main) {
                 if (!uiState.value.speakingAloneEnabled) return@withContext

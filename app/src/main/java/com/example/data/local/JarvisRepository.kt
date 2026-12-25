@@ -2,6 +2,7 @@ package com.example.data.local
 
 import com.example.model.AppLanguage
 import com.example.model.AssistantPersona
+import com.example.model.CustomForbiddenItem
 import com.example.model.MayaMoodPreset
 import com.example.model.MemoryScopeFilter
 import com.example.model.PersonaPromptBuilder
@@ -281,6 +282,7 @@ class JarvisRepository(private val dao: JarvisDao) {
         mayaCustomMoodEnabled: Boolean = false,
         mayaCustomMoodDescription: String = "",
         mayaCustomForbiddenBehaviors: String = "",
+        mayaCustomForbiddenItems: List<CustomForbiddenItem> = emptyList(),
         recurringRequests: List<RecurringRequestItem> = emptyList(),
         sharedMemoryEnabled: Boolean = true,
         capabilitiesBlock: String = ""
@@ -313,7 +315,8 @@ class JarvisRepository(private val dao: JarvisDao) {
                     activeMoods = mayaMoods.ifEmpty { setOf(mayaMood) },
                     customMoodEnabled = mayaCustomMoodEnabled,
                     customMoodDescription = mayaCustomMoodDescription,
-                    customForbiddenBehaviors = mayaCustomForbiddenBehaviors
+                    customForbiddenBehaviors = mayaCustomForbiddenBehaviors,
+                    customForbiddenItems = mayaCustomForbiddenItems
                 )
             )
         } else {

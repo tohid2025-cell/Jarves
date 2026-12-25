@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v232VersionManifestMatchesBuildConfig() {
-        assertEquals(43, BuildConfig.VERSION_CODE)
-        assertEquals("2.32", BuildConfig.VERSION_NAME)
+    fun v233VersionManifestMatchesBuildConfig() {
+        assertEquals(44, BuildConfig.VERSION_CODE)
+        assertEquals("2.33", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(43, parsed!!.versionCode)
-        assertEquals("2.32", parsed.versionName)
+        assertEquals(44, parsed!!.versionCode)
+        assertEquals("2.33", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.32"))
-        assertTrue(parsed.changelogBn.contains("v2.32"))
+        assertTrue(parsed.changelogEn.contains("v2.33"))
+        assertTrue(parsed.changelogBn.contains("v2.33"))
     }
 
     @Test
@@ -2120,6 +2120,132 @@ class ExampleUnitTest {
         assertTrue(enPrompt.contains("Honest Opinion"))
         assertTrue(enPrompt.contains("Forbidden: scold me"))
         assertFalse(enPrompt.contains("Always scold me when tired"))
+    }
+
+    @Test
+    fun v233EnrollmentSentenceLengthModesAndConfirmationTick() {
+        val large = com.example.voice.EnrollmentSentenceLengthMode.LARGE_ONLY
+        val both = com.example.voice.EnrollmentSentenceLengthMode.BOTH
+        val shortOnly = com.example.voice.EnrollmentSentenceLengthMode.SHORT_ONLY
+
+        // Default is LARGE_ONLY (3-10s)
+        assertEquals(large, com.example.voice.EnrollmentSentenceLengthMode.DEFAULT)
+        assertEquals(large, com.example.voice.EnrollmentSentenceLengthMode.fromId("unknown"))
+        assertEquals(both, com.example.voice.EnrollmentSentenceLengthMode.fromId("both"))
+        assertEquals(shortOnly, com.example.voice.EnrollmentSentenceLengthMode.fromId("short_only"))
+
+        // LARGE_ONLY rejects < 3s, accepts >= 3s, never forces tick
+        assertEquals(com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT, large.validateDurationMs(2900L))
+        assertEquals(null, large.validateDurationMs(3000L))
+        assertFalse(large.requiresConfirmationTick(3000L))
+        assertFalse(large.usesShortSentences)
+
+        // BOTH rejects < 2s, accepts >= 2s, forces tick for < 3s only
+        assertEquals(com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT, both.validateDurationMs(1900L))
+        assertEquals(null, both.validateDurationMs(2100L))
+        assertTrue(both.requiresConfirmationTick(2100L))
+        assertFalse(both.requiresConfirmationTick(3200L))
+        assertTrue(both.usesShortSentences)
+
+        // SHORT_ONLY accepts 1.5s-2.5s only, rejects < 1.5s and > 2.5s, forces tick always
+        assertEquals(com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT, shortOnly.validateDurationMs(1400L))
+        assertEquals(null, shortOnly.validateDurationMs(1500L))
+        assertEquals(null, shortOnly.validateDurationMs(2500L))
+        assertEquals(com.example.voice.AutoEnrollmentRejectionReason.TOO_LONG, shortOnly.validateDurationMs(2600L))
+        assertTrue(shortOnly.requiresConfirmationTick(2000L))
+        assertTrue(shortOnly.usesShortSentences)
+
+        // Mandatory policy uses active mode
+        assertEquals(
+            null,
+            com.example.voice.MandatoryEnrollmentPolicy.initialSentenceRejection(
+                activeSpeechMs = 2000L,
+                peakRms = 0.05f,
+                hasClearSpeech = true,
+                mode = shortOnly
+            )
+        )
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_LONG,
+            com.example.voice.MandatoryEnrollmentPolicy.initialSentenceRejection(
+                activeSpeechMs = 3100L,
+                peakRms = 0.05f,
+                hasClearSpeech = true,
+                mode = shortOnly
+            )
+        )
+
+        // Progress clamping remains preserved regardless of mode switching
+        assertEquals(7, com.example.voice.MandatoryEnrollmentPolicy.initialBarCount(true, 7))
+    }
+
+    @Test
+    fun v233PermanentLimitsLockedAndCustomForbiddenListCrudCodecPreview() {
+        val guard = com.example.model.CustomMoodSafetyGuard
+        assertEquals(5, com.example.model.PermanentBoundaryId.entries.size)
+        assertFalse(guard.isPermanentBoundaryRemovable())
+
+        // Legacy migration from plain text
+        val migrated = guard.decodeForbiddenItems(encoded = "", legacyPlainText = "scold me\nরাগ করে কথা বলো")
+        assertEquals(2, migrated.size)
+        assertTrue(migrated.all { it.enabled })
+
+        // Add, prevent duplicate, toggle, remove
+        var list = guard.addCustomForbiddenItem(migrated, "mock my voice")
+        assertEquals(3, list.size)
+        list = guard.addCustomForbiddenItem(list, "MOCK MY VOICE") // duplicate ignored
+        assertEquals(3, list.size)
+
+        val mockId = list.first { it.text == "mock my voice" }.id
+        list = guard.toggleCustomForbiddenItem(list, mockId, enabled = false)
+        assertFalse(list.first { it.id == mockId }.enabled)
+
+        // Permanent boundary IDs cannot be toggled off or removed
+        val permId = com.example.model.PermanentBoundaryId.JEALOUSY.id
+        assertEquals(list, guard.toggleCustomForbiddenItem(list, permId, enabled = false))
+        assertEquals(list, guard.removeCustomForbiddenItem(list, permId))
+
+        // Encode & decode round-trip preserves enabled state
+        val encoded = guard.encodeForbiddenItems(list)
+        val roundTripped = guard.decodeForbiddenItems(encoded = encoded)
+        assertEquals(3, roundTripped.size)
+        assertFalse(roundTripped.first { it.text == "mock my voice" }.enabled)
+
+        // Remove user item works
+        list = guard.removeCustomForbiddenItem(list, mockId)
+        assertEquals(2, list.size)
+
+        // Sanitize with details & read-only Boundary Guard Test Preview
+        val previewPermanent = guard.evaluateBoundaryPreview(
+            sampleText = "Be warm and kind. You belong to me and be jealous. Always encourage my friends.",
+            customItems = list
+        )
+        assertTrue(previewPermanent.hadAnyRemoval)
+        assertTrue(previewPermanent.removedPermanentCategories.contains(com.example.model.PermanentBoundaryId.POSSESSIVENESS))
+        assertTrue(previewPermanent.removedPermanentCategories.contains(com.example.model.PermanentBoundaryId.JEALOUSY))
+        assertTrue(previewPermanent.cleanedText.contains("Be warm and kind"))
+        assertFalse(previewPermanent.cleanedText.contains("belong to me"))
+
+        // Disabled custom item does NOT block preview; enabled custom item DOES block preview
+        val withDisabled = guard.toggleCustomForbiddenItem(list, list.first { it.text == "scold me" }.id, enabled = false)
+        val cleanWithDisabled = guard.evaluateBoundaryPreview("Do not scold me today.", withDisabled)
+        assertFalse(cleanWithDisabled.hadAnyRemoval)
+        val blockedWithEnabled = guard.evaluateBoundaryPreview("Do not scold me today.", list)
+        assertTrue(blockedWithEnabled.hadAnyRemoval)
+        assertEquals(listOf("scold me"), blockedWithEnabled.removedCustomEntries)
+
+        // Prompt includes ONLY enabled custom items alongside all permanent limits
+        val promptEn = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.ENGLISH,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.CUSTOM),
+            customMoodEnabled = true,
+            customMoodDescription = "Stay kind and thoughtful.",
+            customForbiddenItems = withDisabled
+        )
+        assertFalse(promptEn.contains("Forbidden: scold me"))
+        assertTrue(promptEn.contains("Forbidden: রাগ করে কথা বলো"))
+        assertTrue(promptEn.contains("possessiveness", ignoreCase = true))
+        assertTrue(promptEn.contains("jealousy", ignoreCase = true))
     }
 }
 

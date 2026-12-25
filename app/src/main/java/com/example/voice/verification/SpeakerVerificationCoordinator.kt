@@ -743,7 +743,9 @@ class SpeakerVerificationCoordinator(context: Context) {
     fun evaluateTurnForAutoEnrollment(
         source: String,
         samples: FloatArray,
-        acceptedSessionEmbeddings: List<FloatArray>
+        acceptedSessionEmbeddings: List<FloatArray>,
+        sentenceLengthMode: com.example.voice.EnrollmentSentenceLengthMode =
+            com.example.voice.EnrollmentSentenceLengthMode.DEFAULT
     ): com.example.voice.AutoEnrollmentEvalOutcome {
         val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
         val durationMs = if (sampleRate > 0) (samples.size * 1000L) / sampleRate else 0L
@@ -785,6 +787,14 @@ class SpeakerVerificationCoordinator(context: Context) {
                 metrics = baseMetrics
             )
         }
+        // Apply user-selected Sentence Length mode window (v2.33)
+        val lengthRejection = sentenceLengthMode.validateDurationMs(vad.activeDurationMs)
+        if (lengthRejection != null) {
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = lengthRejection,
+                metrics = baseMetrics
+            )
+        }
 
         val trimmed = SpeakerFeatureExtractor.trimSilence(samples, 0.004f)
         val candidate = if (trimmed.size >= sampleRate / 2) trimmed else samples
@@ -801,10 +811,10 @@ class SpeakerVerificationCoordinator(context: Context) {
                 metrics = baseMetrics.copy(errorDetail = err.message ?: "embedding failed")
             )
         }
+        val forceTickForShort = sentenceLengthMode.requiresConfirmationTick(vad.activeDurationMs)
 
-        // v2.31/v2.32: When an initial voiceprint exists, match Speaking Alone turns against it.
-        // Clear utterances that look uncertain / other-voice are held for a one-tap confirmation
-        // ("Was this only you speaking?") instead of being silently dropped.
+        // v2.31/v2.32/v2.33: When an initial voiceprint exists, match Speaking Alone turns against it.
+        // Short sentences (or uncertain / other-voice utterances) hold for one-tap confirmation.
         val existingPrint = cachedRecord
         if (existingPrint != null) {
             val similarityToOwner = SpeakerFeatureExtractor.cosineSimilarity(
@@ -812,7 +822,7 @@ class SpeakerVerificationCoordinator(context: Context) {
                 existingPrint.originalEmbedding
             )
             val requiredMatch = thresholdValue.coerceIn(0.45f, 0.72f)
-            return if (similarityToOwner >= requiredMatch) {
+            return if (similarityToOwner >= requiredMatch && !forceTickForShort) {
                 com.example.voice.AutoEnrollmentEvalOutcome.Accepted(
                     embedding = embedding,
                     metrics = baseMetrics.copy(similarityScore = similarityToOwner)
@@ -833,10 +843,18 @@ class SpeakerVerificationCoordinator(context: Context) {
             )
         ) {
             is EnrollmentConsistencyResult.Accepted ->
-                com.example.voice.AutoEnrollmentEvalOutcome.Accepted(
-                    embedding = embedding,
-                    metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
-                )
+                if (forceTickForShort) {
+                    com.example.voice.AutoEnrollmentEvalOutcome.NeedsConfirmation(
+                        embedding = embedding,
+                        reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
+                        metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
+                    )
+                } else {
+                    com.example.voice.AutoEnrollmentEvalOutcome.Accepted(
+                        embedding = embedding,
+                        metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
+                    )
+                }
             is EnrollmentConsistencyResult.RejectedOtherVoice ->
                 com.example.voice.AutoEnrollmentEvalOutcome.NeedsConfirmation(
                     embedding = embedding,

@@ -206,6 +206,7 @@ enum class AutoEnrollmentRejectionReason(val code: String) {
     SPEAKING_ALONE_OFF("speaking_alone_off"),
     MODEL_MISSING("model_missing"),
     TOO_SHORT("too_short"),
+    TOO_LONG("too_long"),
     TOO_QUIET("too_quiet"),
     NO_CLEAR_SPEECH("no_clear_speech"),
     MULTI_SPEAKER_NOISE("multi_speaker_noise"),
@@ -321,9 +322,53 @@ object ConversationalEnrollmentPolicy {
 }
 
 /**
- * Mandatory initial voice enrollment rule (v2.31):
- * - First launch (no saved voiceprint): 2 sentences required, each >= 3 seconds of clear speech.
- * - Blocks normal conversation until those 2 sentences build and save the initial voiceprint.
+ * Voice Enrollment Sentence Length setting (v2.33):
+ * - [LARGE_ONLY] (default): 3s–10s clear speech; auto-accepts matching sentences.
+ * - [BOTH]: > 2s (2s–10s); sentences < 3s trigger a mandatory Yes/No confirmation tick.
+ * - [SHORT_ONLY]: 1.5s–2.5s; every sentence triggers a mandatory Yes/No confirmation tick.
+ * Changing this setting NEVER modifies or resets prior X/20 enrollment progress.
+ */
+enum class EnrollmentSentenceLengthMode(
+    val id: String,
+    val minSpeechMs: Long,
+    val maxSpeechMs: Long,
+    val usesShortSentences: Boolean
+) {
+    LARGE_ONLY(id = "large_only", minSpeechMs = 3000L, maxSpeechMs = 10000L, usesShortSentences = false),
+    BOTH(id = "both", minSpeechMs = 2000L, maxSpeechMs = 10000L, usesShortSentences = true),
+    SHORT_ONLY(id = "short_only", minSpeechMs = 1500L, maxSpeechMs = 2500L, usesShortSentences = true);
+
+    val targetBarMs: Float
+        get() = when (this) {
+            LARGE_ONLY -> 3000f
+            BOTH -> 3000f
+            SHORT_ONLY -> 2000f
+        }
+
+    fun validateDurationMs(activeSpeechMs: Long): AutoEnrollmentRejectionReason? = when {
+        this == SHORT_ONLY && activeSpeechMs > maxSpeechMs -> AutoEnrollmentRejectionReason.TOO_LONG
+        activeSpeechMs < minSpeechMs -> AutoEnrollmentRejectionReason.TOO_SHORT
+        else -> null
+    }
+
+    fun requiresConfirmationTick(activeSpeechMs: Long): Boolean = when (this) {
+        LARGE_ONLY -> false
+        BOTH -> activeSpeechMs < LARGE_ONLY.minSpeechMs
+        SHORT_ONLY -> true
+    }
+
+    companion object {
+        val DEFAULT: EnrollmentSentenceLengthMode = LARGE_ONLY
+
+        fun fromId(raw: String?): EnrollmentSentenceLengthMode =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+/**
+ * Mandatory initial voice enrollment rule (v2.31/v2.33):
+ * - First launch (no saved voiceprint): 2 sentences required before conversation unlocks.
+ * - Uses the selected [EnrollmentSentenceLengthMode] (default: 3s each).
  * - Progress bar starts at 2/20 once the initial print is saved.
  */
 object MandatoryEnrollmentPolicy {
@@ -337,12 +382,12 @@ object MandatoryEnrollmentPolicy {
     fun initialSentenceRejection(
         activeSpeechMs: Long,
         peakRms: Float,
-        hasClearSpeech: Boolean
+        hasClearSpeech: Boolean,
+        mode: EnrollmentSentenceLengthMode = EnrollmentSentenceLengthMode.DEFAULT
     ): AutoEnrollmentRejectionReason? = when {
         peakRms < MIN_INITIAL_PEAK_RMS -> AutoEnrollmentRejectionReason.TOO_QUIET
-        activeSpeechMs < MIN_INITIAL_SENTENCE_MS -> AutoEnrollmentRejectionReason.TOO_SHORT
         !hasClearSpeech -> AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH
-        else -> null
+        else -> mode.validateDurationMs(activeSpeechMs)
     }
 
     fun initialBarCount(hasInitialVoiceprint: Boolean, storedProgress: Int): Int {

@@ -73,6 +73,8 @@ data class JarvisPreferencesSnapshot(
     val memoryMigrationV227Done: Boolean = false,
     val weakInternetClearVoiceEnabled: Boolean = false,
     val speakingAloneEnabled: Boolean = false,
+    val enrollmentSentenceLengthMode: com.example.voice.EnrollmentSentenceLengthMode =
+        com.example.voice.EnrollmentSentenceLengthMode.DEFAULT,
     val musicFolderUri: String = "",
     val musicSavedUrlsJson: String = "",
     val musicPauseSeconds: Int = com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
@@ -134,12 +136,14 @@ class PreferencesRepository(private val context: Context) {
     private val mayaCustomMoodEnabledKey = booleanPreferencesKey("maya_custom_mood_enabled")
     private val mayaCustomMoodDescriptionKey = stringPreferencesKey("maya_custom_mood_description")
     private val mayaCustomForbiddenBehaviorsKey = stringPreferencesKey("maya_custom_forbidden_behaviors")
+    private val mayaCustomForbiddenItemsKey = stringPreferencesKey("maya_custom_forbidden_items_v1")
     private val mayaPreviousMoodsBeforeCustomKey = stringPreferencesKey("maya_previous_moods_before_custom")
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
     private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
     private val weakInternetClearVoiceEnabledKey = booleanPreferencesKey("weak_internet_clear_voice_enabled")
     private val speakingAloneEnabledKey = booleanPreferencesKey("speaking_alone_enabled")
+    private val enrollmentSentenceLengthModeKey = stringPreferencesKey("enrollment_sentence_length_mode")
     private val musicFolderUriKey = stringPreferencesKey("music_folder_uri")
     private val musicSavedUrlsJsonKey = stringPreferencesKey("music_saved_urls_json")
     private val musicPauseSecondsKey = intPreferencesKey("music_pause_seconds")
@@ -218,6 +222,10 @@ class PreferencesRepository(private val context: Context) {
                     val customEnabled = prefs[mayaCustomMoodEnabledKey] ?: false
                     val customDesc = prefs[mayaCustomMoodDescriptionKey].orEmpty()
                     val customForbidden = prefs[mayaCustomForbiddenBehaviorsKey].orEmpty()
+                    val customForbiddenItems = com.example.model.CustomMoodSafetyGuard.decodeForbiddenItems(
+                        encoded = prefs[mayaCustomForbiddenItemsKey].orEmpty(),
+                        legacyPlainText = customForbidden
+                    )
                     val previousMoods = MayaMoodPreset.decodeStandardSet(
                         prefs[mayaPreviousMoodsBeforeCustomKey],
                         fallback = if (resolvedStyle.moodPreset == MayaMoodPreset.CUSTOM) {
@@ -255,6 +263,7 @@ class PreferencesRepository(private val context: Context) {
                         customMoodEnabled = customEnabled,
                         customMoodDescription = customDesc,
                         customForbiddenBehaviors = customForbidden,
+                        customForbiddenItems = customForbiddenItems,
                         previousMoodsBeforeCustom = previousMoods
                     )
                 },
@@ -263,6 +272,9 @@ class PreferencesRepository(private val context: Context) {
                 memoryMigrationV227Done = prefs[memoryMigrationV227DoneKey] ?: false,
                 weakInternetClearVoiceEnabled = prefs[weakInternetClearVoiceEnabledKey] ?: false,
                 speakingAloneEnabled = prefs[speakingAloneEnabledKey] ?: false,
+                enrollmentSentenceLengthMode = com.example.voice.EnrollmentSentenceLengthMode.fromId(
+                    prefs[enrollmentSentenceLengthModeKey]
+                ),
                 musicFolderUri = prefs[musicFolderUriKey].orEmpty(),
                 musicSavedUrlsJson = prefs[musicSavedUrlsJsonKey].orEmpty(),
                 musicPauseSeconds = com.example.music.MusicUrlPolicy.sanitizePauseSeconds(
@@ -547,6 +559,19 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSpeakingAloneEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[speakingAloneEnabledKey] = enabled }
+    }
+
+    suspend fun setEnrollmentSentenceLengthMode(mode: com.example.voice.EnrollmentSentenceLengthMode) {
+        context.jarvisPrefsDataStore.edit { it[enrollmentSentenceLengthModeKey] = mode.id }
+    }
+
+    suspend fun setMayaCustomForbiddenItems(items: List<com.example.model.CustomForbiddenItem>) {
+        context.jarvisPrefsDataStore.edit { prefs ->
+            prefs[mayaCustomForbiddenItemsKey] =
+                com.example.model.CustomMoodSafetyGuard.encodeForbiddenItems(items)
+            prefs[mayaCustomForbiddenBehaviorsKey] =
+                items.filter { it.enabled }.joinToString("\n") { it.text }
+        }
     }
 
     suspend fun setMusicFolderUri(uri: String) {

@@ -770,5 +770,40 @@
     <string name="str_maya_custom_forbidden_hint">কমা বা নতুন লাইনে নিষিদ্ধ কথা/আচরণ লিখুন...</string>
     <string name="str_maya_custom_forbidden_skipped_notice">কাস্টম বর্ণনার নিষিদ্ধ বাক্যগুলো স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে।</string>
     <string name="str_maya_custom_forbidden_match_warning_fmt">বর্ণনায় নিষিদ্ধ লেখা পাওয়া গেছে (%1$s) — সেভ করার সময় ঐ বাক্যগুলো বাদ যাবে।</string>
+
+    <!-- v2.33 Enrollment Sentence Length, Locked Permanent Limits & User-Controlled Forbidden List -->
+    <string name="str_enroll_reject_too_long">বাক্যটি নির্বাচিত ১.৫–২.৫ সেকেন্ড সীমার চেয়ে বড় হয়েছে। আরেকটু ছোট বাক্য বলুন।</string>
+    <string name="str_enroll_sentence_length_title">বাক্যের দৈর্ঘ্য</string>
+    <string name="str_enroll_sentence_length_desc">এই সেটিং বদলালে আপনার আগের ভয়েস প্রগ্রেস বদলাবে না বা রিসেট হবে না।</string>
+    <string name="str_enroll_len_large_only">শুধু বড় বাক্য (৩–১০ সে.)</string>
+    <string name="str_enroll_len_both">ছোট ও বড় দুটোই (&gt; ২ সে.)</string>
+    <string name="str_enroll_len_short_only">শুধু ছোট বাক্য (২ সে.)</string>
+    <string name="str_enroll_len_large_only_range">৩–১০ সে. / বাক্য</string>
+    <string name="str_enroll_len_both_range">২–১০ সে. / বাক্য</string>
+    <string name="str_enroll_len_short_only_range">১.৫–২.৫ সে. / বাক্য</string>
+    <string name="str_enroll_short_warning">ছোট বাক্যের ভয়েসপ্রিন্ট যাচাইয়ে কম তথ্য থাকে, তাই নির্ভুলতা কিছুটা কম হতে পারে। প্রতিটি ছোট বাক্য যুক্ত হওয়ার আগে হ্যাঁ/না নিশ্চিতকরণ টিক আসবে।</string>
+    <string name="str_enroll_short_tick_prompt">ছোট বাক্য নিশ্চিত করুন: এটা কি শুধু আপনি কথা বলেছেন?</string>
+    <string name="str_enroll_short_tick_yes">হ্যাঁ, যুক্ত করুন</string>
+    <string name="str_enroll_short_tick_no">না, বাদ দিন</string>
+    <string name="str_enroll_short_discarded">ছোট বাক্যটি বাদ দেওয়া হয়েছে — প্রগ্রেস অপরিবর্তিত।</string>
+    <string name="str_enroll_speak_again_too_long_fmt">আবার বলুন — %1$.1f সে. ছোট বাক্য মোডের ২.৫ সে. সীমার চেয়ে বড়।</string>
+
+    <string name="str_maya_custom_removed_reason_fmt">নিষিদ্ধ বাক্য বাদ দেওয়া হয়েছে। মিলেছে: %1$s</string>
+    <string name="str_maya_perm_limits_title">স্থায়ী নিরাপত্তা সীমা (লকড)</string>
+    <string name="str_maya_perm_limits_locked_badge">সব সময় চালু</string>
+    <string name="str_maya_perm_limits_note">এই ৫টি মূল নিরাপত্তা সীমা সব সময় চালু থাকবে এবং বন্ধ বা মুছে ফেলা যাবে না।</string>
+    <string name="str_maya_custom_forbidden_list_title">আপনার কাস্টম নিষিদ্ধ তালিকা</string>
+    <string name="str_maya_custom_forbidden_add_hint">নিষিদ্ধ কোনো কথা বা আচরণ যোগ করুন…</string>
+    <string name="str_maya_custom_forbidden_add_button">যোগ</string>
+    <string name="str_maya_custom_forbidden_empty">এখনো কোনো কাস্টম নিষিদ্ধ আইটেম নেই। উপরে যোগ করলে যেকোনো সময় অন/অফ বা মুছে ফেলতে পারবেন।</string>
+    <string name="str_maya_custom_forbidden_delete_desc">কাস্টম নিষিদ্ধ আইটেম মুছুন</string>
+    <string name="str_maya_custom_forbidden_toggle_desc">কাস্টম নিষিদ্ধ আইটেম অন/অফ করুন</string>
+    <string name="str_maya_boundary_preview_title">সীমা সুরক্ষা টেস্ট প্রিভিউ (রিড-অনলি)</string>
+    <string name="str_maya_boundary_preview_desc">নিরাপত্তা বন্ধ না করেই যেকোনো নমুনা বাক্য পরীক্ষা করে দেখুন কোন স্থায়ী সীমা বা কাস্টম নিয়ম সেটি ধরে।</string>
+    <string name="str_maya_boundary_preview_hint">পরীক্ষা করার জন্য একটি নমুনা বাক্য লিখুন…</string>
+    <string name="str_maya_boundary_preview_clean">অনুমোদিত — কোনো স্থায়ী সীমা বা চালু কাস্টম নিয়মের সাথে মেলেনি।</string>
+    <string name="str_maya_boundary_preview_blocked_fmt">আটকানো হয়েছে: %1$s</string>
+    <string name="str_maya_boundary_preview_result_fmt">পরিশোধিত ফল: %1$s</string>
 </resources>
+
 

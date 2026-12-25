@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -170,6 +172,7 @@ fun VoiceEnrollmentScreen(
     onDownloadModel: () -> Unit,
     onImportModel: (Uri) -> Unit,
     onOpenResourceManager: () -> Unit = {},
+    onSelectSentenceLengthMode: (com.example.voice.EnrollmentSentenceLengthMode) -> Unit = {},
     onTestMyVoice: suspend (FloatArray) -> Result<Pair<Float, Boolean>>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -221,10 +224,46 @@ fun VoiceEnrollmentScreen(
     var micAmplitude by remember { mutableFloatStateOf(0f) }
     var enrollmentError by remember { mutableStateOf<String?>(null) }
     var retryWarningText by remember { mutableStateOf<String?>(null) }
+    var pendingShortConfirmationEmbedding by remember { mutableStateOf<FloatArray?>(null) }
+    var pendingShortConfirmationMs by remember { mutableLongStateOf(0L) }
     var aloneConfirmed by remember { mutableStateOf(false) }
     var showAloneConfirmDialog by remember { mutableStateOf(false) }
     var showEnrollFlow by remember { mutableStateOf(false) }
     val collectedEmbeddings = remember { mutableStateListOf<FloatArray>() }
+    val sentenceLengthMode = uiState.enrollmentSentenceLengthMode
+
+    fun finalizeAcceptedEmbedding(emb: FloatArray) {
+        val acceptedByVm = onSubmitEnrollmentEmbedding(emb)
+        if (!acceptedByVm) {
+            retryWarningText = AppStrings.get(
+                uiState.language,
+                R.string.str_enrollment_invalid_speech_rejected
+            )
+            return
+        }
+        collectedEmbeddings.add(emb)
+        enrollmentError = null
+        retryWarningText = null
+        pendingShortConfirmationEmbedding = null
+        pendingShortConfirmationMs = 0L
+        if (!verification.hasVoiceprint &&
+            collectedEmbeddings.size == com.example.voice.MandatoryEnrollmentPolicy.INITIAL_REQUIRED_SENTENCES
+        ) {
+            // Save initial 2-sentence voiceprint immediately; bar starts at 2/20
+            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+        }
+        val totalVerified = maxOf(
+            collectedEmbeddings.size,
+            uiState.enrollmentVerifiedCount + 1
+        ).coerceAtMost(uiState.enrollmentTotalTarget)
+        if (totalVerified >= uiState.enrollmentTotalTarget) {
+            collectedEmbeddings.clear()
+            currentPhraseIdx = 0
+            showEnrollFlow = false
+        } else {
+            currentPhraseIdx = totalVerified % phrases.size
+        }
+    }
     val isConversationBusy = EnrollmentGatePolicy.isConversationBusy(
         voiceState = uiState.voiceState,
         isHandsFreeSession = uiState.isHandsFreeSession,
@@ -358,17 +397,24 @@ fun VoiceEnrollmentScreen(
                         return@runWithTrueDeadline
                     }
 
-                    // Requirement: if less than 3 seconds of clear speech, show "আবার বলুন" and re-take SAME phrase
-                    if (extraction.samples.isEmpty() ||
-                        extraction.clearSpeechMs < EnrollmentRecorder.MIN_CLEAR_SPEECH_MS
-                    ) {
+                    // Enforce the active Sentence Length window (default: 3-10s)
+                    val durationRejection = sentenceLengthMode.validateDurationMs(extraction.clearSpeechMs)
+                    if (extraction.samples.isEmpty() || durationRejection != null) {
                         val secs = extraction.clearSpeechMs / 1000f
                         withContext(Dispatchers.Main) {
-                            retryWarningText = String.format(
-                                Locale.US,
-                                strings.enrollmentSpeakAgainShort,
-                                secs
-                            )
+                            retryWarningText = if (durationRejection == com.example.voice.AutoEnrollmentRejectionReason.TOO_LONG) {
+                                AppStrings.get(
+                                    uiState.language,
+                                    R.string.str_enroll_speak_again_too_long_fmt,
+                                    secs
+                                )
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    strings.enrollmentSpeakAgainShort,
+                                    secs
+                                )
+                            }
                         }
                         return@runWithTrueDeadline
                     }
@@ -379,14 +425,19 @@ fun VoiceEnrollmentScreen(
                         val initialRejection = com.example.voice.MandatoryEnrollmentPolicy.initialSentenceRejection(
                             activeSpeechMs = extraction.clearSpeechMs,
                             peakRms = 0.05f,
-                            hasClearSpeech = extraction.clearSpeechMs > 0L
+                            hasClearSpeech = extraction.clearSpeechMs > 0L,
+                            mode = sentenceLengthMode
                         )
                         if (initialRejection != null) {
                             withContext(Dispatchers.Main) {
-                                retryWarningText = AppStrings.get(
-                                    uiState.language,
-                                    R.string.enrollment_min_duration_hint
-                                )
+                                retryWarningText = if (initialRejection == com.example.voice.AutoEnrollmentRejectionReason.TOO_LONG) {
+                                    AppStrings.get(uiState.language, R.string.str_enroll_reject_too_long)
+                                } else {
+                                    AppStrings.get(
+                                        uiState.language,
+                                        R.string.enrollment_min_duration_hint
+                                    )
+                                }
                             }
                             return@runWithTrueDeadline
                         }
@@ -426,33 +477,13 @@ fun VoiceEnrollmentScreen(
                                             )
                                             return@fold
                                         }
-                                        val acceptedByVm = onSubmitEnrollmentEmbedding(emb)
-                                        if (!acceptedByVm) {
-                                            retryWarningText = AppStrings.get(
-                                                uiState.language,
-                                                R.string.str_enrollment_invalid_speech_rejected
-                                            )
-                                            return@fold
-                                        }
-                                        collectedEmbeddings.add(emb)
-                                        enrollmentError = null
-                                        retryWarningText = null
-                                        if (!verification.hasVoiceprint &&
-                                            collectedEmbeddings.size == com.example.voice.MandatoryEnrollmentPolicy.INITIAL_REQUIRED_SENTENCES
-                                        ) {
-                                            // Save initial 2-sentence voiceprint immediately; bar starts at 2/20
-                                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
-                                        }
-                                        val totalVerified = maxOf(
-                                            collectedEmbeddings.size,
-                                            uiState.enrollmentVerifiedCount + 1
-                                        ).coerceAtMost(uiState.enrollmentTotalTarget)
-                                        if (totalVerified >= uiState.enrollmentTotalTarget) {
-                                            collectedEmbeddings.clear()
-                                            currentPhraseIdx = 0
-                                            showEnrollFlow = false
+                                        if (sentenceLengthMode.requiresConfirmationTick(extraction.clearSpeechMs)) {
+                                            pendingShortConfirmationEmbedding = emb
+                                            pendingShortConfirmationMs = extraction.clearSpeechMs
+                                            enrollmentError = null
+                                            retryWarningText = null
                                         } else {
-                                            currentPhraseIdx = totalVerified % phrases.size
+                                            finalizeAcceptedEmbedding(emb)
                                         }
                                     }
                                 }
@@ -1403,6 +1434,119 @@ fun VoiceEnrollmentScreen(
                 }
             }
 
+            // v2.33 Sentence Length Setting (never alters prior X/20 progress)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("enrollment_sentence_length_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = AppStrings.get(uiState.language, R.string.str_enroll_sentence_length_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = AppStrings.get(uiState.language, R.string.str_enroll_sentence_length_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val options = listOf(
+                            Triple(
+                                com.example.voice.EnrollmentSentenceLengthMode.LARGE_ONLY,
+                                R.string.str_enroll_len_large_only,
+                                "enroll_len_large_only"
+                            ),
+                            Triple(
+                                com.example.voice.EnrollmentSentenceLengthMode.BOTH,
+                                R.string.str_enroll_len_both,
+                                "enroll_len_both"
+                            ),
+                            Triple(
+                                com.example.voice.EnrollmentSentenceLengthMode.SHORT_ONLY,
+                                R.string.str_enroll_len_short_only,
+                                "enroll_len_short_only"
+                            )
+                        )
+                        options.forEach { (mode, labelRes, tag) ->
+                            val selected = sentenceLengthMode == mode
+                            val accent = if (selected) CyanPulse else BorderSubtle
+                            Surface(
+                                onClick = { onSelectSentenceLengthMode(mode) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CyanPulse.copy(alpha = 0.14f) else SurfaceElevated,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = accent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag(tag)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(uiState.language, labelRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) CyanPulse else TextPrimary
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = CyanPulse,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (sentenceLengthMode.usesShortSentences) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberWarn.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("enrollment_short_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = JarvisIcons.WarningAmber,
+                                    contentDescription = null,
+                                    tint = AmberWarn,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = AppStrings.get(uiState.language, R.string.str_enroll_short_warning),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AmberWarn
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Guided 10-phrase recording flow with speaking style cues & VAD silence auto-stop
             if (showEnrollFlow) {
                 val promptItem = phrases[currentPhraseIdx]
@@ -1437,16 +1581,109 @@ fun VoiceEnrollmentScreen(
                                 color = CyanPulse,
                                 modifier = Modifier.testTag("enrollment_phrase_progress_text")
                             )
+                            val rangeLabel = when (sentenceLengthMode) {
+                                com.example.voice.EnrollmentSentenceLengthMode.LARGE_ONLY ->
+                                    AppStrings.get(uiState.language, R.string.str_enroll_len_large_only_range)
+                                com.example.voice.EnrollmentSentenceLengthMode.BOTH ->
+                                    AppStrings.get(uiState.language, R.string.str_enroll_len_both_range)
+                                com.example.voice.EnrollmentSentenceLengthMode.SHORT_ONLY ->
+                                    AppStrings.get(uiState.language, R.string.str_enroll_len_short_only_range)
+                            }
                             Text(
                                 text = when {
                                     isStartingMic -> strings.enrollmentStartingMicLabel
                                     isRecording && waitingForSpeech -> "..."
-                                    isRecording -> "${(speechElapsedMs / 1000)}s / 10s"
-                                    else -> "3–10s / phrase"
+                                    isRecording -> "${(speechElapsedMs / 1000)}s / ${(sentenceLengthMode.maxSpeechMs / 1000)}s"
+                                    else -> rangeLabel
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isRecording && !waitingForSpeech && clearSpeechMs >= 3000L) EmeraldOk else TextSecondary
+                                color = if (isRecording && !waitingForSpeech && sentenceLengthMode.validateDurationMs(clearSpeechMs) == null) {
+                                    EmeraldOk
+                                } else {
+                                    TextSecondary
+                                }
                             )
+                        }
+
+                        // Mandatory Yes/No confirmation tick card for short sentences (placed ABOVE X/20 bar)
+                        val pendingShortEmb = pendingShortConfirmationEmbedding
+                        if (pendingShortEmb != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = AmberWarn.copy(alpha = 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(1.2.dp, AmberWarn),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("enrollment_short_tick_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            R.string.str_enroll_short_tick_prompt
+                                        ) + String.format(Locale.US, " (%.1fs)", pendingShortConfirmationMs / 1000f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { finalizeAcceptedEmbedding(pendingShortEmb) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = EmeraldOk,
+                                                contentColor = BgObsidian
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("enrollment_short_tick_yes_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(AppStrings.get(uiState.language, R.string.str_enroll_short_tick_yes))
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                pendingShortConfirmationEmbedding = null
+                                                pendingShortConfirmationMs = 0L
+                                                retryWarningText = AppStrings.get(
+                                                    uiState.language,
+                                                    R.string.str_enroll_short_discarded
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, RoseAlert),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("enrollment_short_tick_no_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = null,
+                                                tint = RoseAlert,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                AppStrings.get(uiState.language, R.string.str_enroll_short_tick_no),
+                                                color = RoseAlert
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         val totalTarget = uiState.enrollmentTotalTarget.coerceAtLeast(1)
@@ -1545,9 +1782,10 @@ fun VoiceEnrollmentScreen(
                         if (isRecording) {
                             val clearSec = clearSpeechMs / 1000f
                             val elapsedSec = (speechElapsedMs / 1000L).toInt()
+                            val minSpeechValid = sentenceLengthMode.validateDurationMs(clearSpeechMs) == null
                             val timingText = when {
                                 waitingForSpeech -> strings.enrollmentWaitingSpeech
-                                silenceAfterSpeechMs >= 700L && clearSpeechMs >= 3000L ->
+                                silenceAfterSpeechMs >= 700L && minSpeechValid ->
                                     strings.enrollmentSilenceCountdownLabel
                                 else -> String.format(
                                     Locale.US,
@@ -1561,15 +1799,15 @@ fun VoiceEnrollmentScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = when {
                                     waitingForSpeech -> AmberWarn
-                                    clearSpeechMs >= 3000L -> EmeraldOk
+                                    minSpeechValid -> EmeraldOk
                                     else -> CyanPulse
                                 },
                                 textAlign = TextAlign.Center
                             )
                             if (!waitingForSpeech) {
                                 LinearProgressIndicator(
-                                    progress = { (clearSpeechMs / 3000f).coerceIn(0f, 1f) },
-                                    color = if (clearSpeechMs >= 3000L) EmeraldOk else CyanPulse,
+                                    progress = { (clearSpeechMs / sentenceLengthMode.targetBarMs).coerceIn(0f, 1f) },
+                                    color = if (minSpeechValid) EmeraldOk else CyanPulse,
                                     trackColor = SurfaceElevated,
                                     modifier = Modifier
                                         .fillMaxWidth()

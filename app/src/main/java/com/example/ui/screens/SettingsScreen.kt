@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import com.example.ui.theme.JarvisIcons
@@ -203,6 +204,9 @@ fun SettingsScreen(
     onToggleAllMayaMoods: () -> Unit = {},
     onToggleMayaCustomMood: (Boolean) -> Unit = {},
     onSaveMayaCustomMoodDescription: (String, String) -> Unit = { _, _ -> },
+    onAddMayaCustomForbiddenItem: (String) -> Unit = {},
+    onToggleMayaCustomForbiddenItem: (String, Boolean) -> Unit = { _, _ -> },
+    onRemoveMayaCustomForbiddenItem: (String) -> Unit = {},
     onPreviewMayaStyle: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
@@ -2270,16 +2274,23 @@ fun SettingsScreen(
                 var customMoodDraft by remember(uiState.mayaConfig.customMoodDescription) {
                     mutableStateOf(uiState.mayaConfig.customMoodDescription)
                 }
-                var customForbiddenDraft by remember(uiState.mayaConfig.customForbiddenBehaviors) {
-                    mutableStateOf(uiState.mayaConfig.customForbiddenBehaviors)
-                }
+                var newForbiddenItemDraft by remember { mutableStateOf("") }
+                var previewSampleDraft by remember { mutableStateOf("") }
+                val customForbiddenItems = uiState.mayaConfig.customForbiddenItems
                 val hasForbiddenDraft = remember(customMoodDraft) {
                     com.example.model.CustomMoodSafetyGuard.containsForbiddenBoundary(customMoodDraft)
                 }
-                val matchedManualForbidden = remember(customMoodDraft, customForbiddenDraft) {
-                    com.example.model.CustomMoodSafetyGuard.findMatchedManualForbidden(
+                val matchedManualForbidden = remember(customMoodDraft, customForbiddenItems) {
+                    com.example.model.CustomMoodSafetyGuard.findMatchedCustomItems(
                         description = customMoodDraft,
-                        manualForbiddenRaw = customForbiddenDraft
+                        customItems = customForbiddenItems
+                    )
+                }
+                val previewEvaluation = remember(previewSampleDraft, customForbiddenItems) {
+                    if (previewSampleDraft.isBlank()) null
+                    else com.example.model.CustomMoodSafetyGuard.evaluateBoundaryPreview(
+                        sampleText = previewSampleDraft,
+                        customItems = customForbiddenItems
                     )
                 }
                 Surface(
@@ -2364,35 +2375,338 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("maya_custom_mood_input")
                         )
-                        OutlinedTextField(
-                            value = customForbiddenDraft,
-                            onValueChange = {
-                                if (it.length <= com.example.model.CustomMoodSafetyGuard.MAX_FORBIDDEN_BEHAVIORS_CHARS) {
-                                    customForbiddenDraft = it
-                                }
-                            },
-                            label = {
-                                Text(
-                                    AppStrings.get(
-                                        uiState.language,
-                                        com.example.R.string.str_maya_custom_forbidden_label
-                                    )
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    AppStrings.get(
-                                        uiState.language,
-                                        com.example.R.string.str_maya_custom_forbidden_hint
-                                    )
-                                )
-                            },
-                            minLines = 2,
-                            maxLines = 4,
+                        // Locked Permanent Safety Limits (5 core boundaries — always ON, non-removable)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldOk.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("maya_custom_forbidden_input")
-                        )
+                                .testTag("maya_permanent_limits_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = EmeraldOk,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_perm_limits_title
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = EmeraldOk
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = EmeraldOk.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.6f))
+                                    ) {
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_perm_limits_locked_badge
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldOk,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_perm_limits_note
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                                com.example.model.PermanentBoundaryId.entries.forEach { boundary ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("maya_perm_limit_${boundary.id}"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "• " + if (uiState.language == AppLanguage.BENGALI) {
+                                                boundary.labelBn
+                                            } else {
+                                                boundary.labelEn
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_perm_limits_locked_badge
+                                            ),
+                                            tint = EmeraldOk.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // User-Controlled Custom Forbidden Behaviors List (Add, Toggle ON/OFF, Delete)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SurfaceElevated,
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("maya_custom_forbidden_list_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_forbidden_list_title
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newForbiddenItemDraft,
+                                        onValueChange = { if (it.length <= 120) newForbiddenItemDraft = it },
+                                        placeholder = {
+                                            Text(
+                                                AppStrings.get(
+                                                    uiState.language,
+                                                    com.example.R.string.str_maya_custom_forbidden_add_hint
+                                                )
+                                            )
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("maya_custom_forbidden_add_input")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val candidate = newForbiddenItemDraft.trim()
+                                            if (candidate.length >= 2) {
+                                                onAddMayaCustomForbiddenItem(candidate)
+                                                newForbiddenItemDraft = ""
+                                            }
+                                        },
+                                        enabled = newForbiddenItemDraft.trim().length >= 2,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CyanPulse,
+                                            contentColor = BgObsidian
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("maya_custom_forbidden_add_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_custom_forbidden_add_button
+                                            )
+                                        )
+                                    }
+                                }
+                                if (customForbiddenItems.isEmpty()) {
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            com.example.R.string.str_maya_custom_forbidden_empty
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                } else {
+                                    customForbiddenItems.forEach { item ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = SurfaceCard,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (item.enabled) CyanPulse.copy(alpha = 0.45f) else BorderSubtle
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("maya_custom_forbidden_row_${item.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (item.enabled) TextPrimary else TextSecondary,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Switch(
+                                                    checked = item.enabled,
+                                                    onCheckedChange = { checked ->
+                                                        onToggleMayaCustomForbiddenItem(item.id, checked)
+                                                    },
+                                                    modifier = Modifier.testTag("maya_custom_forbidden_switch_${item.id}")
+                                                )
+                                                IconButton(
+                                                    onClick = { onRemoveMayaCustomForbiddenItem(item.id) },
+                                                    modifier = Modifier.testTag("maya_custom_forbidden_delete_${item.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = JarvisIcons.DeleteOutline,
+                                                        contentDescription = AppStrings.get(
+                                                            uiState.language,
+                                                            com.example.R.string.str_maya_custom_forbidden_delete_desc
+                                                        ),
+                                                        tint = RoseAlert,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Safe Read-Only Boundary Guard Test Preview
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SurfaceElevated,
+                            border = BorderStroke(1.dp, SkyAccent.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("maya_boundary_preview_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = JarvisIcons.Shield,
+                                        contentDescription = null,
+                                        tint = SkyAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = AppStrings.get(
+                                            uiState.language,
+                                            com.example.R.string.str_maya_boundary_preview_title
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SkyAccent
+                                    )
+                                }
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_boundary_preview_desc
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                                OutlinedTextField(
+                                    value = previewSampleDraft,
+                                    onValueChange = { if (it.length <= 240) previewSampleDraft = it },
+                                    placeholder = {
+                                        Text(
+                                            AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_boundary_preview_hint
+                                            )
+                                        )
+                                    },
+                                    minLines = 1,
+                                    maxLines = 3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("maya_boundary_preview_input")
+                                )
+                                if (previewEvaluation != null) {
+                                    if (!previewEvaluation.hadAnyRemoval) {
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_boundary_preview_clean
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldOk,
+                                            modifier = Modifier.testTag("maya_boundary_preview_result")
+                                        )
+                                    } else {
+                                        val reasons = buildList {
+                                            previewEvaluation.removedPermanentCategories.forEach { cat ->
+                                                add(
+                                                    if (uiState.language == AppLanguage.BENGALI) cat.labelBn
+                                                    else cat.labelEn
+                                                )
+                                            }
+                                            addAll(previewEvaluation.removedCustomEntries)
+                                        }
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_boundary_preview_blocked_fmt,
+                                                reasons.joinToString(", ")
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RoseAlert,
+                                            modifier = Modifier.testTag("maya_boundary_preview_result")
+                                        )
+                                        Text(
+                                            text = AppStrings.get(
+                                                uiState.language,
+                                                com.example.R.string.str_maya_boundary_preview_result_fmt,
+                                                previewEvaluation.cleanedText.ifBlank { "—" }
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (hasForbiddenDraft) {
                             Text(
                                 text = AppStrings.get(
@@ -2425,7 +2739,12 @@ fun SettingsScreen(
                             color = AmberWarn
                         )
                         Button(
-                            onClick = { onSaveMayaCustomMoodDescription(customMoodDraft, customForbiddenDraft) },
+                            onClick = {
+                                onSaveMayaCustomMoodDescription(
+                                    customMoodDraft,
+                                    uiState.mayaConfig.customForbiddenBehaviors
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CyanPulse,

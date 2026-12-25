@@ -817,6 +817,48 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(bn, R.string.str_speaking_alone_confirmed_added).isBlank()
         )
     }
+
+    @Test
+    fun v233BilingualStringsParity() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        val requiredIds = listOf(
+            R.string.str_enroll_reject_too_long,
+            R.string.str_enroll_sentence_length_title,
+            R.string.str_enroll_sentence_length_desc,
+            R.string.str_enroll_len_large_only,
+            R.string.str_enroll_len_both,
+            R.string.str_enroll_len_short_only,
+            R.string.str_enroll_short_warning,
+            R.string.str_enroll_short_tick_prompt,
+            R.string.str_enroll_short_tick_yes,
+            R.string.str_enroll_short_tick_no,
+            R.string.str_maya_perm_limits_title,
+            R.string.str_maya_perm_limits_locked_badge,
+            R.string.str_maya_custom_forbidden_list_title,
+            R.string.str_maya_custom_forbidden_add_button,
+            R.string.str_maya_boundary_preview_title,
+            R.string.str_maya_boundary_preview_clean
+        )
+        requiredIds.forEach { resId ->
+            val enText = com.example.i18n.AppStrings.get(en, resId)
+            val bnText = com.example.i18n.AppStrings.get(bn, resId)
+            org.junit.Assert.assertTrue("EN string blank for $resId", enText.isNotBlank())
+            org.junit.Assert.assertTrue("BN string blank for $resId", bnText.isNotBlank())
+        }
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_enroll_sentence_length_title).contains("Sentence Length")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enroll_sentence_length_title).contains("বাক্যের দৈর্ঘ্য")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_perm_limits_locked_badge).contains("সব সময় চালু")
+        )
+    }
 }
 
 

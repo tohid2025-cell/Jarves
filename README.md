@@ -12,8 +12,10 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Switch languages anytime using the **`EN | বাং`** toggle on the **Home** screen or inside **Settings**.
 - Voice recognition works in both **English** and **Bangla**.
 
-## Current Features (v2.32 — versionCode 43)
+## Current Features (v2.33 — versionCode 44)
 
+- Voice Enrollment **Sentence Length** setting with 3 modes: **Large only (`3–10s`, default)**, **Short & Large (`> 2s`)** (mandatory Yes/No tick for `< 3s`), and **Short only (`1.5–2.5s`)** (mandatory Yes/No tick on every sentence) — includes an EN/BN low-data caution banner and never resets prior `X / 20` progress
+- Maya **Locked 5 Permanent Safety Limits** (Possessiveness, Jealousy, Surveillance, Guilt-trips, Dependency — always ON and non-removable), **User-Controlled Custom Forbidden List** (`+ Add`, per-item ON/OFF switch, delete `×`, legacy migration), and a **Read-Only Boundary Guard Test Preview** in **Settings → Maya**
 - Voice enrollment uncertain-voice confirmation tick card placed **above** the `X / 20` progress bar (`"Was this only you speaking?"`) when **Speaking Alone** detects an uncertain or possible other voice — Yes adds +1, No discards without advancing, asked at most once per sentence, and every tick logs as `INFO` in Diagnostics
 - Upgraded Maya **Custom Mood (Custom Character)** with built-in **Deep Analysis** (`"Do you mean…?"`), **Loving Emotion**, respect for outside relationships, honest non-pressuring opinion, and a separate manual **Forbidden Behaviors** box whose entries are automatically excluded from custom descriptions and strictly blocked in responses
 - Modular Settings Hub with 11 lightweight category cards, 180ms slide transitions, scroll restoration, and lazy loading

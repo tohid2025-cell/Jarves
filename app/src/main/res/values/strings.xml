@@ -770,5 +770,40 @@
     <string name="str_maya_custom_forbidden_hint">Write lines or phrases separated by commas or new lines...</string>
     <string name="str_maya_custom_forbidden_skipped_notice">Matching forbidden sentences were automatically skipped from your custom description.</string>
     <string name="str_maya_custom_forbidden_match_warning_fmt">Forbidden text detected in description (%1$s) — offending sentences will be skipped on save.</string>
+
+    <!-- v2.33 Enrollment Sentence Length, Locked Permanent Limits & User-Controlled Forbidden List -->
+    <string name="str_enroll_reject_too_long">Sentence was longer than the selected 1.5–2.5s window. Try a shorter phrase.</string>
+    <string name="str_enroll_sentence_length_title">Sentence Length</string>
+    <string name="str_enroll_sentence_length_desc">Changing this setting never changes or resets your saved voice progress.</string>
+    <string name="str_enroll_len_large_only">Large only (3–10s)</string>
+    <string name="str_enroll_len_both">Short &amp; Large (&gt; 2s)</string>
+    <string name="str_enroll_len_short_only">Short only (2s)</string>
+    <string name="str_enroll_len_large_only_range">3–10s / phrase</string>
+    <string name="str_enroll_len_both_range">2–10s / phrase</string>
+    <string name="str_enroll_len_short_only_range">1.5–2.5s / phrase</string>
+    <string name="str_enroll_short_warning">Short sentences carry less voiceprint data and reduce verification accuracy. Every short sentence requires a Yes/No confirmation tick before it is added.</string>
+    <string name="str_enroll_short_tick_prompt">Confirm short sentence: was this only you speaking?</string>
+    <string name="str_enroll_short_tick_yes">Yes, add it</string>
+    <string name="str_enroll_short_tick_no">No, discard</string>
+    <string name="str_enroll_short_discarded">Short sentence discarded — progress unchanged.</string>
+    <string name="str_enroll_speak_again_too_long_fmt">Speak again — %1$.1fs is longer than 2.5s for Short only mode.</string>
+
+    <string name="str_maya_custom_removed_reason_fmt">Removed forbidden sentence(s). Matched: %1$s</string>
+    <string name="str_maya_perm_limits_title">Permanent Safety Limits (Locked)</string>
+    <string name="str_maya_perm_limits_locked_badge">Always ON</string>
+    <string name="str_maya_perm_limits_note">These 5 core safety limits stay permanently active and cannot be turned off or removed.</string>
+    <string name="str_maya_custom_forbidden_list_title">Your Custom Forbidden List</string>
+    <string name="str_maya_custom_forbidden_add_hint">Add a phrase or behavior to forbid…</string>
+    <string name="str_maya_custom_forbidden_add_button">Add</string>
+    <string name="str_maya_custom_forbidden_empty">No custom forbidden items yet. Add one above to switch it ON/OFF or remove it anytime.</string>
+    <string name="str_maya_custom_forbidden_delete_desc">Delete custom forbidden item</string>
+    <string name="str_maya_custom_forbidden_toggle_desc">Toggle custom forbidden item</string>
+    <string name="str_maya_boundary_preview_title">Boundary Guard Test Preview (Read-Only)</string>
+    <string name="str_maya_boundary_preview_desc">Test any sample line to see which permanent limit or custom item catches it, without disabling safety.</string>
+    <string name="str_maya_boundary_preview_hint">Type a sample sentence to test…</string>
+    <string name="str_maya_boundary_preview_clean">Allowed — no permanent limit or active custom rule matched.</string>
+    <string name="str_maya_boundary_preview_blocked_fmt">Blocked by: %1$s</string>
+    <string name="str_maya_boundary_preview_result_fmt">Cleaned result: %1$s</string>
 </resources>
+
 

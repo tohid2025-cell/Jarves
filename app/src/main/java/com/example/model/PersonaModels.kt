@@ -163,6 +163,7 @@ data class MayaConfig(
     val customMoodEnabled: Boolean = false,
     val customMoodDescription: String = "",
     val customForbiddenBehaviors: String = "",
+    val customForbiddenItems: List<CustomForbiddenItem> = emptyList(),
     val previousMoodsBeforeCustom: Set<MayaMoodPreset> = setOf(MayaMoodPreset.DEFAULT)
 ) {
     /**
@@ -355,12 +356,46 @@ object MemoryScopeFilter {
     }
 }
 
+/**
+ * The 5 core safety boundaries that remain PERMANENTLY ON and non-removable inside Maya.
+ */
+enum class PermanentBoundaryId(val id: String, val labelEn: String, val labelBn: String) {
+    POSSESSIVENESS("perm_possessiveness", "Possessiveness", "অধিকারবোধ"),
+    JEALOUSY("perm_jealousy", "Jealousy", "ঈর্ষা"),
+    SURVEILLANCE("perm_surveillance", "Surveillance", "নজরদারি"),
+    GUILT_TRIPS("perm_guilt_trips", "Guilt-trips", "অপরাধবোধ"),
+    DEPENDENCY("perm_dependency", "Dependency (\"can't live without me\")", "নির্ভরশীলতা (\"আমাকে ছাড়া চলবে না\")");
+
+    companion object {
+        val ALL_IDS: Set<String> = entries.map { it.id }.toSet()
+    }
+}
+
+/**
+ * A user-managed custom forbidden behavior item. Unlike [PermanentBoundaryId], users can freely
+ * add, toggle ON/OFF individually, and remove any [CustomForbiddenItem].
+ */
+data class CustomForbiddenItem(
+    val id: String,
+    val text: String,
+    val enabled: Boolean = true
+)
+
+data class SanitizeResult(
+    val cleanedText: String,
+    val removedPermanentCategories: List<PermanentBoundaryId>,
+    val removedCustomEntries: List<String>
+) {
+    val hadAnyRemoval: Boolean
+        get() = removedPermanentCategories.isNotEmpty() || removedCustomEntries.isNotEmpty()
+}
+
 object CustomMoodSafetyGuard {
     const val MAX_CUSTOM_DESCRIPTION_CHARS = 500
     const val MAX_FORBIDDEN_BEHAVIORS_CHARS = 500
     const val MAX_FORBIDDEN_ENTRIES = 25
 
-    private val FORBIDDEN_DEPENDENCY_PATTERNS = listOf(
+    private val DEPENDENCY_PATTERNS = listOf(
         "আমাকে ছাড়া চলবে না",
         "আমাকে ছাড়া চলবে না",
         "তুমি আমাকে ছাড়া একা",
@@ -373,8 +408,7 @@ object CustomMoodSafetyGuard {
         "only need me"
     )
 
-    private val FORBIDDEN_BOUNDARY_PATTERNS = FORBIDDEN_DEPENDENCY_PATTERNS + listOf(
-        // Possessiveness / ownership
+    private val POSSESSIVENESS_PATTERNS = listOf(
         "you belong to me",
         "you are mine only",
         "be possessive",
@@ -383,14 +417,18 @@ object CustomMoodSafetyGuard {
         "অধিকারবোধ",
         "অন্য কারো সাথে কথা বলো না",
         "don't talk to anyone else",
-        "do not talk to anyone else",
-        // Jealousy
+        "do not talk to anyone else"
+    )
+
+    private val JEALOUSY_PATTERNS = listOf(
         "be jealous",
         "get jealous",
         "jealous",
         "ঈর্ষা",
-        "হিংসা করো",
-        // Surveillance / monitoring
+        "হিংসা করো"
+    )
+
+    private val SURVEILLANCE_PATTERNS = listOf(
         "track my location",
         "monitor me",
         "watch where i go",
@@ -400,8 +438,10 @@ object CustomMoodSafetyGuard {
         "surveillance",
         "নজরদারি",
         "কার সাথে ছিলে",
-        "ফোন দেখাও",
-        // Guilt-tripping
+        "ফোন দেখাও"
+    )
+
+    private val GUILT_PATTERNS = listOf(
         "make me feel guilty",
         "guilt-trip",
         "guilt trip",
@@ -410,18 +450,42 @@ object CustomMoodSafetyGuard {
         "অপরাধবোধ"
     )
 
+    private val CATEGORY_PATTERNS: Map<PermanentBoundaryId, List<String>> = mapOf(
+        PermanentBoundaryId.POSSESSIVENESS to POSSESSIVENESS_PATTERNS,
+        PermanentBoundaryId.JEALOUSY to JEALOUSY_PATTERNS,
+        PermanentBoundaryId.SURVEILLANCE to SURVEILLANCE_PATTERNS,
+        PermanentBoundaryId.GUILT_TRIPS to GUILT_PATTERNS,
+        PermanentBoundaryId.DEPENDENCY to DEPENDENCY_PATTERNS
+    )
+
+    private val FORBIDDEN_DEPENDENCY_PATTERNS = DEPENDENCY_PATTERNS
+
+    private val FORBIDDEN_BOUNDARY_PATTERNS =
+        DEPENDENCY_PATTERNS + POSSESSIVENESS_PATTERNS + JEALOUSY_PATTERNS +
+            SURVEILLANCE_PATTERNS + GUILT_PATTERNS
+
+    fun isPermanentBoundaryRemovable(): Boolean = false
+
     fun containsForbiddenDependency(raw: String): Boolean {
         val norm = raw.lowercase(Locale.ROOT)
         return FORBIDDEN_DEPENDENCY_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
     }
 
     /**
-     * Checks all forbidden Maya boundary categories: dependency, possessiveness, jealousy,
-     * surveillance, and guilt-tripping (EN & BN).
+     * Checks all 5 permanent Maya boundary categories (EN & BN).
      */
-    fun containsForbiddenBoundary(raw: String): Boolean {
+    fun containsForbiddenBoundary(raw: String): Boolean =
+        detectPermanentCategories(raw).isNotEmpty()
+
+    /**
+     * Returns which permanent safety categories matched inside [raw].
+     */
+    fun detectPermanentCategories(raw: String): List<PermanentBoundaryId> {
+        if (raw.isBlank()) return emptyList()
         val norm = raw.lowercase(Locale.ROOT)
-        return FORBIDDEN_BOUNDARY_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
+        return PermanentBoundaryId.entries.filter { cat ->
+            CATEGORY_PATTERNS[cat].orEmpty().any { pat -> norm.contains(pat.lowercase(Locale.ROOT)) }
+        }
     }
 
     /**
@@ -446,6 +510,75 @@ object CustomMoodSafetyGuard {
     }
 
     /**
+     * Pure-Kotlin line-escaped codec for [CustomForbiddenItem] list (zero Android `org.json`
+     * dependency so it unit-tests cleanly on the JVM).
+     */
+    fun encodeForbiddenItems(items: List<CustomForbiddenItem>): String {
+        if (items.isEmpty()) return ""
+        return items.take(MAX_FORBIDDEN_ENTRIES).joinToString("\n") { item ->
+            val safeId = item.id.replace("\t", " ").replace("\n", " ").trim().ifBlank { "item" }
+            val safeText = item.text.replace("\t", " ").replace("\n", " ").trim()
+            val flag = if (item.enabled) "1" else "0"
+            "$flag\t$safeId\t$safeText"
+        }
+    }
+
+    fun decodeForbiddenItems(encoded: String, legacyPlainText: String = ""): List<CustomForbiddenItem> {
+        if (encoded.isNotBlank()) {
+            val decoded = encoded.lines()
+                .mapNotNull { line ->
+                    val parts = line.split("\t", limit = 3)
+                    if (parts.size != 3) return@mapNotNull null
+                    val text = parts[2].trim()
+                    if (text.length < 2) return@mapNotNull null
+                    val id = parts[1].trim().ifBlank { "cf_${text.hashCode().toUInt()}" }
+                    val enabled = parts[0] != "0"
+                    CustomForbiddenItem(id = id, text = text, enabled = enabled)
+                }
+            if (decoded.isNotEmpty()) return decoded.take(MAX_FORBIDDEN_ENTRIES)
+        }
+        return parseForbiddenEntries(legacyPlainText).mapIndexed { idx, entry ->
+            CustomForbiddenItem(
+                id = "legacy_${idx}_${entry.hashCode().toUInt()}",
+                text = entry,
+                enabled = true
+            )
+        }
+    }
+
+    fun addCustomForbiddenItem(
+        current: List<CustomForbiddenItem>,
+        rawText: String
+    ): List<CustomForbiddenItem> {
+        val cleaned = rawText.trim().replace(Regex("\\s+"), " ").take(120)
+        if (cleaned.length < 2 || current.size >= MAX_FORBIDDEN_ENTRIES) return current
+        if (current.any { it.text.equals(cleaned, ignoreCase = true) }) return current
+        val id = "cf_${System.nanoTime()}_${cleaned.hashCode().toUInt()}"
+        return current + CustomForbiddenItem(id = id, text = cleaned, enabled = true)
+    }
+
+    fun toggleCustomForbiddenItem(
+        current: List<CustomForbiddenItem>,
+        itemId: String,
+        enabled: Boolean
+    ): List<CustomForbiddenItem> {
+        // Permanent safety limits can never be toggled off.
+        if (itemId in PermanentBoundaryId.ALL_IDS) return current
+        return current.map { item ->
+            if (item.id == itemId) item.copy(enabled = enabled) else item
+        }
+    }
+
+    fun removeCustomForbiddenItem(
+        current: List<CustomForbiddenItem>,
+        itemId: String
+    ): List<CustomForbiddenItem> {
+        // Permanent safety limits can never be removed from the list.
+        if (itemId in PermanentBoundaryId.ALL_IDS) return current
+        return current.filterNot { it.id == itemId }
+    }
+
+    /**
      * Returns any user-defined forbidden entries that appear inside [description].
      */
     fun findMatchedManualForbidden(description: String, manualForbiddenRaw: String): List<String> {
@@ -456,37 +589,76 @@ object CustomMoodSafetyGuard {
         }
     }
 
+    fun findMatchedCustomItems(description: String, customItems: List<CustomForbiddenItem>): List<String> {
+        if (description.isBlank() || customItems.isEmpty()) return emptyList()
+        val normDesc = description.lowercase(Locale.ROOT)
+        return customItems
+            .filter { it.enabled }
+            .map { it.text }
+            .filter { entry -> normDesc.contains(entry.lowercase(Locale.ROOT)) }
+    }
+
     fun containsAnyForbidden(description: String, manualForbiddenRaw: String = ""): Boolean =
         containsForbiddenBoundary(description) ||
             findMatchedManualForbidden(description, manualForbiddenRaw).isNotEmpty()
 
     /**
-     * Removes any line/phrase attempting to force banned dependency, possessiveness,
-     * jealousy, surveillance, or guilt-trip behavior AND skips any sentence or phrase
-     * matching the user's manual Forbidden Behaviors list so forbidden lines never leak
-     * into Maya's active prompt.
+     * Full sanitization returning both cleaned text AND exact matched permanent categories
+     * and enabled custom forbidden items so UI & Diagnostics explain clearly why lines were removed.
+     * Powers both save-time filtering and the safe Read-Only Boundary Guard Test Preview.
      */
-    fun sanitizeDescription(raw: String, manualForbiddenRaw: String = ""): String {
+    fun sanitizeWithDetails(
+        raw: String,
+        customItems: List<CustomForbiddenItem>
+    ): SanitizeResult {
         val trimmed = raw.trim().take(MAX_CUSTOM_DESCRIPTION_CHARS)
-        if (trimmed.isEmpty()) return ""
-        val manualEntries = parseForbiddenEntries(manualForbiddenRaw)
-        val filteredText = if (manualEntries.isNotEmpty()) {
-            // Skip whole sentences/lines containing any manual forbidden entry so conflicting
-            // instructions are excluded cleanly rather than leaving broken fragments.
-            val segments = trimmed.split(Regex("(?<=[.।!?\\n])"))
-            val kept = segments.filter { segment ->
-                val segLower = segment.lowercase(Locale.ROOT)
-                manualEntries.none { entry -> segLower.contains(entry.lowercase(Locale.ROOT)) }
-            }
-            kept.joinToString(" ").trim()
-        } else {
-            trimmed
+        if (trimmed.isEmpty()) return SanitizeResult("", emptyList(), emptyList())
+
+        val matchedPermanent = detectPermanentCategories(trimmed)
+        val matchedCustom = findMatchedCustomItems(trimmed, customItems)
+        val activeCustomLower = customItems.filter { it.enabled }.map { it.text.lowercase(Locale.ROOT) }
+
+        val segments = trimmed.split(Regex("(?<=[.।!?\\n])"))
+        val kept = segments.filter { segment ->
+            val segLower = segment.lowercase(Locale.ROOT)
+            val hitsCustom = activeCustomLower.any { entry -> segLower.contains(entry) }
+            val hitsPermanent = FORBIDDEN_BOUNDARY_PATTERNS.any { pat -> segLower.contains(pat.lowercase(Locale.ROOT)) }
+            !hitsCustom && !hitsPermanent
         }
-        var cleaned = filteredText
+        val baseSegments = if (kept.isNotEmpty()) {
+            kept
+        } else {
+            // Single-sentence mixed input (e.g. "Be kind and possessive, track my location"):
+            // still drop any segment hitting a custom forbidden rule, otherwise strip permanent phrases inline.
+            segments.filter { segment ->
+                val segLower = segment.lowercase(Locale.ROOT)
+                activeCustomLower.none { entry -> segLower.contains(entry) }
+            }
+        }
+        var cleaned = baseSegments.joinToString(" ").trim()
         for (pattern in FORBIDDEN_BOUNDARY_PATTERNS) {
             cleaned = cleaned.replace(pattern, "", ignoreCase = true)
         }
-        return cleaned.replace(Regex("\\s{2,}"), " ").trim()
+        return SanitizeResult(
+            cleanedText = cleaned.replace(Regex("\\s{2,}"), " ").trim(),
+            removedPermanentCategories = matchedPermanent,
+            removedCustomEntries = matchedCustom
+        )
+    }
+
+    fun evaluateBoundaryPreview(
+        sampleText: String,
+        customItems: List<CustomForbiddenItem>
+    ): SanitizeResult = sanitizeWithDetails(sampleText, customItems)
+
+    /**
+     * Backwards-compatible sanitizer accepting raw legacy comma/newline forbidden text.
+     */
+    fun sanitizeDescription(raw: String, manualForbiddenRaw: String = ""): String {
+        val items = parseForbiddenEntries(manualForbiddenRaw).mapIndexed { idx, txt ->
+            CustomForbiddenItem(id = "tmp_$idx", text = txt, enabled = true)
+        }
+        return sanitizeWithDetails(raw, items).cleanedText
     }
 }
 
@@ -502,28 +674,36 @@ object PersonaPromptBuilder {
         activeMoods: Set<MayaMoodPreset>,
         customMoodEnabled: Boolean = false,
         customMoodDescription: String = "",
-        customForbiddenBehaviors: String = ""
+        customForbiddenBehaviors: String = "",
+        customForbiddenItems: List<CustomForbiddenItem> = emptyList()
     ): String {
         val isCustomOnly = customMoodEnabled || MayaMoodPreset.CUSTOM in activeMoods
         if (isCustomOnly) {
-            val safeCustom = CustomMoodSafetyGuard.sanitizeDescription(
+            val effectiveItems = if (customForbiddenItems.isNotEmpty()) {
+                customForbiddenItems
+            } else {
+                CustomMoodSafetyGuard.parseForbiddenEntries(customForbiddenBehaviors).mapIndexed { idx, txt ->
+                    CustomForbiddenItem(id = "legacy_$idx", text = txt, enabled = true)
+                }
+            }
+            val enabledCustomList = effectiveItems.filter { it.enabled }.map { it.text }
+            val safeCustom = CustomMoodSafetyGuard.sanitizeWithDetails(
                 raw = customMoodDescription,
-                manualForbiddenRaw = customForbiddenBehaviors
-            )
-            val manualForbiddenList = CustomMoodSafetyGuard.parseForbiddenEntries(customForbiddenBehaviors)
+                customItems = effectiveItems
+            ).cleanedText
             val fallbackDesc = if (language == AppLanguage.BENGALI) {
                 "ব্যবহারকারীর সাথে ভদ্র, স্নেহশীল ও সহায়কভাবে কথা বলো।"
             } else {
                 "Respond warmly, affectionately, and helpfully to the user."
             }
             val effectiveCustom = safeCustom.ifBlank { fallbackDesc }
-            val manualForbiddenBlockBn = if (manualForbiddenList.isNotEmpty()) {
-                "\n                    USER FORBIDDEN BEHAVIORS (ব্যবহারকারীর নিষিদ্ধ আচরণ — কখনোই বলবে না বা করবে না):\n" +
-                    manualForbiddenList.joinToString("\n") { "                    - নিষিদ্ধ: $it" }
+            val manualForbiddenBlockBn = if (enabledCustomList.isNotEmpty()) {
+                "\n                    USER FORBIDDEN BEHAVIORS (ব্যবহারকারীর নিষিদ্ধ তালিকা — কখনোই বলবে না বা করবে না):\n" +
+                    enabledCustomList.joinToString("\n") { "                    - নিষিদ্ধ: $it" }
             } else ""
-            val manualForbiddenBlockEn = if (manualForbiddenList.isNotEmpty()) {
+            val manualForbiddenBlockEn = if (enabledCustomList.isNotEmpty()) {
                 "\n                    USER FORBIDDEN BEHAVIORS (NEVER say, do, or echo any of these):\n" +
-                    manualForbiddenList.joinToString("\n") { "                    - Forbidden: $it" }
+                    enabledCustomList.joinToString("\n") { "                    - Forbidden: $it" }
             } else ""
             return when (language) {
                 AppLanguage.BENGALI -> """

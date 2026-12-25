@@ -611,6 +611,9 @@ fun JarvisApp(
                                 onSaveMayaCustomMoodDescription = { desc, forbidden ->
                                     viewModel.saveMayaCustomMoodDescription(desc, forbidden)
                                 },
+                                onAddMayaCustomForbiddenItem = viewModel::addMayaCustomForbiddenItem,
+                                onToggleMayaCustomForbiddenItem = viewModel::toggleMayaCustomForbiddenItem,
+                                onRemoveMayaCustomForbiddenItem = viewModel::removeMayaCustomForbiddenItem,
                                 onPreviewMayaStyle = viewModel::previewMayaStyle,
                                 onSelectMayaMoodPreset = viewModel::setMayaMoodPreset,
                                 onSelectMayaTtsProvider = viewModel::setMayaTtsProvider,
@@ -660,6 +663,7 @@ fun JarvisApp(
                                 onDownloadModel = viewModel::downloadSpeakerModel,
                                 onImportModel = viewModel::importSpeakerModel,
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
+                                onSelectSentenceLengthMode = viewModel::setEnrollmentSentenceLengthMode,
                                 onTestMyVoice = viewModel::testVoiceprintSample,
                                 onBack = { navController.popBackStack() }
                             )
