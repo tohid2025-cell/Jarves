@@ -449,6 +449,13 @@ class SpeakerVerificationCoordinator(context: Context) {
     var speakingAloneLearningEnabled: Boolean = false
 
     @Volatile
+    var autoEnrollmentIncomplete: Boolean = true
+
+    fun shouldCaptureForAutoEnrollment(): Boolean {
+        return speakingAloneLearningEnabled && autoEnrollmentIncomplete && _state.value.isModelPresent
+    }
+
+    @Volatile
     var onUncertainVoiceSample: ((embedding: FloatArray, score: Float) -> Unit)? = null
 
     fun confirmBlendVoiceSample(sampleEmbedding: FloatArray): Result<VoiceprintRecord> {
@@ -681,6 +688,97 @@ class SpeakerVerificationCoordinator(context: Context) {
         val emb2 = verifier.computeEmbedding(secondHalf).getOrNull() ?: return true
         val consistency = SpeakerFeatureExtractor.cosineSimilarity(emb1, emb2)
         return consistency >= AdaptiveVoiceprintConfig.MIN_SPLIT_HALF_CONSISTENCY
+    }
+
+    /**
+     * Evaluates a captured conversational utterance for automatic 0/20 enrollment progression
+     * when "Speaking Alone" is enabled. Unlike [evaluateWithOutcome], this works from 0/20
+     * with NO saved voiceprint yet and reports the exact reason when a sentence cannot count.
+     */
+    fun evaluateTurnForAutoEnrollment(
+        source: String,
+        samples: FloatArray,
+        acceptedSessionEmbeddings: List<FloatArray>
+    ): com.example.voice.AutoEnrollmentEvalOutcome {
+        val sampleRate = SpeakerFeatureExtractor.SAMPLE_RATE_HZ
+        val durationMs = if (sampleRate > 0) (samples.size * 1000L) / sampleRate else 0L
+        if (acceptedSessionEmbeddings.size >= com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET) {
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = com.example.voice.AutoEnrollmentRejectionReason.ALREADY_COMPLETE,
+                metrics = com.example.voice.AutoEnrollmentMetrics(source = source, durationMs = durationMs)
+            )
+        }
+        if (!verifier.isModelAvailable()) {
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = com.example.voice.AutoEnrollmentRejectionReason.MODEL_MISSING,
+                metrics = com.example.voice.AutoEnrollmentMetrics(source = source, durationMs = durationMs)
+            )
+        }
+        val vad = SpeakerFeatureExtractor.analyzeVoiceActivity(
+            samples = samples,
+            frameRmsThreshold = com.example.voice.ConversationalEnrollmentPolicy.MIN_MEAN_ACTIVE_RMS,
+            minActiveMs = com.example.voice.ConversationalEnrollmentPolicy.MIN_ACTIVE_SPEECH_MS,
+            minPeakRms = com.example.voice.ConversationalEnrollmentPolicy.MIN_PEAK_RMS
+        )
+        val baseMetrics = com.example.voice.AutoEnrollmentMetrics(
+            source = source,
+            durationMs = durationMs,
+            activeSpeechMs = vad.activeDurationMs,
+            peakRms = vad.peakRms,
+            meanActiveRms = vad.meanActiveRms
+        )
+        val qualityRejection = com.example.voice.ConversationalEnrollmentPolicy.checkQualityGate(
+            durationMs = durationMs,
+            activeSpeechMs = vad.activeDurationMs,
+            peakRms = vad.peakRms,
+            meanActiveRms = vad.meanActiveRms,
+            hasClearSpeech = vad.hasClearSpeech
+        )
+        if (qualityRejection != null) {
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = qualityRejection,
+                metrics = baseMetrics
+            )
+        }
+
+        val trimmed = SpeakerFeatureExtractor.trimSilence(samples, 0.004f)
+        val candidate = if (trimmed.size >= sampleRate / 2) trimmed else samples
+        if (!checkSingleSpeakerConsistency(candidate)) {
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = com.example.voice.AutoEnrollmentRejectionReason.MULTI_SPEAKER_NOISE,
+                metrics = baseMetrics
+            )
+        }
+
+        val embedding = verifier.computeEmbedding(candidate).getOrElse { err ->
+            return com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                reason = com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR,
+                metrics = baseMetrics.copy(errorDetail = err.message ?: "embedding failed")
+            )
+        }
+
+        return when (
+            val gate = EnrollmentConsistencyGate.evaluatePhrase(
+                candidate = embedding,
+                acceptedEmbeddings = acceptedSessionEmbeddings
+            )
+        ) {
+            is EnrollmentConsistencyResult.Accepted ->
+                com.example.voice.AutoEnrollmentEvalOutcome.Accepted(
+                    embedding = embedding,
+                    metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
+                )
+            is EnrollmentConsistencyResult.RejectedOtherVoice ->
+                com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                    reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
+                    metrics = baseMetrics.copy(similarityScore = gate.similarityToSession)
+                )
+            EnrollmentConsistencyResult.RejectedInvalidEmbedding ->
+                com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                    reason = com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR,
+                    metrics = baseMetrics.copy(errorDetail = "invalid embedding")
+                )
+        }
     }
 
     /**

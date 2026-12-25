@@ -685,6 +685,17 @@ fun TalkScreen(
                                 .clip(RoundedCornerShape(50))
                                 .testTag("home_enrollment_progress_bar")
                         )
+                        val failureReason = uiState.enrollmentLastFailureReason
+                        if (!failureReason.isNullOrBlank() && enrolledCount < uiState.enrollmentTotalTarget) {
+                            Text(
+                                text = failureReason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberWarn,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("home_enrollment_failure_reason")
+                            )
+                        }
                     }
                 }
 

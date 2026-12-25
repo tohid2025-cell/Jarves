@@ -189,6 +189,8 @@ fun SettingsScreen(
     onSelectMayaStylePreset: (MayaStylePreset) -> Unit = {},
     onToggleMayaMood: (MayaMoodPreset) -> Unit = {},
     onToggleAllMayaMoods: () -> Unit = {},
+    onToggleMayaCustomMood: (Boolean) -> Unit = {},
+    onSaveMayaCustomMoodDescription: (String) -> Unit = {},
     onPreviewMayaStyle: (MayaStylePreset) -> Unit = {},
     onSelectMayaMoodPreset: (MayaMoodPreset) -> Unit = {},
     onSelectMayaTtsProvider: (MayaTtsProvider) -> Unit = {},
@@ -1827,6 +1829,7 @@ fun SettingsScreen(
                         MayaStylePreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_mood_playful
                         MayaStylePreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_mood_calm
                         MayaStylePreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_mood_supportive
+                        MayaStylePreset.CUSTOM -> com.example.R.string.str_maya_mood_custom
                     }
                 }
                 val styleDescRes: (MayaStylePreset) -> Int = { style ->
@@ -1836,6 +1839,7 @@ fun SettingsScreen(
                         MayaStylePreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_style_playful_cheerful_desc
                         MayaStylePreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_style_calm_thoughtful_desc
                         MayaStylePreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_style_supportive_honest_desc
+                        MayaStylePreset.CUSTOM -> com.example.R.string.str_maya_style_custom_desc
                     }
                 }
                 Text(
@@ -2003,6 +2007,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(12.dp))
                 val activeMoods = uiState.mayaConfig.effectiveMoods
+                val customOnlyActive = uiState.mayaConfig.customMoodEnabled
                 val moodLabelRes: (MayaMoodPreset) -> Int = { mood ->
                     when (mood) {
                         MayaMoodPreset.WARM_CARING -> com.example.R.string.str_maya_mood_warm
@@ -2010,6 +2015,7 @@ fun SettingsScreen(
                         MayaMoodPreset.PLAYFUL_CHEERFUL -> com.example.R.string.str_maya_mood_playful
                         MayaMoodPreset.CALM_THOUGHTFUL -> com.example.R.string.str_maya_mood_calm
                         MayaMoodPreset.SUPPORTIVE_HONEST -> com.example.R.string.str_maya_mood_supportive
+                        MayaMoodPreset.CUSTOM -> com.example.R.string.str_maya_mood_custom
                     }
                 }
                 Text(
@@ -2024,12 +2030,18 @@ fun SettingsScreen(
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(8.dp))
-                val allMoodsOn = activeMoods.size >= MayaMoodPreset.entries.size
+                val standardMoodsOn = !customOnlyActive &&
+                    activeMoods.count { it != MayaMoodPreset.CUSTOM } >= MayaMoodPreset.standardEntries.size
                 OutlinedButton(
                     onClick = onToggleAllMayaMoods,
+                    enabled = !customOnlyActive,
                     border = BorderStroke(
                         1.dp,
-                        if (allMoodsOn) Color(0xFFFF8AA6) else CyanPulse.copy(alpha = 0.7f)
+                        when {
+                            customOnlyActive -> BorderSubtle
+                            standardMoodsOn -> Color(0xFFFF8AA6)
+                            else -> CyanPulse.copy(alpha = 0.7f)
+                        }
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -2040,13 +2052,17 @@ fun SettingsScreen(
                     Text(
                         text = AppStrings.get(
                             uiState.language,
-                            if (allMoodsOn) {
+                            if (standardMoodsOn) {
                                 com.example.R.string.str_maya_mood_blend_disable_all
                             } else {
                                 com.example.R.string.str_maya_mood_blend_enable_all
                             }
                         ),
-                        color = if (allMoodsOn) Color(0xFFFFD6E2) else CyanPulse,
+                        color = when {
+                            customOnlyActive -> TextSecondary
+                            standardMoodsOn -> Color(0xFFFFD6E2)
+                            else -> CyanPulse
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -2058,9 +2074,12 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     MayaMoodPreset.entries.forEach { mood ->
-                        val enabled = mood in activeMoods
+                        val isCustomChip = mood == MayaMoodPreset.CUSTOM
+                        val enabled = if (isCustomChip) customOnlyActive else (!customOnlyActive && mood in activeMoods)
+                        val chipInteractive = isCustomChip || !customOnlyActive
                         FilterChip(
                             selected = enabled,
+                            enabled = chipInteractive,
                             onClick = { onToggleMayaMood(mood) },
                             label = {
                                 Text(
@@ -2069,16 +2088,20 @@ fun SettingsScreen(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFFFF8AA6).copy(alpha = 0.25f),
-                                selectedLabelColor = Color(0xFFFFD6E2),
+                                selectedContainerColor = if (isCustomChip) {
+                                    CyanPulse.copy(alpha = 0.25f)
+                                } else {
+                                    Color(0xFFFF8AA6).copy(alpha = 0.25f)
+                                },
+                                selectedLabelColor = if (isCustomChip) CyanPulse else Color(0xFFFFD6E2),
                                 containerColor = SurfaceCard,
                                 labelColor = TextSecondary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
+                                enabled = chipInteractive,
                                 selected = enabled,
                                 borderColor = BorderSubtle,
-                                selectedBorderColor = Color(0xFFFF8AA6)
+                                selectedBorderColor = if (isCustomChip) CyanPulse else Color(0xFFFF8AA6)
                             ),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -2087,8 +2110,12 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                val activeMoodSummary = activeMoods.joinToString(" + ") {
-                    AppStrings.get(uiState.language, moodLabelRes(it))
+                val activeMoodSummary = if (customOnlyActive) {
+                    AppStrings.get(uiState.language, com.example.R.string.str_maya_custom_mood_switch_title)
+                } else {
+                    activeMoods.joinToString(" + ") {
+                        AppStrings.get(uiState.language, moodLabelRes(it))
+                    }
                 }
                 Text(
                     text = AppStrings.get(
@@ -2097,8 +2124,131 @@ fun SettingsScreen(
                         activeMoodSummary
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFFFB3C6)
+                    color = if (customOnlyActive) CyanPulse else Color(0xFFFFB3C6)
                 )
+
+                Spacer(Modifier.height(10.dp))
+                var customMoodDraft by remember(uiState.mayaConfig.customMoodDescription) {
+                    mutableStateOf(uiState.mayaConfig.customMoodDescription)
+                }
+                val hasForbiddenDraft = remember(customMoodDraft) {
+                    com.example.model.CustomMoodSafetyGuard.containsForbiddenDependency(customMoodDraft)
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (customOnlyActive) CyanPulse.copy(alpha = 0.12f) else SurfaceCard,
+                    border = BorderStroke(
+                        1.dp,
+                        if (customOnlyActive) CyanPulse.copy(alpha = 0.65f) else BorderSubtle
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_mood_switch_title
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (customOnlyActive) CyanPulse else TextPrimary
+                                )
+                                Text(
+                                    text = AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_mood_switch_desc
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = customOnlyActive,
+                                onCheckedChange = onToggleMayaCustomMood,
+                                modifier = Modifier.testTag("maya_custom_mood_switch")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = customMoodDraft,
+                            onValueChange = {
+                                if (it.length <= com.example.model.CustomMoodSafetyGuard.MAX_CUSTOM_DESCRIPTION_CHARS) {
+                                    customMoodDraft = it
+                                }
+                            },
+                            label = {
+                                Text(
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_mood_field_label
+                                    )
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    AppStrings.get(
+                                        uiState.language,
+                                        com.example.R.string.str_maya_custom_mood_field_hint
+                                    )
+                                )
+                            },
+                            minLines = 2,
+                            maxLines = 5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("maya_custom_mood_input")
+                        )
+                        if (hasForbiddenDraft) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_maya_custom_mood_forbidden_blocked
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RoseAlert,
+                                modifier = Modifier.testTag("maya_custom_mood_forbidden_warning")
+                            )
+                        }
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_maya_custom_mood_boundary_note
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn
+                        )
+                        Button(
+                            onClick = { onSaveMayaCustomMoodDescription(customMoodDraft) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("maya_custom_mood_save_button")
+                        ) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    com.example.R.string.str_maya_custom_mood_save_button
+                                ),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = AppStrings.get(uiState.language, com.example.R.string.str_maya_affectionate_soft_boundaries_note),

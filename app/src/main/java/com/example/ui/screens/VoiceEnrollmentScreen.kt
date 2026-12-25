@@ -1433,6 +1433,15 @@ fun VoiceEnrollmentScreen(
                                     .clip(RoundedCornerShape(50))
                                     .testTag("enrollment_verified_progress_bar")
                             )
+                            val enrollReject = uiState.enrollmentLastFailureReason
+                            if (!enrollReject.isNullOrBlank() && verifiedCount < totalTarget) {
+                                Text(
+                                    text = enrollReject,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AmberWarn,
+                                    modifier = Modifier.testTag("enrollment_failure_reason")
+                                )
+                            }
                             Text(
                                 text = AppStrings.get(
                                     uiState.language,

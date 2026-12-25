@@ -26,7 +26,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 enum class DiagnosticEventType(val id: String) {
     CRASH("crash"),
-    ANR("anr");
+    ANR("anr"),
+    INFO("info");
 
     companion object {
         fun fromId(raw: String?): DiagnosticEventType =
@@ -257,26 +258,37 @@ object DiagnosticsCodec {
         sb.appendLine("Generated: ${formatTimestamp(System.currentTimeMillis())}")
         sb.appendLine()
 
-        val latest = events.firstOrNull()
-        if (latest != null) {
-            sb.appendLine("--- Last ${latest.type.name} ---")
-            sb.appendLine("First Seen: ${formatTimestamp(latest.timestampMillis)}")
-            if (latest.repeatCount > 1 || latest.lastOccurrenceMillis > latest.timestampMillis) {
-                sb.appendLine("Last Seen: ${formatTimestamp(latest.lastOccurrenceMillis)}")
-                sb.appendLine("Repeat Count: ${latest.repeatCount}x")
+        val latestError = events.firstOrNull { it.type != DiagnosticEventType.INFO }
+        if (latestError != null) {
+            sb.appendLine("--- Last ${latestError.type.name} ---")
+            sb.appendLine("First Seen: ${formatTimestamp(latestError.timestampMillis)}")
+            if (latestError.repeatCount > 1 || latestError.lastOccurrenceMillis > latestError.timestampMillis) {
+                sb.appendLine("Last Seen: ${formatTimestamp(latestError.lastOccurrenceMillis)}")
+                sb.appendLine("Repeat Count: ${latestError.repeatCount}x")
             }
-            sb.appendLine("Thread: ${latest.threadName}")
-            sb.appendLine("Active Feature: ${latest.activeFeature}")
-            if (latest.topFrame.isNotBlank()) {
-                sb.appendLine("Top Frame: ${latest.topFrame}")
+            sb.appendLine("Thread: ${latestError.threadName}")
+            sb.appendLine("Active Feature: ${latestError.activeFeature}")
+            if (latestError.topFrame.isNotBlank()) {
+                sb.appendLine("Top Frame: ${latestError.topFrame}")
             }
-            sb.appendLine("Summary: ${latest.summary}")
+            sb.appendLine("Summary: ${latestError.summary}")
             sb.appendLine("Stack Trace:")
-            sb.appendLine(latest.stackTrace)
+            sb.appendLine(latestError.stackTrace)
             sb.appendLine()
         } else {
             sb.appendLine("--- Last Crash / ANR ---")
             sb.appendLine("No in-app crashes or ANRs recorded.")
+            sb.appendLine()
+        }
+
+        val infoEvents = events.filter { it.type == DiagnosticEventType.INFO }.take(10)
+        if (infoEvents.isNotEmpty()) {
+            sb.appendLine("--- Diagnostic Info Events (${infoEvents.size}) ---")
+            infoEvents.forEachIndexed { idx, info ->
+                sb.appendLine(
+                    "${idx + 1}. [${formatTimestamp(info.timestampMillis)}] ${info.activeFeature} — ${info.summary}"
+                )
+            }
             sb.appendLine()
         }
 
@@ -340,17 +352,21 @@ class DiagnosticsStore(private val context: Context) {
     fun readCombinedExitHistory(appEvents: List<DiagnosticEvent>): List<AppExitHistoryItem> {
         val items = mutableListOf<AppExitHistoryItem>()
         appEvents.forEach { ev ->
-            val isAnr = ev.type == DiagnosticEventType.ANR
             val displayTs = maxOf(ev.lastOccurrenceMillis, ev.timestampMillis)
+            val (labelEn, labelBn, isErr) = when (ev.type) {
+                DiagnosticEventType.CRASH -> Triple("Crash", "ক্র্যাশ", true)
+                DiagnosticEventType.ANR -> Triple("ANR (App Freeze)", "ANR (অ্যাপ ফ্রিজ)", true)
+                DiagnosticEventType.INFO -> Triple("Info", "তথ্য", false)
+            }
             items.add(
                 AppExitHistoryItem(
                     id = "app_${ev.id}",
                     source = "App",
-                    typeLabelEn = if (isAnr) "ANR (App Freeze)" else "Crash",
-                    typeLabelBn = if (isAnr) "ANR (অ্যাপ ফ্রিজ)" else "ক্র্যাশ",
+                    typeLabelEn = labelEn,
+                    typeLabelBn = labelBn,
                     timestampMillis = displayTs,
                     reasonSummary = "${ev.activeFeature}: ${ev.summary.ifBlank { ev.threadName }}",
-                    isError = true,
+                    isError = isErr,
                     repeatCount = ev.repeatCount.coerceAtLeast(1)
                 )
             )
@@ -489,6 +505,41 @@ object CrashAndAnrMonitor {
                         summary = detail.take(240),
                         stackTrace = DiagnosticsCodec.truncateStackTrace(
                             "MicOwnershipDiagnostic ($kind, v${BuildConfig.VERSION_NAME})\nOwner: $ownerId\n$detail\n$stackTrace"
+                        )
+                    )
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Records non-fatal informational diagnostics (such as why a voice enrollment turn
+     * did not advance the 0/20 bar) off the caller thread without marking it as a crash or ANR.
+     */
+    fun recordInfoEventAsync(
+        category: String,
+        summary: String,
+        detail: String = ""
+    ) {
+        val store = storeRef ?: return
+        val callerThread = Thread.currentThread().name
+        val now = System.currentTimeMillis()
+        val safeCategory = category.trim().ifBlank { "Info" }.take(64)
+        asyncLogger.execute {
+            try {
+                store.appendEventSync(
+                    DiagnosticEvent(
+                        type = DiagnosticEventType.INFO,
+                        timestampMillis = now,
+                        lastOccurrenceMillis = now,
+                        repeatCount = 1,
+                        threadName = callerThread,
+                        activeFeature = safeCategory,
+                        topFrame = safeCategory,
+                        summary = summary.trim().take(240),
+                        stackTrace = DiagnosticsCodec.truncateStackTrace(
+                            "InfoEvent ($safeCategory, v${BuildConfig.VERSION_NAME})\n${detail.ifBlank { summary }}"
                         )
                     )
                 )

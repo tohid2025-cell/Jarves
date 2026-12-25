@@ -127,6 +127,9 @@ class PreferencesRepository(private val context: Context) {
     private val mayaPitchKey = floatPreferencesKey("maya_pitch")
     private val mayaElevenLabsVoiceIdKey = stringPreferencesKey("maya_elevenlabs_voice_id")
     private val mayaPortraitPathKey = stringPreferencesKey("maya_portrait_path")
+    private val mayaCustomMoodEnabledKey = booleanPreferencesKey("maya_custom_mood_enabled")
+    private val mayaCustomMoodDescriptionKey = stringPreferencesKey("maya_custom_mood_description")
+    private val mayaPreviousMoodsBeforeCustomKey = stringPreferencesKey("maya_previous_moods_before_custom")
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
     private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
@@ -203,14 +206,32 @@ class PreferencesRepository(private val context: Context) {
                     } else {
                         MayaStylePreset.fromMoodAndVoice(savedMood, savedVoice)
                     }
-                    val activeMoods = MayaMoodPreset.decodeSet(
-                        prefs[mayaActiveMoodsKey],
-                        fallback = resolvedStyle.moodPreset
+                    val customEnabled = prefs[mayaCustomMoodEnabledKey] ?: false
+                    val customDesc = prefs[mayaCustomMoodDescriptionKey].orEmpty()
+                    val previousMoods = MayaMoodPreset.decodeStandardSet(
+                        prefs[mayaPreviousMoodsBeforeCustomKey],
+                        fallback = if (resolvedStyle.moodPreset == MayaMoodPreset.CUSTOM) {
+                            MayaMoodPreset.DEFAULT
+                        } else {
+                            resolvedStyle.moodPreset
+                        }
                     )
+                    val activeMoods = if (customEnabled) {
+                        setOf(MayaMoodPreset.CUSTOM)
+                    } else {
+                        MayaMoodPreset.decodeStandardSet(
+                            prefs[mayaActiveMoodsKey],
+                            fallback = if (resolvedStyle.moodPreset == MayaMoodPreset.CUSTOM) {
+                                MayaMoodPreset.DEFAULT
+                            } else {
+                                resolvedStyle.moodPreset
+                            }
+                        )
+                    }
                     MayaConfig(
-                        stylePreset = resolvedStyle,
+                        stylePreset = if (customEnabled) MayaStylePreset.CUSTOM else resolvedStyle,
                         voice = resolvedStyle.voice,
-                        moodPreset = resolvedStyle.moodPreset,
+                        moodPreset = if (customEnabled) MayaMoodPreset.CUSTOM else resolvedStyle.moodPreset,
                         activeMoods = activeMoods,
                         ttsProvider = MayaTtsProvider.fromId(prefs[mayaTtsProviderKey]),
                         speechRate = MayaConfig.sanitizeRate(
@@ -220,7 +241,10 @@ class PreferencesRepository(private val context: Context) {
                             prefs[mayaPitchKey] ?: MayaConfig.DEFAULT_PITCH
                         ),
                         elevenLabsVoiceId = prefs[mayaElevenLabsVoiceIdKey].orEmpty(),
-                        portraitPath = prefs[mayaPortraitPathKey].orEmpty()
+                        portraitPath = prefs[mayaPortraitPathKey].orEmpty(),
+                        customMoodEnabled = customEnabled,
+                        customMoodDescription = customDesc,
+                        previousMoodsBeforeCustom = previousMoods
                     )
                 },
                 crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
@@ -384,19 +408,74 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMayaStylePreset(style: MayaStylePreset) {
         context.jarvisPrefsDataStore.edit {
+            val isCustom = style == MayaStylePreset.CUSTOM
+            if (isCustom && !(it[mayaCustomMoodEnabledKey] ?: false)) {
+                val existing = MayaMoodPreset.decodeStandardSet(it[mayaActiveMoodsKey])
+                it[mayaPreviousMoodsBeforeCustomKey] = MayaMoodPreset.encodeSet(existing)
+            }
             it[mayaStylePresetKey] = style.id
             it[mayaMoodPresetKey] = style.moodPreset.id
             it[mayaVoiceKey] = style.voice.apiVoiceName
+            it[mayaCustomMoodEnabledKey] = isCustom
             it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(setOf(style.moodPreset))
         }
     }
 
     suspend fun setMayaActiveMoods(moods: Set<MayaMoodPreset>) {
-        val safe = moods.ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+        val hasCustom = MayaMoodPreset.CUSTOM in moods
+        val safe = if (hasCustom) {
+            setOf(MayaMoodPreset.CUSTOM)
+        } else {
+            moods.filter { it != MayaMoodPreset.CUSTOM }.toSet().ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+        }
         val primary = MayaMoodPreset.entries.firstOrNull { it in safe } ?: MayaMoodPreset.DEFAULT
         context.jarvisPrefsDataStore.edit {
+            it[mayaCustomMoodEnabledKey] = hasCustom
             it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(safe)
             it[mayaMoodPresetKey] = primary.id
+            if (hasCustom) {
+                it[mayaStylePresetKey] = MayaStylePreset.CUSTOM.id
+            } else if (it[mayaStylePresetKey] == MayaStylePreset.CUSTOM.id) {
+                it[mayaStylePresetKey] = MayaStylePreset.fromMoodAndVoice(primary).id
+            }
+        }
+    }
+
+    suspend fun setMayaCustomMoodState(
+        enabled: Boolean,
+        previousMoodsToSave: Set<MayaMoodPreset>? = null,
+        restoredMoods: Set<MayaMoodPreset>? = null
+    ) {
+        context.jarvisPrefsDataStore.edit {
+            if (enabled) {
+                val prev = (previousMoodsToSave ?: MayaMoodPreset.decodeStandardSet(it[mayaActiveMoodsKey]))
+                    .filter { m -> m != MayaMoodPreset.CUSTOM }
+                    .toSet()
+                    .ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+                it[mayaPreviousMoodsBeforeCustomKey] = MayaMoodPreset.encodeSet(prev)
+                it[mayaCustomMoodEnabledKey] = true
+                it[mayaStylePresetKey] = MayaStylePreset.CUSTOM.id
+                it[mayaMoodPresetKey] = MayaMoodPreset.CUSTOM.id
+                it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(setOf(MayaMoodPreset.CUSTOM))
+            } else {
+                val restore = (restoredMoods ?: MayaMoodPreset.decodeStandardSet(it[mayaPreviousMoodsBeforeCustomKey]))
+                    .filter { m -> m != MayaMoodPreset.CUSTOM }
+                    .toSet()
+                    .ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+                val primary = MayaMoodPreset.standardEntries.firstOrNull { m -> m in restore }
+                    ?: MayaMoodPreset.DEFAULT
+                it[mayaCustomMoodEnabledKey] = false
+                it[mayaActiveMoodsKey] = MayaMoodPreset.encodeSet(restore)
+                it[mayaMoodPresetKey] = primary.id
+                it[mayaStylePresetKey] = MayaStylePreset.fromMoodAndVoice(primary).id
+            }
+        }
+    }
+
+    suspend fun setMayaCustomMoodDescription(description: String) {
+        val cleaned = com.example.model.CustomMoodSafetyGuard.sanitizeDescription(description)
+        context.jarvisPrefsDataStore.edit {
+            it[mayaCustomMoodDescriptionKey] = cleaned
         }
     }
 

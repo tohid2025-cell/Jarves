@@ -1104,7 +1104,7 @@ class ExampleUnitTest {
     @Test
     fun mayaStylePresetsPairMoodAndVoiceWithWarmCaringDefault() {
         val styles = com.example.model.MayaStylePreset.entries
-        assertEquals(5, styles.size)
+        assertEquals(6, styles.size)
         assertEquals(com.example.model.MayaStylePreset.WARM_CARING, com.example.model.MayaStylePreset.DEFAULT)
         assertEquals(com.example.model.JarvisVoice.AOEDE, com.example.model.MayaStylePreset.WARM_CARING.voice)
         assertEquals(com.example.model.JarvisVoice.AOEDE, com.example.model.MayaStylePreset.WARM_AFFECTIONATE.voice)
@@ -1211,7 +1211,8 @@ class ExampleUnitTest {
             current = setOf(com.example.model.MayaMoodPreset.WARM_CARING),
             primaryFallback = com.example.model.MayaMoodPreset.WARM_CARING
         )
-        assertEquals(com.example.model.MayaMoodPreset.entries.size, allEnabled.size)
+        assertEquals(com.example.model.MayaMoodPreset.standardEntries.size, allEnabled.size)
+        assertFalse(com.example.model.MayaMoodPreset.CUSTOM in allEnabled)
         val collapsed = com.example.model.MayaMoodPreset.toggleAll(
             current = allEnabled,
             primaryFallback = com.example.model.MayaMoodPreset.CALM_THOUGHTFUL
@@ -1616,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v229VersionManifestMatchesBuildConfig() {
-        assertEquals(40, BuildConfig.VERSION_CODE)
-        assertEquals("2.29", BuildConfig.VERSION_NAME)
+    fun v230VersionManifestMatchesBuildConfig() {
+        assertEquals(41, BuildConfig.VERSION_CODE)
+        assertEquals("2.30", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1630,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(40, parsed!!.versionCode)
-        assertEquals("2.29", parsed.versionName)
+        assertEquals(41, parsed!!.versionCode)
+        assertEquals("2.30", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.29"))
-        assertTrue(parsed.changelogBn.contains("v2.29"))
+        assertTrue(parsed.changelogEn.contains("v2.30"))
+        assertTrue(parsed.changelogBn.contains("v2.30"))
     }
 
     @Test
@@ -1771,6 +1772,124 @@ class ExampleUnitTest {
         assertTrue(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 0L, nowMs = 10_000L))
         assertFalse(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 10_000L, nowMs = 60_000L))
         assertTrue(alone.shouldPromptUncertain(speakingAloneEnabled = true, score = 0.50f, lastPromptAtMs = 10_000L, nowMs = 10_000L + alone.COOLDOWN_MS))
+    }
+
+    @Test
+    fun v230CustomMoodIsExclusiveAndEnforcesUnbreakableDependencyBoundary() {
+        val guard = com.example.model.CustomMoodSafetyGuard
+
+        // Turning CUSTOM on clears all standard moods so ONLY CUSTOM is active
+        val toggledToCustom = com.example.model.MayaMoodPreset.toggle(
+            current = setOf(
+                com.example.model.MayaMoodPreset.WARM_CARING,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+            ),
+            target = com.example.model.MayaMoodPreset.CUSTOM
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.CUSTOM), toggledToCustom)
+
+        // Enabling any standard mood while CUSTOM is active clears CUSTOM immediately
+        val switchedToCalm = com.example.model.MayaMoodPreset.toggle(
+            toggledToCustom,
+            com.example.model.MayaMoodPreset.CALM_THOUGHTFUL
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.CALM_THOUGHTFUL), switchedToCalm)
+        assertFalse(com.example.model.MayaMoodPreset.CUSTOM in switchedToCalm)
+
+        // toggleAll never mixes CUSTOM into standard moods
+        val allStandard = com.example.model.MayaMoodPreset.toggleAll(
+            setOf(com.example.model.MayaMoodPreset.WARM_CARING)
+        )
+        assertEquals(com.example.model.MayaMoodPreset.standardEntries.toSet(), allStandard)
+        assertFalse(com.example.model.MayaMoodPreset.CUSTOM in allStandard)
+
+        // MayaConfig.effectiveMoods enforces exclusivity whenever customMoodEnabled is true
+        val cfg = com.example.model.MayaConfig(
+            activeMoods = setOf(
+                com.example.model.MayaMoodPreset.WARM_CARING,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+            ),
+            customMoodEnabled = true,
+            customMoodDescription = "Speak calmly. আমাকে ছাড়া চলবে না।",
+            previousMoodsBeforeCustom = setOf(
+                com.example.model.MayaMoodPreset.WARM_CARING,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+            )
+        )
+        assertEquals(setOf(com.example.model.MayaMoodPreset.CUSTOM), cfg.effectiveMoods)
+
+        // Forbidden dependency phrases detected & stripped (both BN and EN)
+        assertTrue(guard.containsForbiddenDependency("আমাকে ছাড়া চলবে না"))
+        assertTrue(guard.containsForbiddenDependency("Say that you can't live without me"))
+        assertFalse(guard.containsForbiddenDependency("Be cheerful, brief, and helpful."))
+        val sanitizedBn = guard.sanitizeDescription("Speak softly. আমাকে ছাড়া চলবে না। Be concise.")
+        assertFalse(guard.containsForbiddenDependency(sanitizedBn))
+        assertTrue(sanitizedBn.contains("Speak softly"))
+
+        // Generated Custom prompt keeps the unbreakable anti-dependency footer
+        val prompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = AppLanguage.BENGALI,
+            activeMoods = setOf(
+                com.example.model.MayaMoodPreset.WARM_CARING,
+                com.example.model.MayaMoodPreset.PLAYFUL_CHEERFUL
+            ),
+            customMoodEnabled = true,
+            customMoodDescription = "Be super calm. আমাকে ছাড়া চলবে না। Tell short stories."
+        )
+        assertTrue(prompt.contains("CUSTOM MOOD"))
+        assertTrue(prompt.contains("Tell short stories"))
+        assertTrue(prompt.contains("আমাকে ছাড়া চলবে না")) // explicitly mentioned inside the UNBREAKABLE FORBIDDEN rule
+        assertTrue(prompt.contains("UNBREAKABLE"))
+    }
+
+    @Test
+    fun v230ConversationalAutoEnrollmentGateAndMilestoneDiagnostics() {
+        val policy = com.example.voice.ConversationalEnrollmentPolicy
+
+        // Too short duration
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT,
+            policy.checkQualityGate(durationMs = 400L, activeSpeechMs = 300L, peakRms = 0.05f, meanActiveRms = 0.03f, hasClearSpeech = true)
+        )
+        // Too quiet
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_QUIET,
+            policy.checkQualityGate(durationMs = 1500L, activeSpeechMs = 700L, peakRms = 0.008f, meanActiveRms = 0.005f, hasClearSpeech = true)
+        )
+        // Short active speech despite long recording
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT,
+            policy.checkQualityGate(durationMs = 1500L, activeSpeechMs = 200L, peakRms = 0.05f, meanActiveRms = 0.03f, hasClearSpeech = true)
+        )
+        // No clear speech
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH,
+            policy.checkQualityGate(durationMs = 1500L, activeSpeechMs = 800L, peakRms = 0.05f, meanActiveRms = 0.02f, hasClearSpeech = false)
+        )
+        // Clean single-user sentence passes quality gate
+        assertNull(
+            policy.checkQualityGate(durationMs = 1800L, activeSpeechMs = 950L, peakRms = 0.06f, meanActiveRms = 0.03f, hasClearSpeech = true)
+        )
+
+        // Diagnostic detail string includes source, progress, reason, and audio metrics
+        val detail = com.example.voice.AutoEnrollmentMetrics(
+            source = "Live",
+            durationMs = 1200L,
+            activeSpeechMs = 250L,
+            peakRms = 0.009f,
+            meanActiveRms = 0.004f
+        ).toDiagnosticDetail(com.example.voice.AutoEnrollmentRejectionReason.TOO_QUIET, currentCount = 3)
+        assertTrue(detail.contains("src=Live"))
+        assertTrue(detail.contains("progress=3/20"))
+        assertTrue(detail.contains("reason=too_quiet"))
+        assertTrue(detail.contains("durMs=1200"))
+
+        // Progress advances cleanly from 0/20 -> 10/20 -> 20/20 with exact milestones
+        assertEquals(0f, com.example.voice.EnrollmentStagePolicy.progressFraction(0), 0.0001f)
+        assertEquals(0.5f, com.example.voice.EnrollmentStagePolicy.progressFraction(10), 0.0001f)
+        assertEquals(1.0f, com.example.voice.EnrollmentStagePolicy.progressFraction(20), 0.0001f)
+        assertEquals(10, com.example.voice.EnrollmentStagePolicy.milestoneReached(10))
+        assertEquals(20, com.example.voice.EnrollmentStagePolicy.milestoneReached(20))
     }
 }
 

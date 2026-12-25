@@ -670,4 +670,25 @@
     <string name="str_speaking_alone_discarded_note">ঠিক আছে — নমুনাটি বাদ দেওয়া হয়েছে।</string>
     <string name="str_yes">হ্যাঁ</string>
     <string name="str_no">না</string>
+    <string name="str_diagnostics_type_info">তথ্য</string>
+    <string name="str_enroll_reject_model_missing">বার বাড়েনি: ভয়েস মডেল পাওয়া যায়নি।</string>
+    <string name="str_enroll_reject_too_quiet">বার বাড়েনি: কণ্ঠের শব্দ খুব কম ছিল।</string>
+    <string name="str_enroll_reject_too_short">বার বাড়েনি: বাক্যটি খুব ছোট ছিল।</string>
+    <string name="str_enroll_reject_no_speech">বার বাড়েনি: পরিষ্কার কথা শনাক্ত হয়নি।</string>
+    <string name="str_enroll_reject_noise">বার বাড়েনি: নয়েজ বা একসাথে একাধিক কণ্ঠ।</string>
+    <string name="str_enroll_reject_other_voice">বার বাড়েনি: অন্যের কণ্ঠ বলে মনে হয়েছে।</string>
+    <string name="str_enroll_reject_error">বার বাড়েনি: ভয়েস যাচাইয়ে সমস্যা হয়েছে।</string>
+    <string name="str_maya_mood_custom">কাস্টম</string>
+    <string name="str_maya_style_custom_desc">শুধু পরীক্ষার জন্য — নিচের কাস্টম আচরণের বর্ণনা অনুযায়ী চলবে।</string>
+    <string name="str_maya_custom_mood_switch_title">শুধু কাস্টম মুড চালু</string>
+    <string name="str_maya_custom_mood_switch_desc">চালু থাকলে অন্য সব মেজাজ বন্ধ থাকবে। বন্ধ করলে আগের মেজাজ ফিরে আসবে।</string>
+    <string name="str_maya_custom_mood_only_active">শুধু কাস্টম মুড চালু — অন্য সব মেজাজ বন্ধ করা হয়েছে।</string>
+    <string name="str_maya_custom_mood_restored">কাস্টম মুড বন্ধ — আগের মেজাজ ফিরে এসেছে।</string>
+    <string name="str_maya_custom_mood_field_label">কাস্টম আচরণের বর্ণনা (শুধু পরীক্ষার জন্য)</string>
+    <string name="str_maya_custom_mood_field_hint">মায়া কীভাবে কথা বলবে ও আচরণ করবে তা লিখুন...</string>
+    <string name="str_maya_custom_mood_save_button">কাস্টম মুড সেভ করুন</string>
+    <string name="str_maya_custom_mood_saved">কাস্টম মুডের বর্ণনা সেভ হয়েছে।</string>
+    <string name="str_maya_custom_mood_boundary_note">বাধ্যতামূলক সীমা: \"আমাকে ছাড়া চলবে না\" ধরনের কথা সবসময় নিষিদ্ধ — কোনো বর্ণনা দিয়েও এটি বদলানো যাবে না।</string>
+    <string name="str_maya_custom_mood_forbidden_blocked">নিষিদ্ধ নির্ভরতা বাক্য (\"আমাকে ছাড়া চলবে না\") বাদ দেওয়া হয়েছে। বাধ্যতামূলক নিরাপত্তা সীমা চালু আছে।</string>
 </resources>
+

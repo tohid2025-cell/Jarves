@@ -670,4 +670,25 @@
     <string name="str_speaking_alone_discarded_note">Okay — sample discarded.</string>
     <string name="str_yes">Yes</string>
     <string name="str_no">No</string>
+    <string name="str_diagnostics_type_info">Info</string>
+    <string name="str_enroll_reject_model_missing">Bar not updated: voice model is missing.</string>
+    <string name="str_enroll_reject_too_quiet">Bar not updated: audio volume was too low.</string>
+    <string name="str_enroll_reject_too_short">Bar not updated: sentence was too short.</string>
+    <string name="str_enroll_reject_no_speech">Bar not updated: no clear speech detected.</string>
+    <string name="str_enroll_reject_noise">Bar not updated: background noise or overlapping voices.</string>
+    <string name="str_enroll_reject_other_voice">Bar not updated: voice did not match your voiceprint.</string>
+    <string name="str_enroll_reject_error">Bar not updated: voice verification failed.</string>
+    <string name="str_maya_mood_custom">Custom</string>
+    <string name="str_maya_style_custom_desc">Testing only — uses only your custom behavior notes below.</string>
+    <string name="str_maya_custom_mood_switch_title">Only Custom mood active</string>
+    <string name="str_maya_custom_mood_switch_desc">Turns off all other moods while ON. Turn OFF to restore your previous moods.</string>
+    <string name="str_maya_custom_mood_only_active">Only Custom mood active — all other moods are turned off.</string>
+    <string name="str_maya_custom_mood_restored">Custom mood OFF — previous moods restored.</string>
+    <string name="str_maya_custom_mood_field_label">Custom behavior description (Testing only)</string>
+    <string name="str_maya_custom_mood_field_hint">Describe how Maya should speak and behave...</string>
+    <string name="str_maya_custom_mood_save_button">Save Custom Mood</string>
+    <string name="str_maya_custom_mood_saved">Custom mood description saved.</string>
+    <string name="str_maya_custom_mood_boundary_note">Mandatory safety boundary: phrases like \"you can\'t live without me\" are always forbidden and cannot be overridden.</string>
+    <string name="str_maya_custom_mood_forbidden_blocked">Blocked forbidden dependency phrase (\"you can\'t live without me\" / \"আমাকে ছাড়া চলবে না\"). Safety boundary stays enforced.</string>
 </resources>
+

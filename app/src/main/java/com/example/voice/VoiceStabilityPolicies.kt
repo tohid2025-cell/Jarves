@@ -200,3 +200,79 @@ object SpeakingAlonePolicy {
         return lastPromptAtMs <= 0L || (nowMs - lastPromptAtMs) >= COOLDOWN_MS
     }
 }
+
+enum class AutoEnrollmentRejectionReason(val code: String) {
+    ALREADY_COMPLETE("already_complete"),
+    SPEAKING_ALONE_OFF("speaking_alone_off"),
+    MODEL_MISSING("model_missing"),
+    TOO_SHORT("too_short"),
+    TOO_QUIET("too_quiet"),
+    NO_CLEAR_SPEECH("no_clear_speech"),
+    MULTI_SPEAKER_NOISE("multi_speaker_noise"),
+    OTHER_VOICE("other_voice"),
+    EMBEDDING_ERROR("embedding_error")
+}
+
+data class AutoEnrollmentMetrics(
+    val source: String = "",
+    val durationMs: Long = 0L,
+    val activeSpeechMs: Long = 0L,
+    val peakRms: Float = 0f,
+    val meanActiveRms: Float = 0f,
+    val similarityScore: Float? = null,
+    val errorDetail: String? = null
+) {
+    fun toDiagnosticDetail(reason: AutoEnrollmentRejectionReason, currentCount: Int): String {
+        val parts = mutableListOf<String>()
+        if (source.isNotBlank()) parts += "src=$source"
+        parts += "progress=$currentCount/${EnrollmentStagePolicy.TOTAL_TARGET}"
+        parts += "reason=${reason.code}"
+        if (durationMs > 0L) parts += "durMs=$durationMs"
+        if (activeSpeechMs > 0L) parts += "activeMs=$activeSpeechMs"
+        if (peakRms > 0f) parts += String.format(Locale.US, "peak=%.4f", peakRms)
+        if (meanActiveRms > 0f) parts += String.format(Locale.US, "mean=%.4f", meanActiveRms)
+        if (similarityScore != null) parts += String.format(Locale.US, "sim=%.3f", similarityScore)
+        if (!errorDetail.isNullOrBlank()) parts += "err=${errorDetail.take(120)}"
+        return parts.joinToString(", ")
+    }
+}
+
+sealed class AutoEnrollmentEvalOutcome {
+    data class Accepted(
+        val embedding: FloatArray,
+        val metrics: AutoEnrollmentMetrics
+    ) : AutoEnrollmentEvalOutcome()
+
+    data class Rejected(
+        val reason: AutoEnrollmentRejectionReason,
+        val metrics: AutoEnrollmentMetrics
+    ) : AutoEnrollmentEvalOutcome()
+}
+
+object ConversationalEnrollmentPolicy {
+    const val MIN_RAW_DURATION_MS: Long = 800L
+    const val MIN_ACTIVE_SPEECH_MS: Long = 450L
+    const val MIN_PEAK_RMS: Float = 0.017f
+    const val MIN_MEAN_ACTIVE_RMS: Float = 0.0115f
+
+    /**
+     * Evaluates signal quality metrics before invoking ONNX embedding extraction.
+     * Returns null when the utterance is clean enough to proceed, or the exact rejection reason.
+     */
+    fun checkQualityGate(
+        durationMs: Long,
+        activeSpeechMs: Long,
+        peakRms: Float,
+        meanActiveRms: Float,
+        hasClearSpeech: Boolean
+    ): AutoEnrollmentRejectionReason? {
+        return when {
+            durationMs < MIN_RAW_DURATION_MS -> AutoEnrollmentRejectionReason.TOO_SHORT
+            peakRms < MIN_PEAK_RMS -> AutoEnrollmentRejectionReason.TOO_QUIET
+            activeSpeechMs < MIN_ACTIVE_SPEECH_MS -> AutoEnrollmentRejectionReason.TOO_SHORT
+            !hasClearSpeech || meanActiveRms < MIN_MEAN_ACTIVE_RMS -> AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH
+            else -> null
+        }
+    }
+}
+

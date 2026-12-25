@@ -187,11 +187,12 @@ class LiveVoiceController(
         }
     }
 
-    fun consumeRecentAudioSamplesSnapshot(): FloatArray? {
+    fun consumeRecentAudioSamplesSnapshot(clearAfterRead: Boolean = false): FloatArray? {
         val snapshotBytes = synchronized(gateLock) {
             if (recentUnverifiedRing.isEmpty()) return null
             val out = ByteArrayOutputStream(recentUnverifiedRing.size * CHUNK_BYTES)
             for (c in recentUnverifiedRing) out.write(c)
+            if (clearAfterRead) recentUnverifiedRing.clear()
             out.toByteArray()
         }
         if (snapshotBytes.size < 8_000) return null
@@ -1194,6 +1195,16 @@ class LiveVoiceController(
                             lastVerifiedEvalScore = eval.score
                             gateState = GateState.VERIFIED_STREAMING
                             quietChunkStreak = 0
+                            if (verifier.shouldCaptureForAutoEnrollment()) {
+                                val framesCopy = pendingTurnFrames.toList()
+                                recentUnverifiedRing.clear()
+                                for (f in framesCopy) {
+                                    recentUnverifiedRing.addLast(f)
+                                    while (recentUnverifiedRing.size > 150) {
+                                        recentUnverifiedRing.removeFirst()
+                                    }
+                                }
+                            }
                             // Voiceprint matched while Jarvis is speaking -> cut playback immediately (~<100ms)
                             if (bargeInEnabled && isModelSpeaking.get()) {
                                 flushAudioPlayback()

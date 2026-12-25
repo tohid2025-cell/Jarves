@@ -215,6 +215,7 @@ data class JarvisUiState(
     val enrollmentVerifiedCount: Int = 0,
     val enrollmentTotalTarget: Int = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
     val enrollmentMilestoneMessage: String? = null,
+    val enrollmentLastFailureReason: String? = null,
     val incompleteSpeechPending: Boolean = false
 ) {
     val activeVoice: JarvisVoice
@@ -411,6 +412,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val pendingUncertainVoicePrompt: Boolean = false,
         val enrollmentVerifiedCount: Int = 0,
         val enrollmentMilestoneMessage: String? = null,
+        val enrollmentLastFailureReason: String? = null,
         val incompleteSpeechPending: Boolean = false
     )
 
@@ -538,6 +540,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             enrollmentVerifiedCount = runtime.enrollmentVerifiedCount,
             enrollmentTotalTarget = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
             enrollmentMilestoneMessage = runtime.enrollmentMilestoneMessage,
+            enrollmentLastFailureReason = runtime.enrollmentLastFailureReason,
             incompleteSpeechPending = runtime.incompleteSpeechPending
         )
     }.stateIn(
@@ -800,6 +803,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
                     liveVoiceController.crowdModeEnabled = prefs.crowdModeEnabled
                     speakerVerifier.speakingAloneLearningEnabled = prefs.speakingAloneEnabled
+                    speakerVerifier.autoEnrollmentIncomplete =
+                        enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
                     speakerVerifier.onUncertainVoiceSample = { embedding, score ->
                         viewModelScope.launch(Dispatchers.Main) {
                             val now = System.currentTimeMillis()
@@ -948,6 +953,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     val capturedSamples = voiceController.getLastCapturedSamples()
                     val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                     recordHeardPhrase(normalized, verifiedInTurn)
+                    if (uiState.value.speakingAloneEnabled &&
+                        !isEnrollmentActive &&
+                        enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                    ) {
+                        tryAutoEnrollFromConversation("VoiceController", capturedSamples)
+                    }
 
                     when (BengaliCommandDictionary.classifyCommand(normalized)) {
                         BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
@@ -1205,6 +1216,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val state = uiState.value
                 val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                 recordHeardPhrase(transcript, verifiedInTurn)
+                if (state.speakingAloneEnabled &&
+                    !isEnrollmentActive &&
+                    enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                ) {
+                    val liveSamples = liveVoiceController.consumeRecentAudioSamplesSnapshot(clearAfterRead = true)
+                    tryAutoEnrollFromConversation("Live", liveSamples)
+                }
                 runtimeState.update { it.copy(partialTranscript = "") }
 
                 val targetPersona = com.example.model.PersonaSwitchMatcher.detectTargetPersona(transcript)
@@ -1905,6 +1923,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
                 mayaMoods = state.mayaConfig.effectiveMoods,
+                mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+                mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled
             )
@@ -2134,6 +2154,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             persona = state.activePersona,
             mayaMood = state.mayaConfig.moodPreset,
             mayaMoods = state.mayaConfig.effectiveMoods,
+            mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+            mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled
         )
@@ -2215,6 +2237,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
                     mayaMoods = state.mayaConfig.effectiveMoods,
+                    mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+                    mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
@@ -2664,6 +2688,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     persona = state.activePersona,
                     mayaMood = state.mayaConfig.moodPreset,
                     mayaMoods = state.mayaConfig.effectiveMoods,
+                    mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+                    mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled
                 )
@@ -3160,6 +3186,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 persona = state.activePersona,
                 mayaMood = state.mayaConfig.moodPreset,
                 mayaMoods = state.mayaConfig.effectiveMoods,
+                mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+                mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled
             )
@@ -3500,6 +3528,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSpeakingAloneEnabled(enabled: Boolean) {
         speakerVerifier.speakingAloneLearningEnabled = enabled
+        speakerVerifier.autoEnrollmentIncomplete =
+            enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
         viewModelScope.launch {
             prefsRepo.setSpeakingAloneEnabled(enabled)
             if (!enabled) {
@@ -3656,19 +3686,93 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             com.example.model.MayaStylePreset.PLAYFUL_CHEERFUL -> R.string.str_maya_mood_playful
             com.example.model.MayaStylePreset.CALM_THOUGHTFUL -> R.string.str_maya_mood_calm
             com.example.model.MayaStylePreset.SUPPORTIVE_HONEST -> R.string.str_maya_mood_supportive
+            com.example.model.MayaStylePreset.CUSTOM -> R.string.str_maya_mood_custom
         }
         val styleLabel = AppStrings.get(currentState.language, labelRes)
         runtimeState.update {
             it.copy(
-                statusBanner = AppStrings.get(
-                    currentState.language,
-                    R.string.str_maya_style_saved_toast,
-                    "$styleLabel • ${style.voice.apiVoiceName}"
-                )
+                statusBanner = if (style == com.example.model.MayaStylePreset.CUSTOM) {
+                    AppStrings.get(currentState.language, R.string.str_maya_custom_mood_only_active)
+                } else {
+                    AppStrings.get(
+                        currentState.language,
+                        R.string.str_maya_style_saved_toast,
+                        "$styleLabel • ${style.voice.apiVoiceName}"
+                    )
+                }
             )
         }
         ActiveFeatureTracker.set("MayaStyle:${style.id}")
         appendDiagnostic("Maya style set to ${style.id} (${style.voice.apiVoiceName})")
+    }
+
+    fun setMayaCustomMoodEnabled(enabled: Boolean) {
+        val currentState = uiState.value
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        val prevStandard = currentState.mayaConfig.activeMoods
+            .filter { it != MayaMoodPreset.CUSTOM }
+            .toSet()
+            .ifEmpty {
+                currentState.mayaConfig.previousMoodsBeforeCustom
+                    .filter { it != MayaMoodPreset.CUSTOM }
+                    .toSet()
+                    .ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+            }
+        viewModelScope.launch {
+            if (enabled) {
+                prefsRepo.setMayaCustomMoodState(enabled = true, previousMoodsToSave = prevStandard)
+            } else {
+                prefsRepo.setMayaCustomMoodState(
+                    enabled = false,
+                    restoredMoods = currentState.mayaConfig.previousMoodsBeforeCustom
+                )
+            }
+        }
+        val banner = AppStrings.get(
+            currentState.language,
+            if (enabled) R.string.str_maya_custom_mood_only_active else R.string.str_maya_custom_mood_restored
+        )
+        runtimeState.update { it.copy(statusBanner = banner) }
+        ActiveFeatureTracker.set(if (enabled) "MayaMoods:custom_only" else "MayaMoods:restored")
+        appendDiagnostic(
+            if (enabled) "Maya Custom mood ON (saved previous: ${MayaMoodPreset.encodeSet(prevStandard)})"
+            else "Maya Custom mood OFF (restored previous: ${MayaMoodPreset.encodeSet(currentState.mayaConfig.previousMoodsBeforeCustom)})"
+        )
+    }
+
+    fun saveMayaCustomMoodDescription(rawDescription: String) {
+        val currentState = uiState.value
+        val hadForbidden = com.example.model.CustomMoodSafetyGuard.containsForbiddenDependency(rawDescription)
+        val sanitized = com.example.model.CustomMoodSafetyGuard.sanitizeDescription(rawDescription)
+        val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+            currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+            )
+        if (wasLive) {
+            liveVoiceController.stopSession(notifyEnded = true)
+        }
+        viewModelScope.launch {
+            prefsRepo.setMayaCustomMoodDescription(sanitized)
+        }
+        val banner = AppStrings.get(
+            currentState.language,
+            if (hadForbidden) {
+                R.string.str_maya_custom_mood_forbidden_blocked
+            } else {
+                R.string.str_maya_custom_mood_saved
+            }
+        )
+        runtimeState.update { it.copy(statusBanner = banner) }
+        appendDiagnostic(
+            if (hadForbidden) "Maya Custom mood description sanitized (forbidden dependency phrase stripped)"
+            else "Maya Custom mood description saved (${sanitized.length} chars)"
+        )
     }
 
     fun showBannerMessage(message: String) {
@@ -3681,6 +3785,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleMayaMood(mood: MayaMoodPreset) {
         val currentState = uiState.value
+        if (mood == MayaMoodPreset.CUSTOM) {
+            setMayaCustomMoodEnabled(!currentState.mayaConfig.customMoodEnabled)
+            return
+        }
+        if (currentState.mayaConfig.customMoodEnabled) {
+            // Switching any standard mood exits exclusive Custom mode cleanly.
+            val wasLive = currentState.activePersona == AssistantPersona.MAYA && (
+                currentState.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                    currentState.voiceState == VoiceSessionState.LIVE_CONNECTING
+                )
+            if (wasLive) {
+                liveVoiceController.stopSession(notifyEnded = true)
+            }
+            val next = setOf(mood)
+            viewModelScope.launch {
+                prefsRepo.setMayaActiveMoods(next)
+            }
+            ActiveFeatureTracker.set("MayaMoods:${MayaMoodPreset.encodeSet(next)}")
+            appendDiagnostic("Maya exited Custom mood -> ${MayaMoodPreset.encodeSet(next)}")
+            return
+        }
         val currentMoods = currentState.mayaConfig.effectiveMoods
         if (mood in currentMoods && currentMoods.size <= 1) {
             runtimeState.update {
@@ -3737,6 +3862,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             com.example.model.MayaStylePreset.PLAYFUL_CHEERFUL -> R.string.str_maya_mood_playful
             com.example.model.MayaStylePreset.CALM_THOUGHTFUL -> R.string.str_maya_mood_calm
             com.example.model.MayaStylePreset.SUPPORTIVE_HONEST -> R.string.str_maya_mood_supportive
+            com.example.model.MayaStylePreset.CUSTOM -> R.string.str_maya_mood_custom
         }
         val styleNameBn = AppStrings.get(AppLanguage.BENGALI, styleLabelRes)
         val sampleText = AppStrings.get(AppLanguage.BENGALI, R.string.str_maya_style_sample_line, styleNameBn)
@@ -4716,17 +4842,113 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun enrollmentRejectionMessage(
+        lang: AppLanguage,
+        reason: com.example.voice.AutoEnrollmentRejectionReason
+    ): String {
+        val res = when (reason) {
+            com.example.voice.AutoEnrollmentRejectionReason.MODEL_MISSING -> R.string.str_enroll_reject_model_missing
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_QUIET -> R.string.str_enroll_reject_too_quiet
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT -> R.string.str_enroll_reject_too_short
+            com.example.voice.AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH -> R.string.str_enroll_reject_no_speech
+            com.example.voice.AutoEnrollmentRejectionReason.MULTI_SPEAKER_NOISE -> R.string.str_enroll_reject_noise
+            com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE -> R.string.str_enroll_reject_other_voice
+            com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR -> R.string.str_enroll_reject_error
+            com.example.voice.AutoEnrollmentRejectionReason.ALREADY_COMPLETE -> R.string.str_enrollment_milestone_20
+            com.example.voice.AutoEnrollmentRejectionReason.SPEAKING_ALONE_OFF -> R.string.str_enroll_reject_no_speech
+        }
+        return AppStrings.get(lang, res)
+    }
+
+    private fun recordEnrollmentRejection(
+        source: String,
+        reason: com.example.voice.AutoEnrollmentRejectionReason,
+        metrics: com.example.voice.AutoEnrollmentMetrics
+    ) {
+        val lang = uiState.value.language
+        val currentCount = enrollmentEmbeddingsList.size
+        val uiMsg = enrollmentRejectionMessage(lang, reason)
+        val diagDetail = metrics.toDiagnosticDetail(reason, currentCount)
+        runtimeState.update { it.copy(enrollmentLastFailureReason = uiMsg) }
+        appendDiagnostic("Enrollment skipped: $diagDetail")
+        com.example.diagnostics.CrashAndAnrMonitor.recordInfoEventAsync(
+            category = "VoiceEnrollment",
+            summary = "Bar unchanged ($currentCount/${com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET}): ${reason.code}",
+            detail = diagDetail
+        )
+    }
+
+    fun tryAutoEnrollFromConversation(source: String, samples: FloatArray?) {
+        if (enrollmentEmbeddingsList.size >= com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET) {
+            speakerVerifier.autoEnrollmentIncomplete = false
+            return
+        }
+        if (samples == null || samples.isEmpty()) {
+            recordEnrollmentRejection(
+                source = source,
+                reason = com.example.voice.AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH,
+                metrics = com.example.voice.AutoEnrollmentMetrics(source = source)
+            )
+            return
+        }
+        val sessionSnapshot = enrollmentEmbeddingsList.toList()
+        viewModelScope.launch(Dispatchers.Default) {
+            val outcome = speakerVerifier.evaluateTurnForAutoEnrollment(
+                source = source,
+                samples = samples,
+                acceptedSessionEmbeddings = sessionSnapshot
+            )
+            withContext(Dispatchers.Main) {
+                if (!uiState.value.speakingAloneEnabled) return@withContext
+                when (outcome) {
+                    is com.example.voice.AutoEnrollmentEvalOutcome.Accepted -> {
+                        val added = submitEnrollmentEmbedding(outcome.embedding)
+                        if (!added) {
+                            recordEnrollmentRejection(
+                                source = source,
+                                reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
+                                metrics = outcome.metrics
+                            )
+                        }
+                    }
+                    is com.example.voice.AutoEnrollmentEvalOutcome.Rejected -> {
+                        if (outcome.reason != com.example.voice.AutoEnrollmentRejectionReason.ALREADY_COMPLETE) {
+                            recordEnrollmentRejection(source, outcome.reason, outcome.metrics)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun submitEnrollmentEmbedding(embedding: FloatArray): Boolean {
         val lang = uiState.value.language
         val eval = com.example.voice.verification.EnrollmentConsistencyGate.evaluatePhrase(
             candidate = embedding,
             acceptedEmbeddings = enrollmentEmbeddingsList
         )
-        if (eval !is com.example.voice.verification.EnrollmentConsistencyResult.Accepted) return false
+        if (eval !is com.example.voice.verification.EnrollmentConsistencyResult.Accepted) {
+            val reason = when (eval) {
+                is com.example.voice.verification.EnrollmentConsistencyResult.RejectedOtherVoice ->
+                    com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE
+                com.example.voice.verification.EnrollmentConsistencyResult.RejectedInvalidEmbedding ->
+                    com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR
+                else -> com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR
+            }
+            val sim = (eval as? com.example.voice.verification.EnrollmentConsistencyResult.RejectedOtherVoice)?.similarityToSession
+            recordEnrollmentRejection(
+                source = "Enrollment",
+                reason = reason,
+                metrics = com.example.voice.AutoEnrollmentMetrics(source = "Enrollment", similarityScore = sim)
+            )
+            return false
+        }
         enrollmentEmbeddingsList.add(embedding)
         val count = enrollmentEmbeddingsList.size.coerceAtMost(
             com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
         )
+        speakerVerifier.autoEnrollmentIncomplete =
+            count < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
         val milestone = com.example.voice.EnrollmentStagePolicy.milestoneReached(count)
         val milestoneMsg = when (milestone) {
             com.example.voice.EnrollmentStagePolicy.STAGE_ONE_TARGET -> {
@@ -4743,6 +4965,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 enrollmentVerifiedCount = count,
                 enrollmentMilestoneMessage = milestoneMsg,
+                enrollmentLastFailureReason = null,
                 statusBanner = milestoneMsg ?: it.statusBanner
             )
         }
@@ -4751,10 +4974,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetEnrollmentSession() {
         enrollmentEmbeddingsList.clear()
+        speakerVerifier.autoEnrollmentIncomplete = true
         runtimeState.update {
             it.copy(
                 enrollmentVerifiedCount = 0,
-                enrollmentMilestoneMessage = null
+                enrollmentMilestoneMessage = null,
+                enrollmentLastFailureReason = null
             )
         }
     }

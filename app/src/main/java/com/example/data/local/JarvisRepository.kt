@@ -278,6 +278,8 @@ class JarvisRepository(private val dao: JarvisDao) {
         persona: AssistantPersona = AssistantPersona.JARVIS,
         mayaMood: MayaMoodPreset = MayaMoodPreset.DEFAULT,
         mayaMoods: Set<MayaMoodPreset> = setOf(mayaMood),
+        mayaCustomMoodEnabled: Boolean = false,
+        mayaCustomMoodDescription: String = "",
         recurringRequests: List<RecurringRequestItem> = emptyList(),
         sharedMemoryEnabled: Boolean = true
     ): String {
@@ -306,7 +308,9 @@ class JarvisRepository(private val dao: JarvisDao) {
             builder.appendLine(
                 PersonaPromptBuilder.buildMayaInstructions(
                     language = language,
-                    activeMoods = mayaMoods.ifEmpty { setOf(mayaMood) }
+                    activeMoods = mayaMoods.ifEmpty { setOf(mayaMood) },
+                    customMoodEnabled = mayaCustomMoodEnabled,
+                    customMoodDescription = mayaCustomMoodDescription
                 )
             )
         } else {

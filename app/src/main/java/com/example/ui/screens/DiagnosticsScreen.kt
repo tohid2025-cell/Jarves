@@ -288,8 +288,8 @@ fun DiagnosticsScreen(
                     }
                 }
             } else {
-                // Last Crash / ANR Card
-                val latest = events.firstOrNull()
+                // Last Crash / ANR Card (never treat INFO logs as crashes/ANRs)
+                val latest = events.firstOrNull { it.type != DiagnosticEventType.INFO }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.Transparent,
@@ -298,6 +298,7 @@ fun DiagnosticsScreen(
                         when (latest?.type) {
                             DiagnosticEventType.CRASH -> RoseAlert.copy(alpha = 0.65f)
                             DiagnosticEventType.ANR -> AmberWarn.copy(alpha = 0.65f)
+                            DiagnosticEventType.INFO -> CyanPulse.copy(alpha = 0.55f)
                             null -> EmeraldOk.copy(alpha = 0.45f)
                         }
                     ),
@@ -326,13 +327,17 @@ fun DiagnosticsScreen(
                                 color = TextSecondary
                             )
                         } else {
-                            val badgeColor = if (latest.type == DiagnosticEventType.ANR) AmberWarn else RoseAlert
+                            val badgeColor = when (latest.type) {
+                                DiagnosticEventType.ANR -> AmberWarn
+                                DiagnosticEventType.INFO -> CyanPulse
+                                DiagnosticEventType.CRASH -> RoseAlert
+                            }
                             val badgeLabel = AppStrings.get(
                                 lang,
-                                if (latest.type == DiagnosticEventType.ANR) {
-                                    R.string.str_diagnostics_type_anr
-                                } else {
-                                    R.string.str_diagnostics_type_crash
+                                when (latest.type) {
+                                    DiagnosticEventType.ANR -> R.string.str_diagnostics_type_anr
+                                    DiagnosticEventType.INFO -> R.string.str_diagnostics_type_info
+                                    DiagnosticEventType.CRASH -> R.string.str_diagnostics_type_crash
                                 }
                             )
                             Row(

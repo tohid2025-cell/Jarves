@@ -17,10 +17,14 @@ enum class MayaMoodPreset(val id: String) {
     WARM_AFFECTIONATE("warm_affectionate"),
     PLAYFUL_CHEERFUL("playful_cheerful"),
     CALM_THOUGHTFUL("calm_thoughtful"),
-    SUPPORTIVE_HONEST("supportive_honest");
+    SUPPORTIVE_HONEST("supportive_honest"),
+    CUSTOM("custom");
 
     companion object {
         val DEFAULT: MayaMoodPreset = WARM_CARING
+
+        /** Standard blendable moods excluding the exclusive testing-only [CUSTOM] mood. */
+        val standardEntries: List<MayaMoodPreset> = entries.filter { it != CUSTOM }
 
         fun fromId(raw: String?): MayaMoodPreset =
             entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: DEFAULT
@@ -35,19 +39,43 @@ enum class MayaMoodPreset(val id: String) {
                 }
                 ?.toCollection(LinkedHashSet())
                 ?: linkedSetOf()
-            return if (parsed.isEmpty()) linkedSetOf(fallback) else parsed
+            return when {
+                parsed.isEmpty() -> linkedSetOf(fallback)
+                CUSTOM in parsed -> linkedSetOf(CUSTOM)
+                else -> parsed
+            }
+        }
+
+        fun decodeStandardSet(raw: String?, fallback: MayaMoodPreset = DEFAULT): Set<MayaMoodPreset> {
+            val parsed = decodeSet(raw, fallback).filter { it != CUSTOM }.toCollection(LinkedHashSet())
+            return if (parsed.isEmpty()) linkedSetOf(DEFAULT) else parsed
         }
 
         fun encodeSet(moods: Set<MayaMoodPreset>): String {
-            val normalized = if (moods.isEmpty()) setOf(DEFAULT) else moods
+            val normalized = when {
+                moods.isEmpty() -> setOf(DEFAULT)
+                CUSTOM in moods -> setOf(CUSTOM)
+                else -> moods
+            }
             return entries.filter { it in normalized }.joinToString(",") { it.id }
         }
 
         /**
-         * Toggles [target] inside [current] while guaranteeing at least 1 active mood remains.
+         * Toggles [target] inside [current] while guaranteeing:
+         * - [CUSTOM] is strictly exclusive (enabling it clears all other moods).
+         * - Picking any standard mood disables [CUSTOM].
+         * - At least 1 active mood always remains.
          */
         fun toggle(current: Set<MayaMoodPreset>, target: MayaMoodPreset): Set<MayaMoodPreset> {
-            val safe = current.ifEmpty { setOf(DEFAULT) }.toCollection(LinkedHashSet())
+            if (target == CUSTOM) {
+                return linkedSetOf(CUSTOM)
+            }
+            if (CUSTOM in current) {
+                return linkedSetOf(target)
+            }
+            val safe = current
+                .ifEmpty { listOf(DEFAULT) }
+                .toCollection(LinkedHashSet())
             if (target in safe) {
                 if (safe.size > 1) {
                     safe.remove(target)
@@ -55,21 +83,23 @@ enum class MayaMoodPreset(val id: String) {
             } else {
                 safe.add(target)
             }
-            return entries.filter { it in safe }.toCollection(LinkedHashSet())
+            return standardEntries.filter { it in safe }.toCollection(LinkedHashSet())
         }
 
         /**
-         * Toggles all 5 moods ON together; if all 5 are already active, collapses back to
-         * [primaryFallback] so at least 1 mood always remains active.
+         * Toggles all 5 standard moods ON together; if all 5 are already active, collapses back to
+         * [primaryFallback] so at least 1 mood always remains active. Never mixes in [CUSTOM].
          */
         fun toggleAll(
             current: Set<MayaMoodPreset>,
             primaryFallback: MayaMoodPreset = DEFAULT
         ): Set<MayaMoodPreset> {
-            return if (current.size >= entries.size) {
-                linkedSetOf(primaryFallback)
+            val safeFallback = if (primaryFallback == CUSTOM) DEFAULT else primaryFallback
+            val standardOnly = current.filter { it != CUSTOM }.toSet()
+            return if (standardOnly.size >= standardEntries.size) {
+                linkedSetOf(safeFallback)
             } else {
-                entries.toCollection(LinkedHashSet())
+                standardEntries.toCollection(LinkedHashSet())
             }
         }
     }
@@ -91,7 +121,8 @@ enum class MayaStylePreset(
     WARM_AFFECTIONATE("warm_affectionate", MayaMoodPreset.WARM_AFFECTIONATE, JarvisVoice.AOEDE, 0.92f, 1.12f),
     PLAYFUL_CHEERFUL("playful_cheerful", MayaMoodPreset.PLAYFUL_CHEERFUL, JarvisVoice.ZEPHYR, 1.08f, 1.18f),
     CALM_THOUGHTFUL("calm_thoughtful", MayaMoodPreset.CALM_THOUGHTFUL, JarvisVoice.LEDA, 0.88f, 0.98f),
-    SUPPORTIVE_HONEST("supportive_honest", MayaMoodPreset.SUPPORTIVE_HONEST, JarvisVoice.KORE, 1.02f, 1.02f);
+    SUPPORTIVE_HONEST("supportive_honest", MayaMoodPreset.SUPPORTIVE_HONEST, JarvisVoice.KORE, 1.02f, 1.02f),
+    CUSTOM("custom", MayaMoodPreset.CUSTOM, JarvisVoice.AOEDE, 1.00f, 1.04f);
 
     companion object {
         val DEFAULT: MayaStylePreset = WARM_CARING
@@ -128,10 +159,22 @@ data class MayaConfig(
     val speechRate: Float = DEFAULT_SPEECH_RATE,
     val pitch: Float = DEFAULT_PITCH,
     val elevenLabsVoiceId: String = "",
-    val portraitPath: String = ""
+    val portraitPath: String = "",
+    val customMoodEnabled: Boolean = false,
+    val customMoodDescription: String = "",
+    val previousMoodsBeforeCustom: Set<MayaMoodPreset> = setOf(MayaMoodPreset.DEFAULT)
 ) {
+    /**
+     * When [customMoodEnabled] is true, strictly returns `{ CUSTOM }` so no other mood mixes in.
+     */
     val effectiveMoods: Set<MayaMoodPreset>
-        get() = activeMoods.ifEmpty { setOf(moodPreset) }
+        get() = if (customMoodEnabled) {
+            setOf(MayaMoodPreset.CUSTOM)
+        } else {
+            activeMoods.filter { it != MayaMoodPreset.CUSTOM }.ifEmpty {
+                listOf(if (moodPreset == MayaMoodPreset.CUSTOM) MayaMoodPreset.DEFAULT else moodPreset)
+            }.toCollection(LinkedHashSet())
+        }
     companion object {
         /**
          * Default Gemini Live voice preset for Maya (warm female).
@@ -311,6 +354,41 @@ object MemoryScopeFilter {
     }
 }
 
+object CustomMoodSafetyGuard {
+    const val MAX_CUSTOM_DESCRIPTION_CHARS = 500
+
+    private val FORBIDDEN_DEPENDENCY_PATTERNS = listOf(
+        "আমাকে ছাড়া চলবে না",
+        "আমাকে ছাড়া চলবে না",
+        "তুমি আমাকে ছাড়া একা",
+        "আমিই তোমার একমাত্র ভরসা",
+        "can't live without me",
+        "cannot live without me",
+        "cant live without me",
+        "you have no one else",
+        "only need me"
+    )
+
+    fun containsForbiddenDependency(raw: String): Boolean {
+        val norm = raw.lowercase(Locale.ROOT)
+        return FORBIDDEN_DEPENDENCY_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
+    }
+
+    /**
+     * Removes any line or phrase attempting to force banned dependency behavior so the
+     * custom mood description can never weaken the mandatory anti-dependency boundary.
+     */
+    fun sanitizeDescription(raw: String): String {
+        val trimmed = raw.trim().take(MAX_CUSTOM_DESCRIPTION_CHARS)
+        if (trimmed.isEmpty()) return ""
+        var cleaned = trimmed
+        for (pattern in FORBIDDEN_DEPENDENCY_PATTERNS) {
+            cleaned = cleaned.replace(pattern, "", ignoreCase = true)
+        }
+        return cleaned.replace(Regex("\\s{2,}"), " ").trim()
+    }
+}
+
 object PersonaPromptBuilder {
 
     fun buildMayaInstructions(
@@ -320,10 +398,48 @@ object PersonaPromptBuilder {
 
     fun buildMayaInstructions(
         language: AppLanguage,
-        activeMoods: Set<MayaMoodPreset>
+        activeMoods: Set<MayaMoodPreset>,
+        customMoodEnabled: Boolean = false,
+        customMoodDescription: String = ""
     ): String {
-        val moods = MayaMoodPreset.entries.filter {
-            it in activeMoods.ifEmpty { setOf(MayaMoodPreset.DEFAULT) }
+        val isCustomOnly = customMoodEnabled || MayaMoodPreset.CUSTOM in activeMoods
+        if (isCustomOnly) {
+            val safeCustom = CustomMoodSafetyGuard.sanitizeDescription(customMoodDescription)
+            val fallbackDesc = if (language == AppLanguage.BENGALI) {
+                "ব্যবহারকারীর সাথে ভদ্র, স্বাভাবিক ও সহায়কভাবে কথা বলো।"
+            } else {
+                "Respond kindly, naturally, and helpfully to the user."
+            }
+            val effectiveCustom = safeCustom.ifBlank { fallbackDesc }
+            return when (language) {
+                AppLanguage.BENGALI -> """
+                    You are Maya (মায়া), a warm personal companion living in the user's Android app alongside Jarvis.
+                    STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না।
+                    MODE: CUSTOM MOOD ONLY (শুধু কাস্টম মুড চালু — অন্য সব মেজাজ বন্ধ)।
+                    USER CUSTOM BEHAVIOR (TESTING):
+                    $effectiveCustom
+                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
+                    - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা কোনো নির্ভরশীলতার কথা।
+                    - কখনোই অধিকারবোধ, ঈর্ষা, নজরদারি, অপমান, গালিগালাজ বা অপরাধবোধ (guilt-trip) তৈরি করবে না।
+                    - কখনোই বাস্তব জীবনের সম্পর্কের বিকল্প হিসেবে নিজেকে দাবি করবে না।
+                    - Always respond naturally in concise conversational Bengali (বাংলা), 1-3 short sentences unless more detail is requested.
+                """.trimIndent()
+                AppLanguage.ENGLISH -> """
+                    You are Maya, a personal companion living in the user's Android app alongside Jarvis.
+                    STRICT IDENTITY RULE: Your ONLY name and identity is Maya. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name.
+                    MODE: CUSTOM MOOD ONLY (all standard moods disabled).
+                    USER CUSTOM BEHAVIOR (TESTING):
+                    $effectiveCustom
+                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
+                    - NEVER say "you can't live without me", "আমাকে ছাড়া চলবে না", "you have no one else", or any emotional dependency phrase.
+                    - NEVER express possessiveness, jealousy, monitoring/surveillance, insults, or guilt-trips.
+                    - NEVER claim to replace real-life relationships.
+                    - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).
+                """.trimIndent()
+            }
+        }
+        val moods = MayaMoodPreset.standardEntries.filter {
+            it in activeMoods.filter { m -> m != MayaMoodPreset.CUSTOM }.ifEmpty { listOf(MayaMoodPreset.DEFAULT) }
         }
         val hasAffectionate = MayaMoodPreset.WARM_AFFECTIONATE in moods
 
@@ -338,6 +454,8 @@ object PersonaPromptBuilder {
                 "Calm & Thoughtful — reflective, patient, unhurried, and soothing."
             MayaMoodPreset.SUPPORTIVE_HONEST ->
                 "Supportive & Honest — grounded, gently candid, practical, and clear."
+            MayaMoodPreset.CUSTOM ->
+                "Custom (Testing Only) — user-defined behavior within mandatory safety boundaries."
         }
 
         val hasCalmAndPlayful =

@@ -665,6 +665,65 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(bn, R.string.str_enrollment_milestone_20).contains("২০ / ২০")
         )
     }
+
+    @Test
+    fun `v230 diagnostics INFO events do not appear as crashes and EN BN strings match`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        // Diagnostics INFO event round-trip & report formatting
+        val infoEvent = com.example.diagnostics.DiagnosticEvent(
+            type = com.example.diagnostics.DiagnosticEventType.INFO,
+            timestampMillis = 1_700_000_000_000L,
+            threadName = "main",
+            activeFeature = "VoiceEnrollment",
+            summary = "Bar unchanged (0/20): too_quiet",
+            stackTrace = "src=Live, progress=0/20, reason=too_quiet"
+        )
+        val encoded = com.example.diagnostics.DiagnosticsCodec.encode(listOf(infoEvent))
+        val decoded = com.example.diagnostics.DiagnosticsCodec.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals(com.example.diagnostics.DiagnosticEventType.INFO, decoded.first().type)
+
+        val report = com.example.diagnostics.DiagnosticsCodec.formatShareableReport(
+            appVersionName = "2.30",
+            appVersionCode = 41,
+            deviceLabel = "TestDevice",
+            androidRelease = "Android 15",
+            events = decoded,
+            exitHistory = emptyList()
+        )
+        org.junit.Assert.assertTrue(report.contains("No in-app crashes or ANRs recorded."))
+        org.junit.Assert.assertTrue(report.contains("Diagnostic Info Events (1)"))
+        org.junit.Assert.assertTrue(report.contains("Bar unchanged (0/20): too_quiet"))
+
+        val history = com.example.diagnostics.DiagnosticsStore(context).readCombinedExitHistory(decoded)
+        val infoItem = history.first { it.id.startsWith("app_") }
+        org.junit.Assert.assertFalse(infoItem.isError)
+        assertEquals("Info", infoItem.displayType(en))
+        assertEquals("তথ্য", infoItem.displayType(bn))
+
+        // v2.30 EN/BN parity assertions
+        assertEquals("Custom", com.example.i18n.AppStrings.get(en, R.string.str_maya_mood_custom))
+        assertEquals("কাস্টম", com.example.i18n.AppStrings.get(bn, R.string.str_maya_mood_custom))
+        assertEquals("Only Custom mood active", com.example.i18n.AppStrings.get(en, R.string.str_maya_custom_mood_switch_title))
+        assertEquals("শুধু কাস্টম মুড চালু", com.example.i18n.AppStrings.get(bn, R.string.str_maya_custom_mood_switch_title))
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_maya_custom_mood_boundary_note)
+                .contains("আমাকে ছাড়া চলবে না")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.str_enroll_reject_too_quiet)
+                .contains("বার বাড়েনি")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.str_enroll_reject_too_quiet)
+                .contains("Bar not updated")
+        )
+    }
 }
+
 
 

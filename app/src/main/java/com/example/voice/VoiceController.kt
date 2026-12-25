@@ -488,9 +488,11 @@ class VoiceController(
         cancelReadyWatchdog()
         val seq = captureSeq.incrementAndGet()
         stopVerifiedCaptureOnly()
+        lastCapturedSamples = null
         postMain { destroyRecognizer() }
 
         val shouldVerify = speakerVerifier?.shouldGateSpeech() == true
+        val shouldAutoEnrollCapture = !shouldVerify && speakerVerifier?.shouldCaptureForAutoEnrollment() == true
         val svState = speakerVerifier?.state?.value
         if (svState != null && svState.enabled && !svState.isModelPresent) {
             postMain {
@@ -499,8 +501,8 @@ class VoiceController(
             return
         }
 
-        if (shouldVerify) {
-            // Single-mic capture FIRST -> verify speaker on-device -> forward ONLY verified audio.
+        if (shouldVerify || shouldAutoEnrollCapture) {
+            // Single-mic capture FIRST -> verify speaker if locked, or keep samples for 0/20 auto-enrollment.
             verifyExecutor.execute {
                 if (captureSeq.get() != seq) return@execute
                 MicOwnershipManager.acquireExclusive(MIC_OWNER_ID, settleDelayMs = 95L)
