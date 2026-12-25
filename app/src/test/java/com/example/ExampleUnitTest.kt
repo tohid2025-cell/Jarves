@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v233VersionManifestMatchesBuildConfig() {
-        assertEquals(44, BuildConfig.VERSION_CODE)
-        assertEquals("2.33", BuildConfig.VERSION_NAME)
+    fun v234VersionManifestMatchesBuildConfig() {
+        assertEquals(45, BuildConfig.VERSION_CODE)
+        assertEquals("2.34", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(44, parsed!!.versionCode)
-        assertEquals("2.33", parsed.versionName)
+        assertEquals(45, parsed!!.versionCode)
+        assertEquals("2.34", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.33"))
-        assertTrue(parsed.changelogBn.contains("v2.33"))
+        assertTrue(parsed.changelogEn.contains("v2.34"))
+        assertTrue(parsed.changelogBn.contains("v2.34"))
     }
 
     @Test
@@ -1936,11 +1936,11 @@ class ExampleUnitTest {
         assertEquals(com.example.music.MusicVoiceCommand.Stop, com.example.music.MusicVoiceCommandParser.parse("গান বন্ধ করো"))
         assertEquals(com.example.music.MusicVoiceCommand.Next, com.example.music.MusicVoiceCommandParser.parse("পরের গান"))
         assertEquals(
-            com.example.music.MusicVoiceCommand.SearchWeb("lofi beats"),
+            com.example.music.MusicVoiceCommand.BlockedWebAction("lofi beats"),
             com.example.music.MusicVoiceCommandParser.parse("search in music webpage for lofi beats")
         )
         assertEquals(
-            com.example.music.MusicVoiceCommand.SearchWeb("রবীন্দ্র সংগীত"),
+            com.example.music.MusicVoiceCommand.BlockedWebAction("রবীন্দ্র সংগীত"),
             com.example.music.MusicVoiceCommandParser.parse("ওয়েবপেজে রবীন্দ্র সংগীত সার্চ করো")
         )
 
@@ -2246,6 +2246,79 @@ class ExampleUnitTest {
         assertTrue(promptEn.contains("Forbidden: রাগ করে কথা বলো"))
         assertTrue(promptEn.contains("possessiveness", ignoreCase = true))
         assertTrue(promptEn.contains("jealousy", ignoreCase = true))
+    }
+
+    @Test
+    fun v234PlaylistDetectionPauseVsStopBlockedActionsAndResetLogs() {
+        val policy = com.example.music.MusicUrlPolicy
+
+        // YouTube playlist URL detection across all 4 supported hosts
+        assertTrue(policy.isYouTubePlaylistUrl("https://www.youtube.com/playlist?list=PL12345"))
+        assertTrue(policy.isYouTubePlaylistUrl("https://m.youtube.com/watch?v=abc&list=PL67890"))
+        assertTrue(policy.isYouTubePlaylistUrl("https://music.youtube.com/playlist?list=RDCLAK"))
+        assertTrue(policy.isYouTubePlaylistUrl("https://youtu.be/abc123?list=PL999"))
+        assertFalse(policy.isYouTubePlaylistUrl("https://www.youtube.com/watch?v=abc123"))
+        assertFalse(policy.isYouTubePlaylistUrl("https://example.com/playlist?list=PL123"))
+        assertFalse(policy.isYouTubePlaylistUrl("javascript:alert(1)"))
+
+        assertEquals("music.youtube.com", policy.extractSafeHost("https://music.youtube.com/playlist?list=PL1"))
+        assertEquals("youtube.com", policy.extractSafeHost("https://www.youtube.com/playlist?list=PL1"))
+
+        val playlistLink = com.example.music.MusicWebLink(
+            id = "pl1",
+            label = "Roadtrip",
+            url = "https://m.youtube.com/playlist?list=PLROAD"
+        )
+        assertTrue(playlistLink.isYouTubePlaylist)
+
+        // "থামাও" family = Pause (keeps page open for resume); "বন্ধ করো" family = Stop/Close
+        val parser = com.example.music.MusicVoiceCommandParser
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, parser.parse("থামাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, parser.parse("গান থামাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, parser.parse("মিউজিক থামাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Resume, parser.parse("আবার চালাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Next, parser.parse("পরেরটা দাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Stop, parser.parse("বন্ধ করো"))
+        assertEquals(com.example.music.MusicVoiceCommand.Stop, parser.parse("গান বন্ধ করো"))
+        assertEquals(com.example.music.MusicVoiceCommand.Stop, parser.parse("stop music"))
+
+        // Webpage search / list reading / auto-click ALWAYS blocked
+        assertTrue(parser.parse("search playlist for rain") is com.example.music.MusicVoiceCommand.BlockedWebAction)
+        assertTrue(parser.parse("read playlist") is com.example.music.MusicVoiceCommand.BlockedWebAction)
+        assertTrue(parser.parse("auto click song 1") is com.example.music.MusicVoiceCommand.BlockedWebAction)
+        assertTrue(parser.parse("প্লেলিস্ট পড়ো") is com.example.music.MusicVoiceCommand.BlockedWebAction)
+        assertTrue(parser.parse("প্লেলিস্টে লালন ক্লিক করো") is com.example.music.MusicVoiceCommand.BlockedWebAction)
+
+        // Reset state & diagnostic details on PAGE_CLOSED / APP_BACKGROUNDED / PAGE_RELOADED
+        val sm = com.example.music.MusicPlaybackStateMachine()
+        sm.onPageOpened()
+        assertFalse(sm.controlReady)
+        sm.onUserManualPlay()
+        assertTrue(sm.controlReady)
+
+        assertFalse(sm.onControlReset(com.example.music.MusicControlResetReason.PAGE_RELOADED))
+        assertFalse(sm.controlReady)
+        assertEquals(com.example.music.MusicControlResetReason.PAGE_RELOADED, sm.lastResetReason)
+
+        sm.onUserManualPlay()
+        assertFalse(sm.onControlReset(com.example.music.MusicControlResetReason.APP_BACKGROUNDED))
+        assertFalse(sm.controlReady)
+        assertEquals(com.example.music.MusicControlResetReason.APP_BACKGROUNDED, sm.lastResetReason)
+
+        val closeDetail = com.example.music.MusicControlResetReason.PAGE_CLOSED
+            .toDiagnosticDetail("m.youtube.com", "My Playlist")
+        assertTrue(closeDetail.contains("reason=PAGE_CLOSED"))
+        assertTrue(closeDetail.contains("host=m.youtube.com"))
+        assertTrue(closeDetail.contains("title=My Playlist"))
+
+        val reloadDetail = com.example.music.MusicControlResetReason.PAGE_RELOADED
+            .toDiagnosticDetail("music.youtube.com", "Chill Mix")
+        assertTrue(reloadDetail.contains("reason=PAGE_RELOADED"))
+        assertTrue(reloadDetail.contains("host=music.youtube.com"))
+        assertTrue(reloadDetail.contains("title=Chill Mix"))
+
+        val unavailable = com.example.music.MusicTransportResult.UnavailableNoSession("no_active_mediasession")
+        assertEquals("no_active_mediasession", unavailable.reasonCode)
     }
 }
 

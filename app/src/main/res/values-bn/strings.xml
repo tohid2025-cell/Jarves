@@ -804,6 +804,15 @@
     <string name="str_maya_boundary_preview_clean">অনুমোদিত — কোনো স্থায়ী সীমা বা চালু কাস্টম নিয়মের সাথে মেলেনি।</string>
     <string name="str_maya_boundary_preview_blocked_fmt">আটকানো হয়েছে: %1$s</string>
     <string name="str_maya_boundary_preview_result_fmt">পরিশোধিত ফল: %1$s</string>
+
+    <!-- v2.34 Zero-Injection YouTube Playlist & MediaSession Control -->
+    <string name="music_playlist_badge">Playlist</string>
+    <string name="music_pick_song_and_play_badge">গান বাছুন ও প্লে দিন</string>
+    <string name="music_tap_play_again_badge">আবার প্লে বাটনে ট্যাপ দিন</string>
+    <string name="music_manual_mediasession_badge">ম্যানুয়াল • MediaSession</string>
+    <string name="music_mediasession_unavailable_msg">এই প্লেয়ার নিয়ন্ত্রণ করা যাচ্ছে না, নোটিফিকেশন অ্যাক্সেস চালু করুন</string>
+    <string name="music_web_action_blocked_msg">নীতিগত কারণে ওয়েবপেজে সার্চ, প্লেলিস্ট পড়া এবং অটো-ক্লিক বন্ধ আছে। অনুগ্রহ করে নিজে গান বাছুন।</string>
+    <string name="music_mute_ads_zero_dom_note">জিরো-DOM নীতির কারণে বন্ধ: ওয়েবপেজে কোনো JS ইনজেকশন বা DOM পড়া হয় না।</string>
 </resources>
 
 

@@ -60,6 +60,8 @@ import com.example.music.LocalAudioTrack
 import com.example.music.MusicUrlPolicy
 import com.example.music.MusicWebLink
 import com.example.ui.JarvisUiState
+import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.JarvisGlass
 import com.example.ui.theme.SurfaceCard
@@ -403,9 +405,16 @@ fun SettingsMusicPage(
                     Switch(
                         checked = uiState.musicMuteMicDuringAds,
                         onCheckedChange = onMuteMicDuringAdsChange,
+                        enabled = false,
                         modifier = Modifier.testTag("music_mute_ads_toggle")
                     )
                 }
+                Text(
+                    text = stringResource(R.string.music_mute_ads_zero_dom_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberWarn,
+                    modifier = Modifier.testTag("music_mute_ads_zero_dom_note")
+                )
             }
         }
 
@@ -468,13 +477,34 @@ fun SettingsMusicPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = link.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = link.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (link.isYouTubePlaylist) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = CyanPulse.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.6f)),
+                                        modifier = Modifier.testTag("music_url_playlist_badge_${link.id}")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.music_playlist_badge),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyanPulse,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = link.url,
                                 style = MaterialTheme.typography.labelSmall,

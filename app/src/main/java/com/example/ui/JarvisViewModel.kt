@@ -234,7 +234,8 @@ data class JarvisUiState(
     val miniWebPauseCountdownSec: Int = 0,
     val isAdDetectedInWeb: Boolean = false,
     val isMicMutedForAd: Boolean = false,
-    val pendingMiniWebCommand: com.example.music.MiniWebCommand? = null
+    val miniWebControlReady: Boolean = false,
+    val miniWebResetReason: com.example.music.MusicControlResetReason? = null
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -457,7 +458,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val miniWebPauseCountdownSec: Int = 0,
         val isAdDetectedInWeb: Boolean = false,
         val isMicMutedForAd: Boolean = false,
-        val pendingMiniWebCommand: com.example.music.MiniWebCommand? = null
+        val miniWebControlReady: Boolean = false,
+        val miniWebResetReason: com.example.music.MusicControlResetReason? = null
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -602,7 +604,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             miniWebPauseCountdownSec = runtime.miniWebPauseCountdownSec,
             isAdDetectedInWeb = runtime.isAdDetectedInWeb,
             isMicMutedForAd = runtime.isMicMutedForAd,
-            pendingMiniWebCommand = runtime.pendingMiniWebCommand
+            miniWebControlReady = runtime.miniWebControlReady,
+            miniWebResetReason = runtime.miniWebResetReason
         )
     }.stateIn(
         scope = viewModelScope,
@@ -5733,7 +5736,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun openMusicWebLink(link: com.example.music.MusicWebLink) {
         localMusicRepo.stop()
         miniWebPauseTimerJob?.cancel()
-        musicStateMachine.onUserManualPlay()
+        musicStateMachine.onPageOpened()
         runtimeState.update {
             it.copy(
                 isLocalMusicPlaying = false,
@@ -5742,14 +5745,36 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 activeMiniWebTitle = link.label,
                 isMiniWebPausedTemp = false,
                 miniWebPauseCountdownSec = 0,
-                isAdDetectedInWeb = false
+                isAdDetectedInWeb = false,
+                miniWebControlReady = false,
+                miniWebResetReason = null
             )
         }
     }
 
-    fun closeMiniWebOverlay() {
+    private fun logMiniWebReset(
+        reason: com.example.music.MusicControlResetReason,
+        pageUrl: String?,
+        pageTitle: String?
+    ) {
+        val host = com.example.music.MusicUrlPolicy.extractSafeHost(pageUrl)
+        val safeTitle = pageTitle?.trim().orEmpty().ifBlank { "untitled" }
+        val detail = reason.toDiagnosticDetail(host = host, title = safeTitle)
+        com.example.diagnostics.CrashAndAnrMonitor.recordInfoEventAsync(
+            category = "MusicWebControl",
+            summary = "Music control reset: ${reason.code}",
+            detail = detail
+        )
+    }
+
+    fun onMiniWebPageClosed(currentUrl: String? = null, pageTitle: String? = null) {
+        val url = currentUrl ?: runtimeState.value.activeMiniWebUrl
+        val title = pageTitle ?: runtimeState.value.activeMiniWebTitle
+        if (url != null) {
+            logMiniWebReset(com.example.music.MusicControlResetReason.PAGE_CLOSED, url, title)
+        }
         miniWebPauseTimerJob?.cancel()
-        val mutedAfter = musicStateMachine.onWebPageClosed()
+        val mutedAfter = musicStateMachine.onControlReset(com.example.music.MusicControlResetReason.PAGE_CLOSED)
         runtimeState.update {
             it.copy(
                 activeMiniWebUrl = null,
@@ -5758,29 +5783,161 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 miniWebPauseCountdownSec = 0,
                 isAdDetectedInWeb = false,
                 isMicMutedForAd = mutedAfter,
-                pendingMiniWebCommand = null
+                miniWebControlReady = false,
+                miniWebResetReason = com.example.music.MusicControlResetReason.PAGE_CLOSED
             )
+        }
+    }
+
+    fun onMiniWebBackgrounded(currentUrl: String? = null, pageTitle: String? = null) {
+        val url = currentUrl ?: runtimeState.value.activeMiniWebUrl
+        val title = pageTitle ?: runtimeState.value.activeMiniWebTitle
+        if (url != null) {
+            logMiniWebReset(com.example.music.MusicControlResetReason.APP_BACKGROUNDED, url, title)
+        }
+        miniWebPauseTimerJob?.cancel()
+        val mutedAfter = musicStateMachine.onControlReset(com.example.music.MusicControlResetReason.APP_BACKGROUNDED)
+        runtimeState.update {
+            it.copy(
+                activeMiniWebUrl = null,
+                activeMiniWebTitle = "",
+                isMiniWebPausedTemp = false,
+                miniWebPauseCountdownSec = 0,
+                isAdDetectedInWeb = false,
+                isMicMutedForAd = mutedAfter,
+                miniWebControlReady = false,
+                miniWebResetReason = com.example.music.MusicControlResetReason.APP_BACKGROUNDED
+            )
+        }
+    }
+
+    fun onMiniWebPageReloaded(pageUrl: String?, pageTitle: String?) {
+        val url = pageUrl ?: runtimeState.value.activeMiniWebUrl
+        val title = pageTitle ?: runtimeState.value.activeMiniWebTitle
+        logMiniWebReset(com.example.music.MusicControlResetReason.PAGE_RELOADED, url, title)
+        miniWebPauseTimerJob?.cancel()
+        val mutedAfter = musicStateMachine.onControlReset(com.example.music.MusicControlResetReason.PAGE_RELOADED)
+        runtimeState.update {
+            it.copy(
+                isMiniWebPausedTemp = false,
+                miniWebPauseCountdownSec = 0,
+                isAdDetectedInWeb = false,
+                isMicMutedForAd = mutedAfter,
+                miniWebControlReady = false,
+                miniWebResetReason = com.example.music.MusicControlResetReason.PAGE_RELOADED
+            )
+        }
+    }
+
+    fun closeMiniWebOverlay() {
+        onMiniWebPageClosed()
+    }
+
+    /**
+     * Dispatches Play / Pause / Next / Stop strictly via Jarvis's own local music player
+     * or Android MediaSessionManager — NEVER via WebView JS injection or DOM clicks.
+     */
+    private fun dispatchMediaSessionOrLocal(
+        action: com.example.music.MediaTransportAction
+    ): com.example.music.MusicTransportResult {
+        val cur = runtimeState.value
+        val hasLocalContext = cur.isLocalMusicPlaying || !cur.activeTrackTitle.isNullOrBlank()
+        if (hasLocalContext) {
+            return when (action) {
+                com.example.music.MediaTransportAction.PLAY -> {
+                    if (localMusicRepo.resume()) {
+                        runtimeState.update { it.copy(isLocalMusicPlaying = true) }
+                        com.example.music.MusicTransportResult.HandledLocal
+                    } else {
+                        tryDispatchMediaSession(action)
+                    }
+                }
+                com.example.music.MediaTransportAction.PAUSE -> {
+                    localMusicRepo.pause()
+                    runtimeState.update { it.copy(isLocalMusicPlaying = false) }
+                    com.example.music.MusicTransportResult.HandledLocal
+                }
+                com.example.music.MediaTransportAction.NEXT -> {
+                    val next = localMusicRepo.playNext()
+                    runtimeState.update {
+                        it.copy(activeTrackTitle = next?.title, isLocalMusicPlaying = next != null)
+                    }
+                    if (next != null) {
+                        com.example.music.MusicTransportResult.HandledLocal
+                    } else {
+                        tryDispatchMediaSession(action)
+                    }
+                }
+                com.example.music.MediaTransportAction.STOP -> {
+                    localMusicRepo.stop()
+                    runtimeState.update { it.copy(isLocalMusicPlaying = false, activeTrackTitle = null) }
+                    com.example.music.MusicTransportResult.HandledLocal
+                }
+            }
+        }
+        return tryDispatchMediaSession(action)
+    }
+
+    private fun tryDispatchMediaSession(
+        action: com.example.music.MediaTransportAction
+    ): com.example.music.MusicTransportResult {
+        if (!runtimeState.value.notificationAccessGranted) {
+            com.example.diagnostics.CrashAndAnrMonitor.recordInfoEventAsync(
+                category = "MusicControl",
+                summary = "MediaSession unavailable: notification access disabled",
+                detail = "action=${action.name}, reason=notification_access_off"
+            )
+            return com.example.music.MusicTransportResult.UnavailableNoSession("notification_access_off")
+        }
+        val dispatched = com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+            getApplication(),
+            action
+        )
+        return if (dispatched) {
+            com.example.music.MusicTransportResult.HandledMediaSession
+        } else {
+            com.example.diagnostics.CrashAndAnrMonitor.recordInfoEventAsync(
+                category = "MusicControl",
+                summary = "MediaSession unavailable: no active session",
+                detail = "action=${action.name}, reason=no_active_mediasession"
+            )
+            com.example.music.MusicTransportResult.UnavailableNoSession("no_active_mediasession")
         }
     }
 
     fun triggerMiniWebPlay() {
         miniWebPauseTimerJob?.cancel()
+        val result = dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.PLAY)
+        if (result is com.example.music.MusicTransportResult.UnavailableNoSession) {
+            val msg = AppStrings.get(uiState.value.language, R.string.music_mediasession_unavailable_msg)
+            runtimeState.update {
+                it.copy(
+                    statusBanner = msg,
+                    toastMessage = msg,
+                    miniWebControlReady = false
+                )
+            }
+            return
+        }
         musicStateMachine.onUserManualPlay()
-        miniWebCmdSeq += 1L
         runtimeState.update {
             it.copy(
                 isMiniWebPausedTemp = false,
                 miniWebPauseCountdownSec = 0,
-                pendingMiniWebCommand = com.example.music.MiniWebCommand(
-                    seq = miniWebCmdSeq,
-                    type = com.example.music.MiniWebCommand.Type.PLAY
-                )
+                miniWebControlReady = true,
+                miniWebResetReason = null
             )
         }
     }
 
     fun triggerMiniWebPauseTimer() {
         miniWebPauseTimerJob?.cancel()
+        val result = dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.PAUSE)
+        if (result is com.example.music.MusicTransportResult.UnavailableNoSession) {
+            val msg = AppStrings.get(uiState.value.language, R.string.music_mediasession_unavailable_msg)
+            runtimeState.update { it.copy(statusBanner = msg, toastMessage = msg) }
+            return
+        }
         val pauseSec = latestPrefsSnapshot.musicPauseSeconds
         runtimeState.update {
             it.copy(isMiniWebPausedTemp = true, miniWebPauseCountdownSec = pauseSec)
@@ -5792,31 +5949,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 remaining -= 1
                 runtimeState.update { it.copy(miniWebPauseCountdownSec = remaining) }
             }
-            if (runtimeState.value.activeMiniWebUrl != null) {
+            if (runtimeState.value.activeMiniWebUrl != null && runtimeState.value.isMiniWebPausedTemp) {
                 triggerMiniWebPlay()
             }
         }
     }
 
     fun triggerMiniWebNext() {
-        miniWebCmdSeq += 1L
-        runtimeState.update {
-            it.copy(
-                pendingMiniWebCommand = com.example.music.MiniWebCommand(
-                    seq = miniWebCmdSeq,
-                    type = com.example.music.MiniWebCommand.Type.NEXT
-                )
-            )
+        val result = dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.NEXT)
+        if (result is com.example.music.MusicTransportResult.UnavailableNoSession) {
+            val msg = AppStrings.get(uiState.value.language, R.string.music_mediasession_unavailable_msg)
+            runtimeState.update { it.copy(statusBanner = msg, toastMessage = msg) }
         }
     }
 
     fun onMiniWebAdStateChanged(isAdPlaying: Boolean) {
-        val muted = musicStateMachine.onAdPlaybackDetected(isAdPlaying)
-        if (muted && runtimeState.value.voiceState == VoiceSessionState.LISTENING) {
-            voiceController.stopListening()
-        }
+        // v2.34 zero-DOM policy: DOM ad detection is intentionally disabled; always keep mic unmuted.
+        val muted = musicStateMachine.onAdPlaybackDetected(false)
         runtimeState.update {
-            it.copy(isAdDetectedInWeb = isAdPlaying, isMicMutedForAd = muted)
+            it.copy(isAdDetectedInWeb = false, isMicMutedForAd = muted)
         }
     }
 
@@ -5867,22 +6018,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private fun handleAssistantSpeakingTransitionForMusic(isSpeakingNow: Boolean) {
         val cur = runtimeState.value
         val musicActive = cur.isLocalMusicPlaying ||
-            (cur.activeMiniWebUrl != null && !cur.isMiniWebPausedTemp) ||
             (cur.notificationAccessGranted && com.example.music.JarvisMediaNotificationListener.getActiveMediaLabel(getApplication()) != null)
         if (isSpeakingNow) {
             if (musicStateMachine.onAssistantSpeechStarted(musicActive)) {
                 if (cur.isLocalMusicPlaying) localMusicRepo.pause()
-                if (cur.activeMiniWebUrl != null) {
-                    miniWebCmdSeq += 1L
-                    runtimeState.update {
-                        it.copy(
-                            pendingMiniWebCommand = com.example.music.MiniWebCommand(
-                                seq = miniWebCmdSeq,
-                                type = com.example.music.MiniWebCommand.Type.PAUSE
-                            )
-                        )
-                    }
-                }
                 if (cur.notificationAccessGranted) {
                     com.example.music.JarvisMediaNotificationListener.sendTransportAction(
                         getApplication(),
@@ -5893,17 +6032,6 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             if (musicStateMachine.onAssistantSpeechFinished()) {
                 if (cur.isLocalMusicPlaying) localMusicRepo.resume()
-                if (cur.activeMiniWebUrl != null && !cur.isMiniWebPausedTemp) {
-                    miniWebCmdSeq += 1L
-                    runtimeState.update {
-                        it.copy(
-                            pendingMiniWebCommand = com.example.music.MiniWebCommand(
-                                seq = miniWebCmdSeq,
-                                type = com.example.music.MiniWebCommand.Type.PLAY
-                            )
-                        )
-                    }
-                }
                 if (cur.notificationAccessGranted) {
                     com.example.music.JarvisMediaNotificationListener.sendTransportAction(
                         getApplication(),
@@ -5921,110 +6049,88 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val lang = uiState.value.language
         val isBn = lang == AppLanguage.BENGALI
+        val unavailableMsg = AppStrings.get(lang, R.string.music_mediasession_unavailable_msg)
         val reply: String = when (cmd) {
             is com.example.music.MusicVoiceCommand.PlaySong -> {
                 val track = localMusicRepo.findBestMatch(cmd.query, runtimeState.value.localMusicTracks)
                 if (track != null) {
                     playLocalMusicTrack(track)
                     if (isBn) "বাজাচ্ছি: ${track.title}" else "Playing ${track.title}."
-                } else if (runtimeState.value.notificationAccessGranted) {
-                    musicStateMachine.onUserManualPlay()
-                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
-                        getApplication(), com.example.music.MediaTransportAction.PLAY
-                    )
-                    if (isBn) {
-                        "ফোল্ডারে '${cmd.query}' পাইনি, তবে সক্রিয় মিউজিক অ্যাপ চালু করেছি।"
-                    } else {
-                        "I couldn't find '${cmd.query}' in your folder, so I resumed your active music app."
-                    }
                 } else {
-                    if (isBn) {
-                        "'${cmd.query}' খুঁজে পাইনি। মিউজিক সেটিংসে ফোল্ডার বাছাই করুন বা লিংক যোগ করুন।"
-                    } else {
-                        "I couldn't find '${cmd.query}'. Pick a Music folder or add a link in Music settings."
+                    when (tryDispatchMediaSession(com.example.music.MediaTransportAction.PLAY)) {
+                        com.example.music.MusicTransportResult.HandledMediaSession,
+                        com.example.music.MusicTransportResult.HandledLocal -> {
+                            musicStateMachine.onUserManualPlay()
+                            if (isBn) {
+                                "ফোল্ডারে '${cmd.query}' পাইনি, তবে সক্রিয় মিউজিক অ্যাপ চালু করেছি।"
+                            } else {
+                                "I couldn't find '${cmd.query}' in your folder, so I resumed your active music app."
+                            }
+                        }
+                        is com.example.music.MusicTransportResult.UnavailableNoSession -> unavailableMsg
                     }
                 }
             }
             com.example.music.MusicVoiceCommand.Pause -> {
+                // "থামাও" pauses strictly via local player or MediaSession AND keeps playlist page open.
                 musicStateMachine.onUserManualStopOrPause()
-                localMusicRepo.pause()
-                if (runtimeState.value.activeMiniWebUrl != null) {
-                    triggerMiniWebPauseTimer()
+                miniWebPauseTimerJob?.cancel()
+                when (dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.PAUSE)) {
+                    com.example.music.MusicTransportResult.HandledLocal,
+                    com.example.music.MusicTransportResult.HandledMediaSession -> {
+                        if (runtimeState.value.activeMiniWebUrl != null) {
+                            runtimeState.update { it.copy(isMiniWebPausedTemp = true, miniWebPauseCountdownSec = 0) }
+                        }
+                        if (isBn) "গান পজ করা হয়েছে। প্লেলিস্ট পেজ খোলা আছে।" else "Music paused. Playlist page stays open."
+                    }
+                    is com.example.music.MusicTransportResult.UnavailableNoSession -> unavailableMsg
                 }
-                com.example.music.JarvisMediaNotificationListener.sendTransportAction(
-                    getApplication(), com.example.music.MediaTransportAction.PAUSE
-                )
-                if (isBn) "গান পজ করা হয়েছে।" else "Music paused."
             }
             com.example.music.MusicVoiceCommand.Resume -> {
-                musicStateMachine.onUserManualPlay()
-                if (runtimeState.value.activeMiniWebUrl != null) {
-                    triggerMiniWebPlay()
-                } else if (!localMusicRepo.resume()) {
-                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
-                        getApplication(), com.example.music.MediaTransportAction.PLAY
-                    )
+                when (dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.PLAY)) {
+                    com.example.music.MusicTransportResult.HandledLocal,
+                    com.example.music.MusicTransportResult.HandledMediaSession -> {
+                        musicStateMachine.onUserManualPlay()
+                        runtimeState.update {
+                            it.copy(
+                                isMiniWebPausedTemp = false,
+                                miniWebPauseCountdownSec = 0,
+                                miniWebControlReady = true,
+                                miniWebResetReason = null
+                            )
+                        }
+                        if (isBn) "গান আবার চালু হয়েছে।" else "Resuming music."
+                    }
+                    is com.example.music.MusicTransportResult.UnavailableNoSession -> unavailableMsg
                 }
-                if (isBn) "গান আবার চালু হয়েছে।" else "Resuming music."
             }
             com.example.music.MusicVoiceCommand.Stop -> {
                 stopAllMusic()
                 if (isBn) "গান বন্ধ করা হয়েছে।" else "Music stopped."
             }
             com.example.music.MusicVoiceCommand.Next -> {
-                when {
-                    runtimeState.value.activeMiniWebUrl != null -> {
-                        triggerMiniWebNext()
-                        if (isBn) "পরের গান চালাচ্ছি।" else "Skipping to next track."
-                    }
-                    runtimeState.value.isLocalMusicPlaying -> {
-                        val next = localMusicRepo.playNext()
-                        runtimeState.update { it.copy(activeTrackTitle = next?.title, isLocalMusicPlaying = next != null) }
-                        if (next != null) {
-                            if (isBn) "পরের গান: ${next.title}" else "Next track: ${next.title}."
+                when (dispatchMediaSessionOrLocal(com.example.music.MediaTransportAction.NEXT)) {
+                    com.example.music.MusicTransportResult.HandledLocal -> {
+                        val title = runtimeState.value.activeTrackTitle
+                        if (title != null) {
+                            if (isBn) "পরের গান: $title" else "Next track: $title."
                         } else {
-                            if (isBn) "আর কোনো গান নেই।" else "No more tracks in the folder."
+                            if (isBn) "পরের গানে যাচ্ছি।" else "Playing next song."
                         }
                     }
-                    runtimeState.value.notificationAccessGranted -> {
-                        com.example.music.JarvisMediaNotificationListener.sendTransportAction(
-                            getApplication(), com.example.music.MediaTransportAction.NEXT
-                        )
+                    com.example.music.MusicTransportResult.HandledMediaSession -> {
                         if (isBn) "পরের গানে যাচ্ছি।" else "Playing next song."
                     }
-                    else -> {
-                        if (isBn) "নোটিফিকেশন অ্যাক্সেসের অনুমতি দেওয়া নেই।" else "Notification Access permission is not granted."
-                    }
+                    is com.example.music.MusicTransportResult.UnavailableNoSession -> unavailableMsg
                 }
             }
-            is com.example.music.MusicVoiceCommand.SearchWeb -> {
-                val activeUrl = runtimeState.value.activeMiniWebUrl
-                val savedLinks = com.example.music.MusicUrlPolicy.decodeLinks(latestPrefsSnapshot.musicSavedUrlsJson)
-                if (activeUrl == null && savedLinks.isEmpty()) {
-                    if (isBn) {
-                        "মিউজিক সেটিংসে এখনো কোনো মিউজিক ওয়েবপেজ লিংক যোগ করা হয়নি।"
-                    } else {
-                        "No music webpage link has been added in Music settings yet."
-                    }
-                } else {
-                    if (activeUrl == null) {
-                        openMusicWebLink(savedLinks.first())
-                    }
-                    viewModelScope.launch {
-                        if (activeUrl == null) delay(900L)
-                        miniWebCmdSeq += 1L
-                        runtimeState.update {
-                            it.copy(
-                                pendingMiniWebCommand = com.example.music.MiniWebCommand(
-                                    seq = miniWebCmdSeq,
-                                    type = com.example.music.MiniWebCommand.Type.SEARCH,
-                                    query = cmd.query
-                                )
-                            )
-                        }
-                    }
-                    if (isBn) "ওয়েবপেজে '${cmd.query}' সার্চ করছি।" else "Searching for '${cmd.query}' in the music webpage."
-                }
+            is com.example.music.MusicVoiceCommand.BlockedWebAction -> {
+                com.example.diagnostics.CrashAndAnrMonitor.recordInfoEventAsync(
+                    category = "MusicWebControl",
+                    summary = "Blocked webpage search/auto-click request",
+                    detail = "reason=policy_zero_dom, query=${cmd.query.take(60)}"
+                )
+                AppStrings.get(lang, R.string.music_web_action_blocked_msg)
             }
         }
         runtimeState.update { it.copy(statusBanner = reply, toastMessage = reply) }

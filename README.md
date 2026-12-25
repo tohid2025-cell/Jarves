@@ -12,8 +12,9 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Switch languages anytime using the **`EN | বাং`** toggle on the **Home** screen or inside **Settings**.
 - Voice recognition works in both **English** and **Bangla**.
 
-## Current Features (v2.33 — versionCode 44)
+## Current Features (v2.34 — versionCode 45)
 
+- Zero-injection **YouTube Playlist & MediaSession Music Control**: save YouTube playlist links (`youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be` with `list=` or `/playlist`) with a **`Playlist`** badge and open them in the corner webpage with **zero JS injection, zero DOM reading, and zero programmatic button clicks**. Voice commands (**`"থামাও"`** = Pause keeping page open, **`"আবার চালাও"`** = Resume, **`"পরেরটা দাও"`** = Next) run strictly via Android `MediaSession` or the local player (**`"বন্ধ করো"`** / `"stop music"` stops & closes completely). Missing `MediaSession` notifies in EN/BN and logs to Diagnostics; webpage search/auto-click stay permanently blocked; close/background/reload resets to **`"Tap Play again"`** and logs **`PAGE_CLOSED` / `APP_BACKGROUNDED` / `PAGE_RELOADED`** with host & title
 - Voice Enrollment **Sentence Length** setting with 3 modes: **Large only (`3–10s`, default)**, **Short & Large (`> 2s`)** (mandatory Yes/No tick for `< 3s`), and **Short only (`1.5–2.5s`)** (mandatory Yes/No tick on every sentence) — includes an EN/BN low-data caution banner and never resets prior `X / 20` progress
 - Maya **Locked 5 Permanent Safety Limits** (Possessiveness, Jealousy, Surveillance, Guilt-trips, Dependency — always ON and non-removable), **User-Controlled Custom Forbidden List** (`+ Add`, per-item ON/OFF switch, delete `×`, legacy migration), and a **Read-Only Boundary Guard Test Preview** in **Settings → Maya**
 - Voice enrollment uncertain-voice confirmation tick card placed **above** the `X / 20` progress bar (`"Was this only you speaking?"`) when **Speaking Alone** detects an uncertain or possible other voice — Yes adds +1, No discards without advancing, asked at most once per sentence, and every tick logs as `INFO` in Diagnostics

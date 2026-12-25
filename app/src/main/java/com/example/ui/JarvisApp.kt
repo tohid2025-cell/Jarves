@@ -749,22 +749,29 @@ fun JarvisApp(
                         }
                     }
 
-                    // v2.31 Corner Audio-Only Mini Webpage Overlay (foreground only, video hidden)
+                    // v2.34 Zero-Injection Corner Playlist Webpage Viewer (foreground only)
                     val miniUrl = uiState.activeMiniWebUrl
                     if (!miniUrl.isNullOrBlank()) {
                         com.example.music.MiniAudioWebViewOverlay(
                             url = miniUrl,
                             title = uiState.activeMiniWebTitle,
+                            controlReady = uiState.miniWebControlReady,
+                            lastResetReason = uiState.miniWebResetReason,
                             isTemporarilyPaused = uiState.isMiniWebPausedTemp,
                             pauseCountdownSec = uiState.miniWebPauseCountdownSec,
                             pauseDurationSec = uiState.musicPauseSeconds,
-                            isAdDetected = uiState.isAdDetectedInWeb,
-                            pendingCommand = uiState.pendingMiniWebCommand,
                             onPlayClick = viewModel::triggerMiniWebPlay,
                             onPauseClick = viewModel::triggerMiniWebPauseTimer,
                             onNextClick = viewModel::triggerMiniWebNext,
-                            onCloseClick = viewModel::closeMiniWebOverlay,
-                            onAdStateChanged = viewModel::onMiniWebAdStateChanged,
+                            onCloseClick = { u, t ->
+                                viewModel.onMiniWebPageClosed(u, t)
+                            },
+                            onBackgroundReset = { u, t ->
+                                viewModel.onMiniWebBackgrounded(u, t)
+                            },
+                            onPageReloaded = { u, t ->
+                                viewModel.onMiniWebPageReloaded(u, t)
+                            },
                             modifier = Modifier
                                 .align(androidx.compose.ui.Alignment.BottomEnd)
                                 .padding(end = 12.dp, bottom = 16.dp)

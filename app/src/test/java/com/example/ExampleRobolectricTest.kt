@@ -859,6 +859,49 @@ class ExampleRobolectricTest {
             com.example.i18n.AppStrings.get(bn, R.string.str_maya_perm_limits_locked_badge).contains("সব সময় চালু")
         )
     }
+
+    @Test
+    fun v234BilingualStringsParity() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        val ids = listOf(
+            R.string.music_playlist_badge,
+            R.string.music_pick_song_and_play_badge,
+            R.string.music_tap_play_again_badge,
+            R.string.music_manual_mediasession_badge,
+            R.string.music_mediasession_unavailable_msg,
+            R.string.music_web_action_blocked_msg,
+            R.string.music_mute_ads_zero_dom_note
+        )
+        ids.forEach { resId ->
+            org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())
+            org.junit.Assert.assertTrue("BN blank for $resId", com.example.i18n.AppStrings.get(bn, resId).isNotBlank())
+        }
+        assertEquals(
+            "এই প্লেয়ার নিয়ন্ত্রণ করা যাচ্ছে না, নোটিফিকেশন অ্যাক্সেস চালু করুন",
+            com.example.i18n.AppStrings.get(bn, R.string.music_mediasession_unavailable_msg)
+        )
+        assertEquals(
+            "Playlist",
+            com.example.i18n.AppStrings.get(en, R.string.music_playlist_badge)
+        )
+        // Verify JSON round-trip still preserves YouTube playlist link without migration issues
+        val encoded = com.example.music.MusicUrlPolicy.encodeLinks(
+            listOf(
+                com.example.music.MusicWebLink(
+                    id = "yt_pl",
+                    label = "My Playlist",
+                    url = "https://music.youtube.com/playlist?list=PLTEST123"
+                )
+            )
+        )
+        val decoded = com.example.music.MusicUrlPolicy.decodeLinks(encoded)
+        assertEquals(1, decoded.size)
+        org.junit.Assert.assertTrue(decoded[0].isYouTubePlaylist)
+    }
 }
 
 

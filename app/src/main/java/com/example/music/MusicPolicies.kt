@@ -7,19 +7,49 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Saved user-entered music webpage link (e.g., https://m.youtube.com).
- * Jarvis never embeds or downloads copyrighted media; it only opens links entered by the user.
+ * Saved user-entered music webpage link (e.g., https://m.youtube.com/playlist?list=...).
+ * Jarvis never injects scripts, reads DOM playlists, downloads media, or clicks webpage songs.
  */
 data class MusicWebLink(
     val id: String = UUID.randomUUID().toString(),
     val label: String,
     val url: String
-)
+) {
+    val isYouTubePlaylist: Boolean
+        get() = MusicUrlPolicy.isYouTubePlaylistUrl(url)
+}
+
+enum class MusicControlResetReason(val code: String) {
+    PAGE_CLOSED("PAGE_CLOSED"),
+    APP_BACKGROUNDED("APP_BACKGROUNDED"),
+    PAGE_RELOADED("PAGE_RELOADED");
+
+    fun toDiagnosticDetail(host: String, title: String): String {
+        val safeHost = host.trim().ifBlank { "unknown" }.take(80)
+        val safeTitle = title.trim().ifBlank { "untitled" }.take(80)
+        return "reason=$code, host=$safeHost, title=$safeTitle"
+    }
+}
+
+sealed class MusicTransportResult {
+    data object HandledLocal : MusicTransportResult()
+    data object HandledMediaSession : MusicTransportResult()
+    data class UnavailableNoSession(val reasonCode: String) : MusicTransportResult()
+}
 
 object MusicUrlPolicy {
     const val DEFAULT_PAUSE_SECONDS = 5
     const val ALT_PAUSE_SECONDS = 10
     const val MAX_SAVED_LINKS = 12
+
+    private val YOUTUBE_HOSTS = setOf(
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+        "www.youtu.be"
+    )
 
     fun sanitizePauseSeconds(raw: Int): Int =
         if (raw == ALT_PAUSE_SECONDS) ALT_PAUSE_SECONDS else DEFAULT_PAUSE_SECONDS
@@ -44,9 +74,47 @@ object MusicUrlPolicy {
         }
     }
 
+    /**
+     * Pure classifier detecting YouTube playlist links on youtube.com, m.youtube.com,
+     * music.youtube.com, or youtu.be carrying a `list=` query parameter or `/playlist` path.
+     */
+    fun isYouTubePlaylistUrl(rawUrl: String): Boolean {
+        val normalized = normalizeAndValidate(rawUrl) ?: return false
+        return try {
+            val uri = URI(normalized)
+            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+            if (host !in YOUTUBE_HOSTS) return false
+            val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+            val query = uri.rawQuery.orEmpty()
+            val hasListParam = query
+                .split('&')
+                .any { part ->
+                    val kv = part.split('=', limit = 2)
+                    kv.size == 2 && kv[0].equals("list", ignoreCase = true) && kv[1].isNotBlank()
+                }
+            val isPlaylistPath = path == "/playlist" || path.startsWith("/playlist/")
+            hasListParam || isPlaylistPath
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun extractSafeHost(rawUrl: String?): String {
+        if (rawUrl.isNullOrBlank()) return "unknown"
+        return try {
+            URI(rawUrl).host?.lowercase(Locale.ROOT)?.removePrefix("www.").orEmpty().ifBlank { "unknown" }
+        } catch (_: Exception) {
+            "unknown"
+        }
+    }
+
     fun deriveLabelFromUrl(url: String): String = try {
         val host = URI(url).host.orEmpty().removePrefix("www.")
-        host.ifBlank { "Music Link" }
+        when {
+            isYouTubePlaylistUrl(url) -> "YouTube Playlist"
+            host.isNotBlank() -> host
+            else -> "Music Link"
+        }
     } catch (_: Exception) {
         "Music Link"
     }
@@ -90,30 +158,42 @@ sealed class MusicVoiceCommand {
     data object Stop : MusicVoiceCommand()
     data object Resume : MusicVoiceCommand()
     data object Next : MusicVoiceCommand()
-    data class SearchWeb(val query: String) : MusicVoiceCommand()
+
+    /**
+     * Policy-blocked request attempting to search inside the webpage, read a playlist list,
+     * or auto-click a song item inside the corner webpage (v2.34 zero-DOM policy).
+     */
+    data class BlockedWebAction(val query: String) : MusicVoiceCommand()
 }
 
 /**
- * Deterministic EN/BN voice command parser for both Jarvis and Maya.
- * Supports play <song>, pause, resume, stop, next, and search <query> inside the mini webpage.
+ * Deterministic EN/BN voice command parser for both Jarvis and Maya (v2.34):
+ * - "থামাও", "গান থামাও", "মিউজিক থামাও" -> [MusicVoiceCommand.Pause] (keeps page open for resume)
+ * - "বন্ধ করো", "গান বন্ধ করো", "stop music" -> [MusicVoiceCommand.Stop] (closes/stops completely)
+ * - "আবার চালাও" -> [MusicVoiceCommand.Resume]
+ * - "পরেরটা দাও" -> [MusicVoiceCommand.Next]
+ * - Any webpage search / playlist reading / auto-click request -> [MusicVoiceCommand.BlockedWebAction]
  */
 object MusicVoiceCommandParser {
 
     private val PAUSE_EXACT = setOf(
-        "pause music", "pause song", "pause the music", "pause the song", "pause playback",
-        "গান পজ করো", "মিউজিক পজ করো", "গান থামাও একটু", "মিউজিক একটু থামাও", "পজ করো", "পজ"
+        "pause music", "pause song", "pause the music", "pause the song", "pause playback", "pause",
+        "থামাও", "গান থামাও", "মিউজিক থামাও", "গান পজ করো", "মিউজিক পজ করো",
+        "গান থামাও একটু", "মিউজিক একটু থামাও", "পজ করো", "পজ"
     )
     private val STOP_EXACT = setOf(
-        "stop music", "stop song", "stop the music", "stop the song", "stop playing", "turn off music",
-        "close music", "গান বন্ধ করো", "মিউজিক বন্ধ করো", "গান থামাও", "মিউজিক থামাও", "গান বন্ধ"
+        "stop music", "stop song", "stop the music", "stop the song", "stop playing",
+        "turn off music", "close music", "stop",
+        "বন্ধ করো", "গান বন্ধ করো", "মিউজিক বন্ধ করো", "গান বন্ধ"
     )
     private val RESUME_EXACT = setOf(
-        "resume music", "resume song", "continue music", "continue playing", "play again",
+        "resume music", "resume song", "continue music", "continue playing", "play again", "resume",
         "গান আবার চালাও", "মিউজিক চালু করো", "আবার চালাও", "গান চালু করো"
     )
     private val NEXT_EXACT = setOf(
         "next song", "next track", "next music", "play next song", "skip song", "next",
-        "পরের গান", "পরবর্তী গান", "নেক্সট গান", "পরের গান চালাও", "আরেকটা গান দাও"
+        "পরের গান", "পরবর্তী গান", "নেক্সট গান", "পরের গান চালাও", "আরেকটা গান দাও",
+        "পরেরটা দাও", "পরেরটা", "পরের গান দাও"
     )
 
     private val SEARCH_PREFIXES_EN = listOf(
@@ -121,10 +201,15 @@ object MusicVoiceCommandParser {
         "search music webpage for ",
         "search in webpage for ",
         "search on webpage for ",
+        "search playlist for ",
+        "search youtube for ",
         "search music for ",
         "search song ",
         "search for song ",
-        "search in music for "
+        "search in music for ",
+        "read playlist",
+        "auto click song",
+        "click song "
     )
 
     private val PLAY_PREFIXES_EN = listOf(
@@ -144,7 +229,6 @@ object MusicVoiceCommandParser {
         if (cleaned.isEmpty() || cleaned.length > 100) return null
 
         val lower = cleaned.lowercase(Locale.ROOT)
-        // Strip optional leading wake/persona names for direct commands
         val stripped = lower
             .removePrefix("jarvis ")
             .removePrefix("maya ")
@@ -160,31 +244,32 @@ object MusicVoiceCommandParser {
         for (prefix in SEARCH_PREFIXES_EN) {
             if (stripped.startsWith(prefix)) {
                 val query = stripped.removePrefix(prefix).trim()
-                if (query.isNotEmpty()) return MusicVoiceCommand.SearchWeb(query)
+                return MusicVoiceCommand.BlockedWebAction(query)
             }
         }
 
-        // Bangla search inside webpage: "ওয়েবপেজে <query> সার্চ করো" / "মিউজিকে <query> খুঁজো"
-        val bnSearchRegex = Regex("^(?:ওয়েবপেজে|মিউজিক ওয়েবপেজে|মিউজিকে|গানে)\\s+(.+?)\\s+(?:সার্চ করো|খুঁজো|খোঁজো|সার্চ দাও)$")
-        bnSearchRegex.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            return MusicVoiceCommand.SearchWeb(it)
+        // Bangla webpage search / list reading / auto-click — always blocked by policy (v2.34)
+        val bnSearchRegex = Regex("^(?:ওয়েবপেজে|মিউজিক ওয়েবপেজে|মিউজিকে|গানে|প্লেলিস্টে)\\s+(.+?)\\s+(?:সার্চ করো|খুঁজো|খোঁজো|সার্চ দাও|ক্লিক করো)$")
+        bnSearchRegex.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.let {
+            return MusicVoiceCommand.BlockedWebAction(it)
         }
-        val bnSearchAltRegex = Regex("^(?:সার্চ করো|খুঁজো)\\s+(.+?)\\s+(?:ওয়েবপেজে|মিউজিকে)$")
-        bnSearchAltRegex.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            return MusicVoiceCommand.SearchWeb(it)
+        val bnSearchAltRegex = Regex("^(?:সার্চ করো|খুঁজো)\\s+(.+?)\\s+(?:ওয়েবপেজে|মিউজিকে|প্লেলিস্টে)$")
+        bnSearchAltRegex.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.let {
+            return MusicVoiceCommand.BlockedWebAction(it)
+        }
+        if (stripped.contains("প্লেলিস্ট পড়") || stripped.contains("তালিকা পড়") || stripped.contains("অটো ক্লিক")) {
+            return MusicVoiceCommand.BlockedWebAction(stripped)
         }
 
         for (prefix in PLAY_PREFIXES_EN) {
             if (stripped.startsWith(prefix)) {
                 val query = stripped.removePrefix(prefix).trim()
-                // Ignore generic non-music phrases like "play a game" or "play maya"
                 if (query.isNotEmpty() && query !in setOf("a game", "game", "with me", "maya", "jarvis", "music", "song")) {
                     return MusicVoiceCommand.PlaySong(query)
                 }
             }
         }
 
-        // Bangla play song: "<song> গান চালাও" / "<song> বাজাও" / "গান চালাও <song>"
         val bnPlaySuffix = Regex("^(.+?)\\s+(?:গানটি|গানটা|গান|মিউজিক)\\s+(?:চালাও|বাজাও|প্লে করো|দাও)$")
         bnPlaySuffix.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
             it.isNotEmpty() && it !in setOf("একটা", "কোনো", "আমার", "ভালো", "আবার")
@@ -201,10 +286,10 @@ object MusicVoiceCommandParser {
 }
 
 /**
- * Coordinates two critical runtime guarantees:
- * 1) Pause music whenever Jarvis or Maya speaks, and resume automatically afterward
- *    (unless the user manually stopped/paused it).
- * 2) Mute the assistant mic during detected webpage ads ONLY when [muteMicDuringAdsEnabled] is ON.
+ * Coordinates safe zero-injection playback state (v2.34):
+ * - Tracks [controlReady] and [lastResetReason] across open/close/background/reload.
+ * - Pauses music while Jarvis or Maya speaks and resumes afterward unless manually paused/stopped.
+ * - Keeps ad-mic-mute safely inactive whenever zero-DOM policy disables DOM ad observation.
  */
 class MusicPlaybackStateMachine {
     private var pausedByAssistantSpeech = false
@@ -212,22 +297,38 @@ class MusicPlaybackStateMachine {
     private var adCurrentlyDetected = false
     private var muteMicDuringAdsEnabled = false
 
+    var controlReady: Boolean = false
+        private set
+
+    var lastResetReason: MusicControlResetReason? = null
+        private set
+
     val isMicMutedForAd: Boolean
         get() = muteMicDuringAdsEnabled && adCurrentlyDetected
+
+    fun onPageOpened() {
+        controlReady = false
+        lastResetReason = null
+        pausedByAssistantSpeech = false
+        manuallyStopped = false
+        adCurrentlyDetected = false
+    }
 
     fun onAssistantSpeechStarted(isMusicCurrentlyPlaying: Boolean): Boolean {
         if (manuallyStopped || !isMusicCurrentlyPlaying) return false
         pausedByAssistantSpeech = true
-        return true // caller should pause music now
+        return true
     }
 
     fun onAssistantSpeechFinished(): Boolean {
         val shouldResume = pausedByAssistantSpeech && !manuallyStopped
         pausedByAssistantSpeech = false
-        return shouldResume // caller should resume music now
+        return shouldResume
     }
 
     fun onUserManualPlay() {
+        controlReady = true
+        lastResetReason = null
         manuallyStopped = false
         pausedByAssistantSpeech = false
     }
@@ -247,9 +348,13 @@ class MusicPlaybackStateMachine {
         return isMicMutedForAd
     }
 
-    fun onWebPageClosed(): Boolean {
+    fun onControlReset(reason: MusicControlResetReason): Boolean {
+        controlReady = false
+        lastResetReason = reason
         adCurrentlyDetected = false
         pausedByAssistantSpeech = false
-        return isMicMutedForAd // always false after closing
+        return isMicMutedForAd
     }
+
+    fun onWebPageClosed(): Boolean = onControlReset(MusicControlResetReason.PAGE_CLOSED)
 }

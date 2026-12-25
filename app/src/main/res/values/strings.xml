@@ -804,6 +804,15 @@
     <string name="str_maya_boundary_preview_clean">Allowed — no permanent limit or active custom rule matched.</string>
     <string name="str_maya_boundary_preview_blocked_fmt">Blocked by: %1$s</string>
     <string name="str_maya_boundary_preview_result_fmt">Cleaned result: %1$s</string>
+
+    <!-- v2.34 Zero-Injection YouTube Playlist & MediaSession Control -->
+    <string name="music_playlist_badge">Playlist</string>
+    <string name="music_pick_song_and_play_badge">Pick a song &amp; tap Play</string>
+    <string name="music_tap_play_again_badge">Tap Play again</string>
+    <string name="music_manual_mediasession_badge">Manual • MediaSession</string>
+    <string name="music_mediasession_unavailable_msg">This player can\'t be controlled right now. Please enable Notification Access.</string>
+    <string name="music_web_action_blocked_msg">Webpage search, playlist reading, and auto-click are turned off by policy. Please pick a song manually.</string>
+    <string name="music_mute_ads_zero_dom_note">Paused under zero-DOM policy: no JavaScript injection or DOM reading runs inside the webpage.</string>
 </resources>
 
 

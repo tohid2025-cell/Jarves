@@ -2,7 +2,6 @@ package com.example.music
 
 import android.annotation.SuppressLint
 import android.view.ViewGroup
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,7 +29,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,121 +46,60 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import org.json.JSONObject
 
 /**
- * External control signal pushed from Jarvis/Maya voice commands into the corner WebView.
- */
-data class MiniWebCommand(
-    val seq: Long,
-    val type: Type,
-    val query: String = ""
-) {
-    enum class Type {
-        PLAY,
-        PAUSE,
-        NEXT,
-        SEARCH
-    }
-}
-
-private class AdObserverBridge(
-    private val onAdStateChanged: (Boolean) -> Unit
-) {
-    @JavascriptInterface
-    fun reportAdPlaying(isAd: Boolean) {
-        onAdStateChanged(isAd)
-    }
-}
-
-/**
- * Compact corner audio-only mini webpage overlay (v2.31).
+ * Compact corner playlist/music webpage viewer (v2.34 — STRICT ZERO-INJECTION MODE).
  *
- * Strict compliance:
- * - Video frame is visually hidden via CSS (audio-only playback).
- * - NO download hooks, NO ad skipping/blocking, NO background playback.
- * - Immediately pauses and destroys WebView when closed OR when the app leaves the foreground.
- * - Passive read-only DOM ad-state observer informs [onAdStateChanged] so the optional
- *   "Mute Mic During Ads" toggle (default OFF) can mute the mic for the ad duration only.
+ * Guarantees:
+ * - ZERO JavaScript injection (`evaluateJavascript` / `addJavascriptInterface` completely removed).
+ * - ZERO DOM reading (never reads playlist lists, never scrapes ad states).
+ * - ZERO programmatic webpage button clicks, ZERO webpage search, ZERO auto-click on songs.
+ * - ZERO background playback (immediately pauses and destroys WebView when leaving foreground).
+ * - Top bar Play / Pause / Next buttons route strictly to Android MediaSession or the local player.
+ * - Page reload / close / app background resets control state to "Tap Play again" and logs the
+ *   exact reason (PAGE_CLOSED / APP_BACKGROUNDED / PAGE_RELOADED) with host and title.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MiniAudioWebViewOverlay(
     url: String,
     title: String,
+    controlReady: Boolean,
+    lastResetReason: MusicControlResetReason?,
     isTemporarilyPaused: Boolean,
     pauseCountdownSec: Int,
     pauseDurationSec: Int,
-    isAdDetected: Boolean,
-    pendingCommand: MiniWebCommand?,
     onPlayClick: () -> Unit,
     onPauseClick: () -> Unit,
     onNextClick: () -> Unit,
-    onCloseClick: () -> Unit,
-    onAdStateChanged: (Boolean) -> Unit,
+    onCloseClick: (currentUrl: String?, pageTitle: String?) -> Unit,
+    onBackgroundReset: (currentUrl: String?, pageTitle: String?) -> Unit,
+    onPageReloaded: (pageUrl: String?, pageTitle: String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    // Inject CSS to hide visual video elements only (no ad blocking, no ad skipping, no downloads)
-    val audioOnlyAndReadOnlyAdObserverJs = remember {
-        """
-        (function() {
-          try {
-            if (!document.getElementById('jarvis-audio-only-style')) {
-              var s = document.createElement('style');
-              s.id = 'jarvis-audio-only-style';
-              s.innerHTML = 'video { opacity: 0.001 !important; max-height: 2px !important; max-width: 2px !important; pointer-events: none !important; }';
-              document.head.appendChild(s);
-            }
-            if (!window.__jarvisAdWatchInstalled) {
-              window.__jarvisAdWatchInstalled = true;
-              var lastAd = false;
-              setInterval(function() {
-                try {
-                  var adEl = document.querySelector('.ad-showing, .ad-interrupting, [class*="ad-showing"]');
-                  var isAd = !!adEl;
-                  if (isAd !== lastAd) {
-                    lastAd = isAd;
-                    if (window.JarvisAdObserver && window.JarvisAdObserver.reportAdPlaying) {
-                      window.JarvisAdObserver.reportAdPlaying(isAd);
-                    }
-                  }
-                } catch (e) {}
-              }, 1000);
-            }
-          } catch (e) {}
-        })();
-        """.trimIndent()
-    }
+    var currentUrl by remember(url) { mutableStateOf(url) }
+    var currentTitle by remember(url, title) { mutableStateOf(title) }
+    var hasFinishedInitialLoad by remember(url) { mutableStateOf(false) }
 
     // Strict zero-background-playback: pause and destroy immediately when app leaves foreground
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                webViewRef?.let { wv ->
-                    wv.evaluateJavascript(
-                        "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});",
-                        null
-                    )
-                    wv.onPause()
-                }
-                onAdStateChanged(false)
-                onCloseClick()
+                webViewRef?.onPause()
+                onBackgroundReset(currentUrl, currentTitle)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            onAdStateChanged(false)
             webViewRef?.let { wv ->
                 runCatching {
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.onPause()
-                    wv.removeJavascriptInterface("JarvisAdObserver")
                     wv.removeAllViews()
                     wv.destroy()
                 }
@@ -171,78 +108,29 @@ fun MiniAudioWebViewOverlay(
         }
     }
 
-    // Push Play / Pause / Next / Search commands into the active webpage
-    LaunchedEffect(pendingCommand?.seq) {
-        val cmd = pendingCommand ?: return@LaunchedEffect
-        val wv = webViewRef ?: return@LaunchedEffect
-        when (cmd.type) {
-            MiniWebCommand.Type.PLAY -> {
-                wv.onResume()
-                wv.evaluateJavascript(
-                    "document.querySelectorAll('video,audio').forEach(function(m){try{m.play();}catch(e){}});",
-                    null
-                )
-            }
-            MiniWebCommand.Type.PAUSE -> {
-                wv.evaluateJavascript(
-                    "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});",
-                    null
-                )
-            }
-            MiniWebCommand.Type.NEXT -> {
-                wv.evaluateJavascript(
-                    "(function(){var btn=document.querySelector('.ytp-next-button,[aria-label*=\"Next\" i],[data-testid=\"control-button-skip-forward\"]');if(btn){btn.click();return true;}return false;})();",
-                    null
-                )
-            }
-            MiniWebCommand.Type.SEARCH -> {
-                val safeQuery = JSONObject.quote(cmd.query)
-                wv.evaluateJavascript(
-                    """
-                    (function(q){
-                      var btn=document.querySelector('button[aria-label*="Search" i], .icon-button.search-icon, [data-testid="search-icon"]');
-                      if(btn){try{btn.click();}catch(e){}}
-                      setTimeout(function(){
-                        var input=document.querySelector('input[type="search"],input[name="search_query"],input[placeholder*="Search" i],input[aria-label*="Search" i]');
-                        if(input){
-                          input.focus();
-                          input.value=q;
-                          input.dispatchEvent(new Event('input',{bubbles:true}));
-                          var form=input.closest('form');
-                          if(form){form.submit();}
-                          else{input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));}
-                        }
-                      },200);
-                    })($safeQuery);
-                    """.trimIndent(),
-                    null
-                )
-            }
-        }
+    val statusText = when {
+        lastResetReason != null -> stringResource(R.string.music_tap_play_again_badge)
+        isTemporarilyPaused -> stringResource(R.string.music_paused_countdown_fmt, pauseCountdownSec)
+        !controlReady -> stringResource(R.string.music_pick_song_and_play_badge)
+        else -> stringResource(R.string.music_manual_mediasession_badge)
     }
 
-    // Mirror pause state into WebView media playback
-    LaunchedEffect(isTemporarilyPaused) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        val js = if (isTemporarilyPaused) {
-            "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});"
-        } else {
-            "document.querySelectorAll('video,audio').forEach(function(m){try{m.play();}catch(e){}});"
-        }
-        wv.evaluateJavascript(js, null)
+    val statusColor = when {
+        lastResetReason != null || !controlReady -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
         modifier = modifier
-            .width(268.dp)
+            .width(276.dp)
             .testTag("mini_music_webview_overlay"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         shadowElevation = 6.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top bar: Title + Play / Pause (5s/10s) / Next / Close
+            // Top bar: Title + status + Play / Pause / Next / Close (routes to MediaSession / local player ONLY)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -257,28 +145,19 @@ fun MiniAudioWebViewOverlay(
                         .padding(end = 4.dp)
                 ) {
                     Text(
-                        text = title,
+                        text = currentTitle.ifBlank { title },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = when {
-                            isAdDetected -> stringResource(R.string.music_ad_detected_badge)
-                            isTemporarilyPaused -> stringResource(
-                                R.string.music_paused_countdown_fmt,
-                                pauseCountdownSec
-                            )
-                            else -> stringResource(R.string.music_audio_only_badge)
-                        },
+                        text = statusText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isAdDetected) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1
+                        color = statusColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("mini_music_status_badge")
                     )
                 }
                 IconButton(
@@ -312,7 +191,7 @@ fun MiniAudioWebViewOverlay(
                     )
                 }
                 IconButton(
-                    onClick = onCloseClick,
+                    onClick = { onCloseClick(currentUrl, currentTitle) },
                     modifier = Modifier.testTag("mini_music_close_button")
                 ) {
                     Icon(
@@ -323,11 +202,11 @@ fun MiniAudioWebViewOverlay(
                 }
             }
 
-            // Scrollable audio-only webpage area (video visually hidden; browse freely while paused)
+            // Pure webpage viewer — user manually chooses a song and taps Play inside the page
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isTemporarilyPaused) 168.dp else 92.dp)
+                    .height(186.dp)
             ) {
                 AndroidView(
                     factory = {
@@ -336,39 +215,62 @@ fun MiniAudioWebViewOverlay(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            // Required only so the external music webpage itself renders normally.
+                            // Jarvis performs ZERO JS injection, ZERO DOM reads, and ZERO button clicks.
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.mediaPlaybackRequiresUserGesture = true
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, pageUrl: String?) {
-                                    super.onPageFinished(view, pageUrl)
-                                    view?.evaluateJavascript(audioOnlyAndReadOnlyAdObserverJs, null)
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onReceivedTitle(view: WebView?, pageTitle: String?) {
+                                    super.onReceivedTitle(view, pageTitle)
+                                    val clean = pageTitle?.trim().orEmpty()
+                                    if (clean.isNotEmpty() && clean != "about:blank") {
+                                        currentTitle = clean
+                                    }
                                 }
                             }
-                            addJavascriptInterface(
-                                AdObserverBridge { isAd ->
-                                    post { onAdStateChanged(isAd) }
-                                },
-                                "JarvisAdObserver"
-                            )
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    pageUrl: String?,
+                                    favicon: android.graphics.Bitmap?
+                                ) {
+                                    super.onPageStarted(view, pageUrl, favicon)
+                                    val safeUrl = pageUrl?.takeIf { it.isNotBlank() && it != "about:blank" } ?: return
+                                    currentUrl = safeUrl
+                                    if (hasFinishedInitialLoad) {
+                                        onPageReloaded(safeUrl, view?.title ?: currentTitle)
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                                    super.onPageFinished(view, pageUrl)
+                                    val safeUrl = pageUrl?.takeIf { it.isNotBlank() && it != "about:blank" } ?: return
+                                    currentUrl = safeUrl
+                                    val pageTitle = view?.title?.trim().orEmpty()
+                                    if (pageTitle.isNotEmpty()) currentTitle = pageTitle
+                                    hasFinishedInitialLoad = true
+                                }
+                            }
                             loadUrl(url)
                             webViewRef = this
                         }
                     },
                     update = { wv ->
                         if (wv.url != url && url.isNotBlank() && wv.originalUrl != url) {
+                            hasFinishedInitialLoad = false
+                            currentUrl = url
+                            currentTitle = title
                             wv.loadUrl(url)
                         }
-                        wv.evaluateJavascript(audioOnlyAndReadOnlyAdObserverJs, null)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isTemporarilyPaused) 168.dp else 92.dp)
+                        .height(186.dp)
                 )
             }
         }
