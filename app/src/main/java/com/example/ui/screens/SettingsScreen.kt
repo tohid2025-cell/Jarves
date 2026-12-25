@@ -11,8 +11,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,6 +38,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -37,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import com.example.ui.theme.JarvisIcons
@@ -209,6 +221,17 @@ fun SettingsScreen(
     onExportMemoryUri: (Uri) -> Unit = {},
     onImportMemoryUri: (Uri) -> Unit = {},
     onOpenGuide: () -> Unit,
+    onPickMusicFolderUri: (Uri) -> Unit = {},
+    onClearMusicFolder: () -> Unit = {},
+    onPlayLocalTrack: (com.example.music.LocalAudioTrack) -> Unit = {},
+    onStopAllMusic: () -> Unit = {},
+    onOpenNotificationAccess: () -> Unit = {},
+    onRefreshCapabilitiesAndMusic: () -> Unit = {},
+    onMusicPauseSecondsChange: (Int) -> Unit = {},
+    onMusicMuteMicDuringAdsChange: (Boolean) -> Unit = {},
+    onAddMusicSavedUrl: (String, String) -> Boolean = { _, _ -> false },
+    onRemoveMusicSavedUrl: (String) -> Unit = {},
+    onOpenMusicSavedUrl: (com.example.music.MusicWebLink) -> Unit = {},
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -242,6 +265,21 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onImportMemoryUri(uri)
+    }
+    val musicFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) onPickMusicFolderUri(uri)
+    }
+    var selectedCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
+    val hubListState = rememberLazyListState()
+    BackHandler(enabled = selectedCategory != null) {
+        selectedCategory = null
+    }
+    LaunchedEffect(selectedCategory) {
+        if (selectedCategory == SettingsCategory.CAPABILITIES || selectedCategory == SettingsCategory.MUSIC) {
+            onRefreshCapabilitiesAndMusic()
+        }
     }
     var hasOverlayPermission by remember { mutableStateOf(FloatingOrbBus.canDrawOverlays(context)) }
     var showOverlayPermDialog by remember { mutableStateOf(false) }
@@ -327,7 +365,8 @@ fun SettingsScreen(
 
     LaunchedEffect(scrollToSpeakerTrigger) {
         if (scrollToSpeakerTrigger > 0) {
-            delay(160L)
+            selectedCategory = SettingsCategory.VOICE
+            delay(220L)
             speakerSectionRequester.bringIntoView()
         }
     }
@@ -338,20 +377,114 @@ fun SettingsScreen(
             .background(BgObsidian),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        AnimatedContent(
+            targetState = selectedCategory,
+            transitionSpec = {
+                val forward = targetState != null
+                (slideInHorizontally(tween(180)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(160))) togetherWith
+                    (slideOutHorizontally(tween(180)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(140)))
+            },
+            label = "settings_hub_transition",
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 700.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = strings.settingsTitle,
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary
-            )
+        ) { activeCategory ->
+            if (activeCategory == null) {
+                // First page: ONLY category cards with preserved LazyListState scroll position
+                LazyColumn(
+                    state = hubListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("settings_hub_list"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Column {
+                            Text(
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = TextPrimary
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.settings_hub_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    items(SettingsCategory.entries, key = { it.name }) { category ->
+                        val badge = when (category) {
+                            SettingsCategory.DIAGNOSTICS -> if (crashAnrEventCount > 0) "$crashAnrEventCount" else null
+                            SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
+                            SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
+                            else -> null
+                        }
+                        SettingsCategoryCard(
+                            category = category,
+                            badgeText = badge,
+                            onClick = { selectedCategory = category }
+                        )
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        IconButton(
+                            onClick = { selectedCategory = null },
+                            modifier = Modifier.testTag("settings_back_to_hub_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.settings_back_to_hub),
+                                tint = TextPrimary
+                            )
+                        }
+                        Text(
+                            text = androidx.compose.ui.res.stringResource(activeCategory.titleRes),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextPrimary
+                        )
+                    }
 
+                    if (activeCategory == SettingsCategory.MUSIC) {
+                        SettingsMusicPage(
+                            uiState = uiState,
+                            onPickMusicFolder = { musicFolderPickerLauncher.launch(null) },
+                            onClearMusicFolder = onClearMusicFolder,
+                            onPlayLocalTrack = onPlayLocalTrack,
+                            onStopAllMusic = onStopAllMusic,
+                            onOpenNotificationAccess = onOpenNotificationAccess,
+                            onRefreshNotificationAccess = onRefreshCapabilitiesAndMusic,
+                            onPauseSecondsChange = onMusicPauseSecondsChange,
+                            onMuteMicDuringAdsChange = onMusicMuteMicDuringAdsChange,
+                            onAddMusicUrl = onAddMusicSavedUrl,
+                            onRemoveMusicUrl = onRemoveMusicSavedUrl,
+                            onOpenMusicUrl = onOpenMusicSavedUrl
+                        )
+                    }
+
+                    if (activeCategory == SettingsCategory.CAPABILITIES) {
+                        SettingsCapabilitiesPage(
+                            capabilities = uiState.capabilities,
+                            isBangla = uiState.language == AppLanguage.BENGALI,
+                            onRefresh = onRefreshCapabilitiesAndMusic
+                        )
+                    }
+
+                    if (activeCategory == SettingsCategory.LANGUAGE) {
             // 1. Language Selector (EN | বাং)
             SettingsSectionCard(title = strings.languageSection) {
                 Row(
@@ -830,6 +963,9 @@ fun SettingsScreen(
             }
 
             // 5. Voice & Live Audio Options
+                    } // end LANGUAGE
+
+                    if (activeCategory == SettingsCategory.VOICE) {
             SettingsSectionCard(title = strings.voiceOptionsSection) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1518,6 +1654,9 @@ fun SettingsScreen(
                 )
             }
 
+                    } // end VOICE
+
+                    if (activeCategory == SettingsCategory.MAYA) {
             SettingsSectionCard(
                 title = AppStrings.get(uiState.language, com.example.R.string.str_floating_orb_section)
             ) {
@@ -2427,6 +2566,9 @@ fun SettingsScreen(
                 )
             }
 
+                    } // end MAYA
+
+                    if (activeCategory == SettingsCategory.MEMORY) {
             // 5b-1c. Persistent Memory File (memory.json) Export / Import
             SettingsSectionCard(
                 title = AppStrings.get(uiState.language, com.example.R.string.str_memory_file_section)
@@ -2533,6 +2675,9 @@ fun SettingsScreen(
             }
 
             // 5b-2. Phone Control (Voice-verified Calls, Timers, Alarms, Calendar, Navigation, Lock & Apps)
+                    } // end MEMORY (memory.json)
+
+                    if (activeCategory == SettingsCategory.PHONE_CONTROL) {
             SettingsSectionCard(title = strings.phoneControlTitle) {
                 Text(
                     text = strings.phoneControlNavSubtitle,
@@ -2563,6 +2708,9 @@ fun SettingsScreen(
             }
 
             // 5c. Chat Cache & Memory (Separate Stores)
+                    } // end PHONE_CONTROL
+
+                    if (activeCategory == SettingsCategory.MEMORY) {
             SettingsSectionCard(title = strings.cacheAndMemorySection) {
                 Text(
                     text = String.format(strings.chatCacheCountLabel, uiState.chatMessages.size),
@@ -2896,6 +3044,9 @@ fun SettingsScreen(
             }
 
             // 6. App Updates (One-Tap Auto Check & Download)
+                    } // end MEMORY (cache & resources)
+
+                    if (activeCategory == SettingsCategory.UPDATES) {
             SettingsSectionCard(title = strings.appUpdatesSection) {
                 Text(
                     text = String.format(
@@ -3141,6 +3292,9 @@ fun SettingsScreen(
             }
 
             // 7. Battery & Background (MIUI / HyperOS)
+                    } // end UPDATES
+
+                    if (activeCategory == SettingsCategory.BATTERY) {
             SettingsSectionCard(
                 title = AppStrings.get(uiState.language, com.example.R.string.str_battery_section_title)
             ) {
@@ -3263,6 +3417,9 @@ fun SettingsScreen(
             }
 
             // 8. Connection, Crash/ANR & Voice Diagnostics
+                    } // end BATTERY
+
+                    if (activeCategory == SettingsCategory.DIAGNOSTICS) {
             SettingsSectionCard(title = strings.diagnosticsSection) {
                 Button(
                     onClick = onOpenDiagnostics,
@@ -3404,6 +3561,9 @@ fun SettingsScreen(
                 Text("${strings.guideTitle} (3)", color = TextPrimary)
             }
 
+                    } // end DIAGNOSTICS
+
+                    if (activeCategory == SettingsCategory.ADVANCED) {
             // Custom Model URL Download Section
             SettingsSectionCard(title = strings.customModelSectionTitle) {
                 Text(
@@ -3504,6 +3664,9 @@ fun SettingsScreen(
                 }
             }
 
+                    } // end ADVANCED (custom model url)
+
+                    if (activeCategory == SettingsCategory.MEMORY) {
             // v2.22 Online & Offline Search Controls (all OFF by default)
             SettingsSectionCard(
                 title = AppStrings.get(uiState.language, com.example.R.string.str_online_search_section)
@@ -3558,6 +3721,9 @@ fun SettingsScreen(
                 onAddApprovedNews = onAddApprovedNewsSummary
             )
 
+                    } // end MEMORY (offline packs)
+
+                    if (activeCategory == SettingsCategory.ADVANCED) {
             // v2.22 Optional External APIs (default OFF, keys encrypted in AndroidKeyStore)
             ExternalApisSectionCard(
                 language = uiState.language,
@@ -3568,7 +3734,11 @@ fun SettingsScreen(
                 onDeleteApi = onDeleteExternalApi
             )
 
+                    } // end ADVANCED (external APIs)
+
             Spacer(Modifier.height(20.dp))
+                }
+            }
         }
     }
 

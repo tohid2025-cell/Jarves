@@ -281,7 +281,8 @@ class JarvisRepository(private val dao: JarvisDao) {
         mayaCustomMoodEnabled: Boolean = false,
         mayaCustomMoodDescription: String = "",
         recurringRequests: List<RecurringRequestItem> = emptyList(),
-        sharedMemoryEnabled: Boolean = true
+        sharedMemoryEnabled: Boolean = true,
+        capabilitiesBlock: String = ""
     ): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val scopedNotes = notes.filter {
@@ -331,6 +332,10 @@ class JarvisRepository(private val dao: JarvisDao) {
             builder.appendLine(langInstruction)
         }
         builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
+        if (capabilitiesBlock.isNotBlank()) {
+            builder.appendLine()
+            builder.appendLine(capabilitiesBlock)
+        }
         builder.appendLine()
         val scopeHeader = if (sharedMemoryEnabled) {
             "SHARED ACROSS JARVIS & MAYA"

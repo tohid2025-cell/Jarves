@@ -163,6 +163,8 @@ fun VoiceEnrollmentScreen(
     onSaveEnrolledEmbeddings: (List<FloatArray>) -> Unit,
     onSubmitEnrollmentEmbedding: (FloatArray) -> Boolean = { true },
     onResetEnrollmentSession: () -> Unit = {},
+    onBackupForReEnrollment: () -> Unit = {},
+    onRestoreBackupVoiceprint: () -> Unit = {},
     onDeleteVoiceprint: () -> Unit,
     onResetLearnedVoiceprint: () -> Unit = {},
     onDownloadModel: () -> Unit,
@@ -371,6 +373,25 @@ fun VoiceEnrollmentScreen(
                         return@runWithTrueDeadline
                     }
 
+                    if (!verification.hasVoiceprint &&
+                        collectedEmbeddings.size < com.example.voice.MandatoryEnrollmentPolicy.INITIAL_REQUIRED_SENTENCES
+                    ) {
+                        val initialRejection = com.example.voice.MandatoryEnrollmentPolicy.initialSentenceRejection(
+                            activeSpeechMs = extraction.clearSpeechMs,
+                            peakRms = 0.05f,
+                            hasClearSpeech = extraction.clearSpeechMs > 0L
+                        )
+                        if (initialRejection != null) {
+                            withContext(Dispatchers.Main) {
+                                retryWarningText = AppStrings.get(
+                                    uiState.language,
+                                    R.string.enrollment_min_duration_hint
+                                )
+                            }
+                            return@runWithTrueDeadline
+                        }
+                    }
+
                     val embResult = onComputePhraseEmbedding(extraction.samples)
                     withContext(Dispatchers.Main) {
                         embResult.fold(
@@ -416,7 +437,16 @@ fun VoiceEnrollmentScreen(
                                         collectedEmbeddings.add(emb)
                                         enrollmentError = null
                                         retryWarningText = null
-                                        val totalVerified = (uiState.enrollmentVerifiedCount + 1).coerceAtMost(uiState.enrollmentTotalTarget)
+                                        if (!verification.hasVoiceprint &&
+                                            collectedEmbeddings.size == com.example.voice.MandatoryEnrollmentPolicy.INITIAL_REQUIRED_SENTENCES
+                                        ) {
+                                            // Save initial 2-sentence voiceprint immediately; bar starts at 2/20
+                                            onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
+                                        }
+                                        val totalVerified = maxOf(
+                                            collectedEmbeddings.size,
+                                            uiState.enrollmentVerifiedCount + 1
+                                        ).coerceAtMost(uiState.enrollmentTotalTarget)
                                         if (totalVerified >= uiState.enrollmentTotalTarget) {
                                             collectedEmbeddings.clear()
                                             currentPhraseIdx = 0
@@ -1225,12 +1255,39 @@ fun VoiceEnrollmentScreen(
                         ) {
                             Text(strings.resetLearnedVoiceprintButton, color = AmberWarn)
                         }
+                        if (verification.hasBackupVoiceprint) {
+                            OutlinedButton(
+                                onClick = onRestoreBackupVoiceprint,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("enrollment_restore_backup_button")
+                            ) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(R.string.enrollment_backup_restore_button),
+                                    color = EmeraldOk
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(
+                            text = androidx.compose.ui.res.stringResource(R.string.enrollment_reenroll_backup_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { requestStartEnrollmentFlow() },
+                                onClick = {
+                                    onBackupForReEnrollment()
+                                    collectedEmbeddings.clear()
+                                    requestStartEnrollmentFlow()
+                                },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier

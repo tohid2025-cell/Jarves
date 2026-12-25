@@ -216,7 +216,23 @@ data class JarvisUiState(
     val enrollmentTotalTarget: Int = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
     val enrollmentMilestoneMessage: String? = null,
     val enrollmentLastFailureReason: String? = null,
-    val incompleteSpeechPending: Boolean = false
+    val incompleteSpeechPending: Boolean = false,
+    val capabilities: List<com.example.domain.CapabilityItem> = emptyList(),
+    val musicFolderUri: String = "",
+    val musicSavedUrls: List<com.example.music.MusicWebLink> = emptyList(),
+    val musicPauseSeconds: Int = com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
+    val musicMuteMicDuringAds: Boolean = false,
+    val notificationAccessGranted: Boolean = false,
+    val localMusicTracks: List<com.example.music.LocalAudioTrack> = emptyList(),
+    val activeTrackTitle: String? = null,
+    val isLocalMusicPlaying: Boolean = false,
+    val activeMiniWebUrl: String? = null,
+    val activeMiniWebTitle: String = "",
+    val isMiniWebPausedTemp: Boolean = false,
+    val miniWebPauseCountdownSec: Int = 0,
+    val isAdDetectedInWeb: Boolean = false,
+    val isMicMutedForAd: Boolean = false,
+    val pendingMiniWebCommand: com.example.music.MiniWebCommand? = null
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -360,6 +376,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var lastUncertainPromptAtMs: Long = 0L
     private val enrollmentEmbeddingsList = mutableListOf<FloatArray>()
 
+    // v2.31 Music subsystem
+    private val localMusicRepo = com.example.music.LocalMusicSafRepository(application)
+    private val musicStateMachine = com.example.music.MusicPlaybackStateMachine()
+    private var miniWebPauseTimerJob: Job? = null
+    private var miniWebCmdSeq: Long = 0L
+    private var lastAssistantSpeakingState: Boolean = false
+    private var lastScannedMusicFolderUri: String = ""
+
     private data class RuntimeState(
         val hasKeyByProvider: Map<AiProvider, Boolean> = emptyMap(),
         val maskedKeysByProvider: Map<AiProvider, String> = emptyMap(),
@@ -413,7 +437,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val enrollmentVerifiedCount: Int = 0,
         val enrollmentMilestoneMessage: String? = null,
         val enrollmentLastFailureReason: String? = null,
-        val incompleteSpeechPending: Boolean = false
+        val incompleteSpeechPending: Boolean = false,
+        val capabilities: List<com.example.domain.CapabilityItem> = emptyList(),
+        val notificationAccessGranted: Boolean = false,
+        val localMusicTracks: List<com.example.music.LocalAudioTrack> = emptyList(),
+        val activeTrackTitle: String? = null,
+        val isLocalMusicPlaying: Boolean = false,
+        val activeMiniWebUrl: String? = null,
+        val activeMiniWebTitle: String = "",
+        val isMiniWebPausedTemp: Boolean = false,
+        val miniWebPauseCountdownSec: Int = 0,
+        val isAdDetectedInWeb: Boolean = false,
+        val isMicMutedForAd: Boolean = false,
+        val pendingMiniWebCommand: com.example.music.MiniWebCommand? = null
     )
 
     private var pendingEnableWakeWordAfterPermission = false
@@ -541,7 +577,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             enrollmentTotalTarget = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
             enrollmentMilestoneMessage = runtime.enrollmentMilestoneMessage,
             enrollmentLastFailureReason = runtime.enrollmentLastFailureReason,
-            incompleteSpeechPending = runtime.incompleteSpeechPending
+            incompleteSpeechPending = runtime.incompleteSpeechPending,
+            capabilities = runtime.capabilities,
+            musicFolderUri = prefs.musicFolderUri,
+            musicSavedUrls = com.example.music.MusicUrlPolicy.decodeLinks(prefs.musicSavedUrlsJson),
+            musicPauseSeconds = prefs.musicPauseSeconds,
+            musicMuteMicDuringAds = prefs.musicMuteMicDuringAds,
+            notificationAccessGranted = runtime.notificationAccessGranted,
+            localMusicTracks = runtime.localMusicTracks,
+            activeTrackTitle = runtime.activeTrackTitle,
+            isLocalMusicPlaying = runtime.isLocalMusicPlaying,
+            activeMiniWebUrl = runtime.activeMiniWebUrl,
+            activeMiniWebTitle = runtime.activeMiniWebTitle,
+            isMiniWebPausedTemp = runtime.isMiniWebPausedTemp,
+            miniWebPauseCountdownSec = runtime.miniWebPauseCountdownSec,
+            isAdDetectedInWeb = runtime.isAdDetectedInWeb,
+            isMicMutedForAd = runtime.isMicMutedForAd,
+            pendingMiniWebCommand = runtime.pendingMiniWebCommand
         )
     }.stateIn(
         scope = viewModelScope,
@@ -779,10 +831,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 runtimeState.collect { runtime ->
                     val prefs = latestPrefsSnapshot
+                    val isSpeakingNow = runtime.voiceState == VoiceSessionState.SPEAKING || runtime.isLiveSpeaking
+                    if (isSpeakingNow != lastAssistantSpeakingState) {
+                        lastAssistantSpeakingState = isSpeakingNow
+                        handleAssistantSpeakingTransitionForMusic(isSpeakingNow)
+                    }
                     FloatingOrbBus.updateState { current ->
                         current.copy(
                             amplitude = runtime.audioAmplitude,
-                            isSpeaking = runtime.voiceState == VoiceSessionState.SPEAKING || runtime.isLiveSpeaking,
+                            isSpeaking = isSpeakingNow,
                             isListening = runtime.voiceState == VoiceSessionState.LISTENING || runtime.voiceState == VoiceSessionState.LIVE_ACTIVE,
                             isThinking = runtime.voiceState == VoiceSessionState.THINKING,
                             isVoiceRejected = runtime.isStrangerRejected,
@@ -803,8 +860,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
                     liveVoiceController.crowdModeEnabled = prefs.crowdModeEnabled
                     speakerVerifier.speakingAloneLearningEnabled = prefs.speakingAloneEnabled
+                    val storedProgress = speakerVerifier.state.value.enrollmentProgressCount
+                    val resolvedCount = maxOf(enrollmentEmbeddingsList.size, storedProgress)
+                    if (speakerVerifier.state.value.hasVoiceprint && runtimeState.value.enrollmentVerifiedCount < resolvedCount) {
+                        runtimeState.update { it.copy(enrollmentVerifiedCount = resolvedCount) }
+                    }
                     speakerVerifier.autoEnrollmentIncomplete =
-                        enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                        resolvedCount < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                    musicStateMachine.onMuteMicDuringAdsChanged(prefs.musicMuteMicDuringAds)
+                    if (prefs.musicFolderUri != lastScannedMusicFolderUri) {
+                        lastScannedMusicFolderUri = prefs.musicFolderUri
+                        if (prefs.musicFolderUri.isNotBlank()) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val tracks = localMusicRepo.scanFolder(prefs.musicFolderUri)
+                                runtimeState.update { it.copy(localMusicTracks = tracks) }
+                            }
+                        } else {
+                            runtimeState.update { it.copy(localMusicTracks = emptyList()) }
+                        }
+                    }
+                    refreshCapabilities()
                     speakerVerifier.onUncertainVoiceSample = { embedding, score ->
                         viewModelScope.launch(Dispatchers.Main) {
                             val now = System.currentTimeMillis()
@@ -955,9 +1030,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     recordHeardPhrase(normalized, verifiedInTurn)
                     if (uiState.value.speakingAloneEnabled &&
                         !isEnrollmentActive &&
-                        enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                        uiState.value.enrollmentVerifiedCount < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
                     ) {
                         tryAutoEnrollFromConversation("VoiceController", capturedSamples)
+                    }
+
+                    // v2.31: Intercept music voice commands for BOTH Jarvis & Maya
+                    val musicCmd = com.example.music.MusicVoiceCommandParser.parse(normalized)
+                    if (musicCmd != null) {
+                        handleMusicVoiceCommand(musicCmd, speakReply = true, fromLiveVoice = false)
+                        return@launch
                     }
 
                     when (BengaliCommandDictionary.classifyCommand(normalized)) {
@@ -1218,12 +1300,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 recordHeardPhrase(transcript, verifiedInTurn)
                 if (state.speakingAloneEnabled &&
                     !isEnrollmentActive &&
-                    enrollmentEmbeddingsList.size < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                    state.enrollmentVerifiedCount < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
                 ) {
                     val liveSamples = liveVoiceController.consumeRecentAudioSamplesSnapshot(clearAfterRead = true)
                     tryAutoEnrollFromConversation("Live", liveSamples)
                 }
                 runtimeState.update { it.copy(partialTranscript = "") }
+
+                // v2.31: Intercept music voice commands for BOTH Jarvis & Maya
+                val musicCmd = com.example.music.MusicVoiceCommandParser.parse(transcript)
+                if (musicCmd != null) {
+                    handleMusicVoiceCommand(musicCmd, speakReply = true, fromLiveVoice = true)
+                    return@launch
+                }
 
                 val targetPersona = com.example.model.PersonaSwitchMatcher.detectTargetPersona(transcript)
                 if (targetPersona != null) {
@@ -1795,6 +1884,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
         refreshConnectivitySnapshot()
 
+        if (state.isMicMutedForAd) {
+            val msg = AppStrings.get(state.language, R.string.music_mic_muted_ad_notice)
+            runtimeState.update { it.copy(statusBanner = msg) }
+            return
+        }
+
+        // v2.31: Mandatory 2-sentence (>=3s each) initial voiceprint gate before normal conversation
+        if (state.speakerVerification.isModelPresent && !state.speakerVerification.hasVoiceprint) {
+            val msg = AppStrings.get(state.language, R.string.enrollment_gate_blocked_msg)
+            runtimeState.update { it.copy(errorMessage = msg, statusBanner = msg) }
+            return
+        }
+
         // Allow offline VoiceController fallback when offline; check active key when online
         if (online && !state.hasActiveKey) {
             runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
@@ -1926,7 +2028,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                 mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 recurringRequests = state.recurringRequests,
-                sharedMemoryEnabled = state.sharedMemoryEnabled
+                sharedMemoryEnabled = state.sharedMemoryEnabled,
+                capabilitiesBlock = currentCapabilitiesPromptBlock()
             )
             val wakeHint = if (state.wakeWordEnabled) {
                 "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
@@ -2157,7 +2260,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
             mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
             recurringRequests = state.recurringRequests,
-            sharedMemoryEnabled = state.sharedMemoryEnabled
+            sharedMemoryEnabled = state.sharedMemoryEnabled,
+            capabilitiesBlock = currentCapabilitiesPromptBlock()
         )
         val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
             persona = state.activePersona,
@@ -2240,7 +2344,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     recurringRequests = state.recurringRequests,
-                    sharedMemoryEnabled = state.sharedMemoryEnabled
+                    sharedMemoryEnabled = state.sharedMemoryEnabled,
+                    capabilitiesBlock = currentCapabilitiesPromptBlock()
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt) +
                     "\nIf the spoken audio asks to end/stop the conversation (e.g. 'Bye Jarvis' or 'বাই জারভিস'), respond starting with [BYE_JARVIS]. " +
@@ -2691,7 +2796,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     recurringRequests = state.recurringRequests,
-                    sharedMemoryEnabled = state.sharedMemoryEnabled
+                    sharedMemoryEnabled = state.sharedMemoryEnabled,
+                    capabilitiesBlock = currentCapabilitiesPromptBlock()
                 )
                 val systemPrompt = appendInstalledResourceContext(basePrompt)
 
@@ -3189,7 +3295,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
                 mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 recurringRequests = state.recurringRequests,
-                sharedMemoryEnabled = state.sharedMemoryEnabled
+                sharedMemoryEnabled = state.sharedMemoryEnabled,
+                capabilitiesBlock = currentCapabilitiesPromptBlock()
             )
             val result = aiClient.sendMessage(
                 provider = state.activeProvider,
@@ -4933,7 +5040,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE
                 com.example.voice.verification.EnrollmentConsistencyResult.RejectedInvalidEmbedding ->
                     com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR
-                else -> com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR
+                is com.example.voice.verification.EnrollmentConsistencyResult.Accepted ->
+                    com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR
             }
             val sim = (eval as? com.example.voice.verification.EnrollmentConsistencyResult.RejectedOtherVoice)?.similarityToSession
             recordEnrollmentRejection(
@@ -4944,19 +5052,34 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         enrollmentEmbeddingsList.add(embedding)
-        val count = enrollmentEmbeddingsList.size.coerceAtMost(
+        val baseCount = if (speakerVerifier.state.value.hasVoiceprint) {
+            maxOf(
+                com.example.voice.MandatoryEnrollmentPolicy.INITIAL_BAR_START,
+                runtimeState.value.enrollmentVerifiedCount + 1
+            )
+        } else {
+            enrollmentEmbeddingsList.size
+        }
+        val count = baseCount.coerceAtMost(
             com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
         )
+        if (speakerVerifier.state.value.hasVoiceprint) {
+            speakerVerifier.updateEnrollmentProgressCount(count)
+        }
         speakerVerifier.autoEnrollmentIncomplete =
             count < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
         val milestone = com.example.voice.EnrollmentStagePolicy.milestoneReached(count)
         val milestoneMsg = when (milestone) {
             com.example.voice.EnrollmentStagePolicy.STAGE_ONE_TARGET -> {
-                saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                if (!speakerVerifier.state.value.hasVoiceprint) {
+                    saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                }
                 AppStrings.get(lang, R.string.str_enrollment_milestone_10)
             }
             com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET -> {
-                saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                if (!speakerVerifier.state.value.hasVoiceprint) {
+                    saveEnrolledEmbeddings(enrollmentEmbeddingsList.toList())
+                }
                 AppStrings.get(lang, R.string.str_enrollment_milestone_20)
             }
             else -> null
@@ -5230,10 +5353,472 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             runtimeState.update { it.copy(isAccessibilityLockEnabled = enabled) }
         } catch (_: Throwable) {
         }
+        refreshCapabilities()
     }
 
     fun openAccessibilityLockSettings() {
         JarvisLockAccessibilityService.openAccessibilitySettings(getApplication())
+    }
+
+    // ---- v2.31 Capability Registry ----
+    fun refreshCapabilities() {
+        try {
+            val ctx = getApplication<Application>()
+            val prefs = latestPrefsSnapshot
+            val callPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.CALL_PHONE
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val calPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.READ_CALENDAR
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val lockEnabled = JarvisLockAccessibilityService.isEnabled(ctx)
+            val notifAccess = com.example.music.JarvisMediaNotificationListener.isNotificationAccessEnabled(ctx)
+            val savedLinks = com.example.music.MusicUrlPolicy.decodeLinks(prefs.musicSavedUrlsJson)
+            val items = com.example.domain.CapabilityRegistry.evaluate(
+                com.example.domain.CapabilityInputs(
+                    callPermissionGranted = callPerm,
+                    callToggleEnabled = prefs.phoneControl.callsEnabled,
+                    alarmToggleEnabled = prefs.phoneControl.alarmsEnabled,
+                    calendarPermissionGranted = calPerm,
+                    calendarToggleEnabled = prefs.phoneControl.calendarEnabled,
+                    navigationToggleEnabled = prefs.phoneControl.navigationEnabled,
+                    openAppsToggleEnabled = prefs.phoneControl.openAppsEnabled,
+                    lockAccessibilityEnabled = lockEnabled,
+                    lockToggleEnabled = prefs.phoneControl.lockScreenEnabled,
+                    musicFolderSelected = prefs.musicFolderUri.isNotBlank(),
+                    notificationAccessGranted = notifAccess,
+                    savedMusicUrlCount = savedLinks.size
+                )
+            )
+            runtimeState.update {
+                it.copy(
+                    capabilities = items,
+                    notificationAccessGranted = notifAccess,
+                    isAccessibilityLockEnabled = lockEnabled
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun currentCapabilitiesPromptBlock(): String {
+        val state = uiState.value
+        val items = state.capabilities.ifEmpty {
+            com.example.domain.CapabilityRegistry.evaluate(com.example.domain.CapabilityInputs())
+        }
+        return com.example.domain.CapabilityRegistry.formatPromptBlock(
+            items = items,
+            isBangla = state.language == AppLanguage.BENGALI
+        )
+    }
+
+    // ---- v2.31 Voiceprint Backup & Restore ----
+    fun backupVoiceprintForReEnrollment() {
+        speakerVerifier.backupCurrentVoiceprint()
+        resetEnrollmentSession()
+    }
+
+    fun restoreBackupVoiceprint() {
+        val lang = uiState.value.language
+        speakerVerifier.restoreBackupVoiceprint().fold(
+            onSuccess = { rec ->
+                val count = rec.enrollmentProgressCount.coerceIn(
+                    com.example.voice.MandatoryEnrollmentPolicy.INITIAL_BAR_START,
+                    com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
+                )
+                val msg = AppStrings.get(lang, R.string.enrollment_backup_restored_toast)
+                runtimeState.update {
+                    it.copy(
+                        enrollmentVerifiedCount = count,
+                        statusBanner = msg,
+                        toastMessage = msg,
+                        errorMessage = null
+                    )
+                }
+            },
+            onFailure = { err ->
+                runtimeState.update {
+                    it.copy(errorMessage = err.message ?: "No backup voiceprint found.")
+                }
+            }
+        )
+    }
+
+    // ---- v2.31 Music Subsystem ----
+    fun setMusicFolderUri(uri: android.net.Uri) {
+        localMusicRepo.takePersistableFolderPermission(uri)
+        val uriStr = uri.toString()
+        viewModelScope.launch {
+            prefsRepo.setMusicFolderUri(uriStr)
+            val tracks = withContext(Dispatchers.IO) { localMusicRepo.scanFolder(uriStr) }
+            val msg = AppStrings.get(uiState.value.language, R.string.music_folder_loaded_fmt, tracks.size)
+            runtimeState.update {
+                it.copy(
+                    localMusicTracks = tracks,
+                    toastMessage = msg,
+                    statusBanner = msg
+                )
+            }
+            refreshCapabilities()
+        }
+    }
+
+    fun clearMusicFolderUri() {
+        stopAllMusic()
+        viewModelScope.launch {
+            prefsRepo.setMusicFolderUri("")
+            runtimeState.update { it.copy(localMusicTracks = emptyList()) }
+            refreshCapabilities()
+        }
+    }
+
+    fun addMusicSavedUrl(rawUrl: String, customLabel: String = ""): Boolean {
+        val valid = com.example.music.MusicUrlPolicy.normalizeAndValidate(rawUrl) ?: return false
+        val current = com.example.music.MusicUrlPolicy.decodeLinks(latestPrefsSnapshot.musicSavedUrlsJson)
+        val label = customLabel.trim().ifBlank { com.example.music.MusicUrlPolicy.deriveLabelFromUrl(valid) }
+        val updated = (current.filterNot { it.url == valid } + com.example.music.MusicWebLink(
+            label = label,
+            url = valid
+        )).take(com.example.music.MusicUrlPolicy.MAX_SAVED_LINKS)
+        viewModelScope.launch {
+            prefsRepo.setMusicSavedUrlsJson(com.example.music.MusicUrlPolicy.encodeLinks(updated))
+            refreshCapabilities()
+        }
+        return true
+    }
+
+    fun removeMusicSavedUrl(linkId: String) {
+        val current = com.example.music.MusicUrlPolicy.decodeLinks(latestPrefsSnapshot.musicSavedUrlsJson)
+        val target = current.firstOrNull { it.id == linkId }
+        val updated = current.filterNot { it.id == linkId }
+        if (target != null && runtimeState.value.activeMiniWebUrl == target.url) {
+            closeMiniWebOverlay()
+        }
+        viewModelScope.launch {
+            prefsRepo.setMusicSavedUrlsJson(com.example.music.MusicUrlPolicy.encodeLinks(updated))
+            refreshCapabilities()
+        }
+    }
+
+    fun setMusicPauseSeconds(seconds: Int) {
+        viewModelScope.launch { prefsRepo.setMusicPauseSeconds(seconds) }
+    }
+
+    fun setMusicMuteMicDuringAds(enabled: Boolean) {
+        val muted = musicStateMachine.onMuteMicDuringAdsChanged(enabled)
+        runtimeState.update { it.copy(isMicMutedForAd = muted) }
+        viewModelScope.launch { prefsRepo.setMusicMuteMicDuringAds(enabled) }
+    }
+
+    fun openNotificationAccessSettings() {
+        com.example.music.JarvisMediaNotificationListener.openNotificationAccessSettings(getApplication())
+    }
+
+    fun refreshNotificationAccessStatus() {
+        refreshCapabilities()
+    }
+
+    fun openMusicWebLink(link: com.example.music.MusicWebLink) {
+        localMusicRepo.stop()
+        miniWebPauseTimerJob?.cancel()
+        musicStateMachine.onUserManualPlay()
+        runtimeState.update {
+            it.copy(
+                isLocalMusicPlaying = false,
+                activeTrackTitle = null,
+                activeMiniWebUrl = link.url,
+                activeMiniWebTitle = link.label,
+                isMiniWebPausedTemp = false,
+                miniWebPauseCountdownSec = 0,
+                isAdDetectedInWeb = false
+            )
+        }
+    }
+
+    fun closeMiniWebOverlay() {
+        miniWebPauseTimerJob?.cancel()
+        val mutedAfter = musicStateMachine.onWebPageClosed()
+        runtimeState.update {
+            it.copy(
+                activeMiniWebUrl = null,
+                activeMiniWebTitle = "",
+                isMiniWebPausedTemp = false,
+                miniWebPauseCountdownSec = 0,
+                isAdDetectedInWeb = false,
+                isMicMutedForAd = mutedAfter,
+                pendingMiniWebCommand = null
+            )
+        }
+    }
+
+    fun triggerMiniWebPlay() {
+        miniWebPauseTimerJob?.cancel()
+        musicStateMachine.onUserManualPlay()
+        miniWebCmdSeq += 1L
+        runtimeState.update {
+            it.copy(
+                isMiniWebPausedTemp = false,
+                miniWebPauseCountdownSec = 0,
+                pendingMiniWebCommand = com.example.music.MiniWebCommand(
+                    seq = miniWebCmdSeq,
+                    type = com.example.music.MiniWebCommand.Type.PLAY
+                )
+            )
+        }
+    }
+
+    fun triggerMiniWebPauseTimer() {
+        miniWebPauseTimerJob?.cancel()
+        val pauseSec = latestPrefsSnapshot.musicPauseSeconds
+        runtimeState.update {
+            it.copy(isMiniWebPausedTemp = true, miniWebPauseCountdownSec = pauseSec)
+        }
+        miniWebPauseTimerJob = viewModelScope.launch {
+            var remaining = pauseSec
+            while (remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                runtimeState.update { it.copy(miniWebPauseCountdownSec = remaining) }
+            }
+            if (runtimeState.value.activeMiniWebUrl != null) {
+                triggerMiniWebPlay()
+            }
+        }
+    }
+
+    fun triggerMiniWebNext() {
+        miniWebCmdSeq += 1L
+        runtimeState.update {
+            it.copy(
+                pendingMiniWebCommand = com.example.music.MiniWebCommand(
+                    seq = miniWebCmdSeq,
+                    type = com.example.music.MiniWebCommand.Type.NEXT
+                )
+            )
+        }
+    }
+
+    fun onMiniWebAdStateChanged(isAdPlaying: Boolean) {
+        val muted = musicStateMachine.onAdPlaybackDetected(isAdPlaying)
+        if (muted && runtimeState.value.voiceState == VoiceSessionState.LISTENING) {
+            voiceController.stopListening()
+        }
+        runtimeState.update {
+            it.copy(isAdDetectedInWeb = isAdPlaying, isMicMutedForAd = muted)
+        }
+    }
+
+    fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack) {
+        closeMiniWebOverlay()
+        musicStateMachine.onUserManualPlay()
+        val ok = localMusicRepo.playTrack(
+            track = track,
+            onCompletion = {
+                viewModelScope.launch(Dispatchers.Main) {
+                    val next = localMusicRepo.playNext()
+                    runtimeState.update {
+                        it.copy(
+                            activeTrackTitle = next?.title,
+                            isLocalMusicPlaying = next != null
+                        )
+                    }
+                }
+            },
+            onError = { err ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    runtimeState.update { it.copy(errorMessage = err, isLocalMusicPlaying = false) }
+                }
+            }
+        )
+        if (ok) {
+            runtimeState.update {
+                it.copy(activeTrackTitle = track.title, isLocalMusicPlaying = true)
+            }
+        }
+    }
+
+    fun stopAllMusic() {
+        musicStateMachine.onUserManualStopOrPause()
+        localMusicRepo.stop()
+        closeMiniWebOverlay()
+        if (runtimeState.value.notificationAccessGranted) {
+            com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                getApplication(),
+                com.example.music.MediaTransportAction.STOP
+            )
+        }
+        runtimeState.update {
+            it.copy(isLocalMusicPlaying = false, activeTrackTitle = null)
+        }
+    }
+
+    private fun handleAssistantSpeakingTransitionForMusic(isSpeakingNow: Boolean) {
+        val cur = runtimeState.value
+        val musicActive = cur.isLocalMusicPlaying ||
+            (cur.activeMiniWebUrl != null && !cur.isMiniWebPausedTemp) ||
+            (cur.notificationAccessGranted && com.example.music.JarvisMediaNotificationListener.getActiveMediaLabel(getApplication()) != null)
+        if (isSpeakingNow) {
+            if (musicStateMachine.onAssistantSpeechStarted(musicActive)) {
+                if (cur.isLocalMusicPlaying) localMusicRepo.pause()
+                if (cur.activeMiniWebUrl != null) {
+                    miniWebCmdSeq += 1L
+                    runtimeState.update {
+                        it.copy(
+                            pendingMiniWebCommand = com.example.music.MiniWebCommand(
+                                seq = miniWebCmdSeq,
+                                type = com.example.music.MiniWebCommand.Type.PAUSE
+                            )
+                        )
+                    }
+                }
+                if (cur.notificationAccessGranted) {
+                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                        getApplication(),
+                        com.example.music.MediaTransportAction.PAUSE
+                    )
+                }
+            }
+        } else {
+            if (musicStateMachine.onAssistantSpeechFinished()) {
+                if (cur.isLocalMusicPlaying) localMusicRepo.resume()
+                if (cur.activeMiniWebUrl != null && !cur.isMiniWebPausedTemp) {
+                    miniWebCmdSeq += 1L
+                    runtimeState.update {
+                        it.copy(
+                            pendingMiniWebCommand = com.example.music.MiniWebCommand(
+                                seq = miniWebCmdSeq,
+                                type = com.example.music.MiniWebCommand.Type.PLAY
+                            )
+                        )
+                    }
+                }
+                if (cur.notificationAccessGranted) {
+                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                        getApplication(),
+                        com.example.music.MediaTransportAction.PLAY
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleMusicVoiceCommand(
+        cmd: com.example.music.MusicVoiceCommand,
+        speakReply: Boolean,
+        fromLiveVoice: Boolean
+    ) {
+        val lang = uiState.value.language
+        val isBn = lang == AppLanguage.BENGALI
+        val reply: String = when (cmd) {
+            is com.example.music.MusicVoiceCommand.PlaySong -> {
+                val track = localMusicRepo.findBestMatch(cmd.query, runtimeState.value.localMusicTracks)
+                if (track != null) {
+                    playLocalMusicTrack(track)
+                    if (isBn) "বাজাচ্ছি: ${track.title}" else "Playing ${track.title}."
+                } else if (runtimeState.value.notificationAccessGranted) {
+                    musicStateMachine.onUserManualPlay()
+                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                        getApplication(), com.example.music.MediaTransportAction.PLAY
+                    )
+                    if (isBn) {
+                        "ফোল্ডারে '${cmd.query}' পাইনি, তবে সক্রিয় মিউজিক অ্যাপ চালু করেছি।"
+                    } else {
+                        "I couldn't find '${cmd.query}' in your folder, so I resumed your active music app."
+                    }
+                } else {
+                    if (isBn) {
+                        "'${cmd.query}' খুঁজে পাইনি। মিউজিক সেটিংসে ফোল্ডার বাছাই করুন বা লিংক যোগ করুন।"
+                    } else {
+                        "I couldn't find '${cmd.query}'. Pick a Music folder or add a link in Music settings."
+                    }
+                }
+            }
+            com.example.music.MusicVoiceCommand.Pause -> {
+                musicStateMachine.onUserManualStopOrPause()
+                localMusicRepo.pause()
+                if (runtimeState.value.activeMiniWebUrl != null) {
+                    triggerMiniWebPauseTimer()
+                }
+                com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                    getApplication(), com.example.music.MediaTransportAction.PAUSE
+                )
+                if (isBn) "গান পজ করা হয়েছে।" else "Music paused."
+            }
+            com.example.music.MusicVoiceCommand.Resume -> {
+                musicStateMachine.onUserManualPlay()
+                if (runtimeState.value.activeMiniWebUrl != null) {
+                    triggerMiniWebPlay()
+                } else if (!localMusicRepo.resume()) {
+                    com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                        getApplication(), com.example.music.MediaTransportAction.PLAY
+                    )
+                }
+                if (isBn) "গান আবার চালু হয়েছে।" else "Resuming music."
+            }
+            com.example.music.MusicVoiceCommand.Stop -> {
+                stopAllMusic()
+                if (isBn) "গান বন্ধ করা হয়েছে।" else "Music stopped."
+            }
+            com.example.music.MusicVoiceCommand.Next -> {
+                when {
+                    runtimeState.value.activeMiniWebUrl != null -> {
+                        triggerMiniWebNext()
+                        if (isBn) "পরের গান চালাচ্ছি।" else "Skipping to next track."
+                    }
+                    runtimeState.value.isLocalMusicPlaying -> {
+                        val next = localMusicRepo.playNext()
+                        runtimeState.update { it.copy(activeTrackTitle = next?.title, isLocalMusicPlaying = next != null) }
+                        if (next != null) {
+                            if (isBn) "পরের গান: ${next.title}" else "Next track: ${next.title}."
+                        } else {
+                            if (isBn) "আর কোনো গান নেই।" else "No more tracks in the folder."
+                        }
+                    }
+                    runtimeState.value.notificationAccessGranted -> {
+                        com.example.music.JarvisMediaNotificationListener.sendTransportAction(
+                            getApplication(), com.example.music.MediaTransportAction.NEXT
+                        )
+                        if (isBn) "পরের গানে যাচ্ছি।" else "Playing next song."
+                    }
+                    else -> {
+                        if (isBn) "নোটিফিকেশন অ্যাক্সেসের অনুমতি দেওয়া নেই।" else "Notification Access permission is not granted."
+                    }
+                }
+            }
+            is com.example.music.MusicVoiceCommand.SearchWeb -> {
+                val activeUrl = runtimeState.value.activeMiniWebUrl
+                val savedLinks = com.example.music.MusicUrlPolicy.decodeLinks(latestPrefsSnapshot.musicSavedUrlsJson)
+                if (activeUrl == null && savedLinks.isEmpty()) {
+                    if (isBn) {
+                        "মিউজিক সেটিংসে এখনো কোনো মিউজিক ওয়েবপেজ লিংক যোগ করা হয়নি।"
+                    } else {
+                        "No music webpage link has been added in Music settings yet."
+                    }
+                } else {
+                    if (activeUrl == null) {
+                        openMusicWebLink(savedLinks.first())
+                    }
+                    viewModelScope.launch {
+                        if (activeUrl == null) delay(900L)
+                        miniWebCmdSeq += 1L
+                        runtimeState.update {
+                            it.copy(
+                                pendingMiniWebCommand = com.example.music.MiniWebCommand(
+                                    seq = miniWebCmdSeq,
+                                    type = com.example.music.MiniWebCommand.Type.SEARCH,
+                                    query = cmd.query
+                                )
+                            )
+                        }
+                    }
+                    if (isBn) "ওয়েবপেজে '${cmd.query}' সার্চ করছি।" else "Searching for '${cmd.query}' in the music webpage."
+                }
+            }
+        }
+        runtimeState.update { it.copy(statusBanner = reply, toastMessage = reply) }
+        if (speakReply && !fromLiveVoice && uiState.value.autoSpeakReplies) {
+            speakAsActivePersona(reply, uiState.value)
+        }
     }
 
     fun resetLearnedVoiceprint() {
@@ -5279,6 +5864,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Exception) {
         }
         networkCallback = null
+        miniWebPauseTimerJob?.cancel()
+        localMusicRepo.stop()
         LiveVoiceServiceBus.onStopLiveRequested = null
         FloatingOrbBus.onOrbTapped = null
         FloatingOrbBus.onOrbPositionChanged = null

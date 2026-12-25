@@ -276,3 +276,33 @@ object ConversationalEnrollmentPolicy {
     }
 }
 
+/**
+ * Mandatory initial voice enrollment rule (v2.31):
+ * - First launch (no saved voiceprint): 2 sentences required, each >= 3 seconds of clear speech.
+ * - Blocks normal conversation until those 2 sentences build and save the initial voiceprint.
+ * - Progress bar starts at 2/20 once the initial print is saved.
+ */
+object MandatoryEnrollmentPolicy {
+    const val INITIAL_REQUIRED_SENTENCES: Int = 2
+    const val MIN_INITIAL_SENTENCE_MS: Long = 3000L
+    const val INITIAL_BAR_START: Int = 2
+    const val MIN_INITIAL_PEAK_RMS: Float = ConversationalEnrollmentPolicy.MIN_PEAK_RMS
+
+    fun canStartConversation(hasInitialVoiceprint: Boolean): Boolean = hasInitialVoiceprint
+
+    fun initialSentenceRejection(
+        activeSpeechMs: Long,
+        peakRms: Float,
+        hasClearSpeech: Boolean
+    ): AutoEnrollmentRejectionReason? = when {
+        peakRms < MIN_INITIAL_PEAK_RMS -> AutoEnrollmentRejectionReason.TOO_QUIET
+        activeSpeechMs < MIN_INITIAL_SENTENCE_MS -> AutoEnrollmentRejectionReason.TOO_SHORT
+        !hasClearSpeech -> AutoEnrollmentRejectionReason.NO_CLEAR_SPEECH
+        else -> null
+    }
+
+    fun initialBarCount(hasInitialVoiceprint: Boolean, storedProgress: Int): Int {
+        if (!hasInitialVoiceprint) return 0
+        return storedProgress.coerceIn(INITIAL_BAR_START, EnrollmentStagePolicy.TOTAL_TARGET)
+    }
+}

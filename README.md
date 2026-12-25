@@ -12,8 +12,13 @@ Read this in Bangla: [README.bn.md](README.bn.md)
 - Switch languages anytime using the **`EN | বাং`** toggle on the **Home** screen or inside **Settings**.
 - Voice recognition works in both **English** and **Bangla**.
 
-## Current Features
+## Current Features (v2.31 — versionCode 42)
 
+- Modular Settings Hub with 11 lightweight category cards, 180ms slide transitions, scroll restoration, and lazy loading
+- Music section with zero-copy SAF folder picker, Notification Access controls (YouTube Music / Spotify), foreground-only corner audio-only mini webpage (5s/10s pause auto-resume, no downloads, no background playback, no ad skipping), Mute Mic During Ads toggle (default OFF), YouTube policy notice, Jarvis/Maya voice music control, and auto-pause while speaking
+- Dynamic Capability Registry injected into every turn with explicit EN/BN disabled reasons (e.g., `"Calling permission is not granted."`)
+- Mandatory 2-sentence (`>= 3s` each) initial voice enrollment starting the progress bar at `2 / 20`, matching Speaking Alone turns against the initial print, plus backup/restore on re-enrollment
+- Strict Maya boundaries forbidding possessiveness, jealousy, surveillance, guilt-trips, and dependency in both Warm & Affectionate and Custom moods
 - Wake word `"hey Jarvis"` / `"জার্ভিস"` and `"bye Jarvis"` / `"বাই জার্ভিস"`
 - Hands-free listening that starts when the app opens
 - Only My Voice mode: voiceprint lock, the app replies only to your voice

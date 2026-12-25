@@ -15,7 +15,8 @@ data class VoiceprintRecord(
     val lastAdaptedAtMs: Long? = null,
     val driftLocked: Boolean = false,
     val enrolledMinScore: Float? = null,
-    val enrolledMaxScore: Float? = null
+    val enrolledMaxScore: Float? = null,
+    val enrollmentProgressCount: Int = 2
 ) {
     /** Active embedding used for runtime speaker matching. */
     val embedding: FloatArray
@@ -34,6 +35,7 @@ data class VoiceprintRecord(
 class VoiceprintStore(context: Context) {
 
     private val storeFile = File(context.applicationContext.filesDir, "jarvis_voiceprint.json")
+    private val backupFile = File(context.applicationContext.filesDir, "jarvis_voiceprint_backup.json")
     private val lock = Any()
 
     fun hasVoiceprint(): Boolean = loadVoiceprint() != null
@@ -87,7 +89,11 @@ class VoiceprintStore(context: Context) {
                     lastAdaptedAtMs = lastAdapted,
                     driftLocked = json.optBoolean("driftLocked", false),
                     enrolledMinScore = minSc,
-                    enrolledMaxScore = maxSc
+                    enrolledMaxScore = maxSc,
+                    enrollmentProgressCount = json.optInt(
+                        "enrollmentProgressCount",
+                        json.optInt("phraseCount", 2).coerceAtLeast(2)
+                    ).coerceIn(2, 20)
                 )
             } catch (_: Exception) {
                 null
@@ -115,7 +121,8 @@ class VoiceprintStore(context: Context) {
                 lastAdaptedAtMs = null,
                 driftLocked = false,
                 enrolledMinScore = enrolledMinScore,
-                enrolledMaxScore = enrolledMaxScore
+                enrolledMaxScore = enrolledMaxScore,
+                enrollmentProgressCount = phraseCount.coerceIn(2, 20)
             )
             writeRecordLocked(record)
             return record
@@ -180,6 +187,7 @@ class VoiceprintStore(context: Context) {
             .put("modelAssetName", record.modelAssetName)
             .put("adaptationCount", record.adaptationCount)
             .put("driftLocked", record.driftLocked)
+            .put("enrollmentProgressCount", record.enrollmentProgressCount.coerceIn(2, 20))
         if (record.lastAdaptedAtMs != null) {
             obj.put("lastAdaptedAtMs", record.lastAdaptedAtMs)
         }
@@ -198,6 +206,71 @@ class VoiceprintStore(context: Context) {
         if (!tmpFile.renameTo(storeFile)) {
             tmpFile.copyTo(storeFile, overwrite = true)
             tmpFile.delete()
+        }
+    }
+
+    fun updateEnrollmentProgressCount(progressCount: Int): VoiceprintRecord? {
+        synchronized(lock) {
+            val current = loadVoiceprint() ?: return null
+            val updated = current.copy(enrollmentProgressCount = progressCount.coerceIn(2, 20))
+            writeRecordLocked(updated)
+            return updated
+        }
+    }
+
+    fun hasBackup(): Boolean {
+        synchronized(lock) {
+            return backupFile.exists() && backupFile.length() > 0L
+        }
+    }
+
+    fun backupCurrentVoiceprint(): Boolean {
+        synchronized(lock) {
+            if (!storeFile.exists() || storeFile.length() == 0L) return false
+            return try {
+                val tmp = File(backupFile.parentFile, "jarvis_voiceprint_backup.json.tmp")
+                val bytes = storeFile.readBytes()
+                java.io.FileOutputStream(tmp).use { fos ->
+                    fos.write(bytes)
+                    fos.fd.sync()
+                }
+                if (!tmp.renameTo(backupFile)) {
+                    tmp.copyTo(backupFile, overwrite = true)
+                    tmp.delete()
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun restoreBackup(): VoiceprintRecord? {
+        synchronized(lock) {
+            if (!backupFile.exists() || backupFile.length() == 0L) return null
+            return try {
+                val tmp = File(storeFile.parentFile, "jarvis_voiceprint.json.tmp")
+                val bytes = backupFile.readBytes()
+                java.io.FileOutputStream(tmp).use { fos ->
+                    fos.write(bytes)
+                    fos.fd.sync()
+                }
+                if (!tmp.renameTo(storeFile)) {
+                    tmp.copyTo(storeFile, overwrite = true)
+                    tmp.delete()
+                }
+                loadVoiceprint()
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    fun deleteBackup() {
+        synchronized(lock) {
+            runCatching {
+                if (backupFile.exists()) backupFile.delete()
+            }
         }
     }
 

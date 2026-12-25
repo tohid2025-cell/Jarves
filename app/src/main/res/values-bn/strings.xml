@@ -690,5 +690,77 @@
     <string name="str_maya_custom_mood_saved">কাস্টম মুডের বর্ণনা সেভ হয়েছে।</string>
     <string name="str_maya_custom_mood_boundary_note">বাধ্যতামূলক সীমা: \"আমাকে ছাড়া চলবে না\" ধরনের কথা সবসময় নিষিদ্ধ — কোনো বর্ণনা দিয়েও এটি বদলানো যাবে না।</string>
     <string name="str_maya_custom_mood_forbidden_blocked">নিষিদ্ধ নির্ভরতা বাক্য (\"আমাকে ছাড়া চলবে না\") বাদ দেওয়া হয়েছে। বাধ্যতামূলক নিরাপত্তা সীমা চালু আছে।</string>
+
+    <!-- v2.31 Modular Settings Hub, Music, Capabilities & Mandatory 2-Sentence Enrollment -->
+    <string name="jarvis_media_listener_label">Jarvis মিউজিক কন্ট্রোল</string>
+    <string name="settings_hub_subtitle">জার্ভিস ও মায়া সাজাতে একটি বিভাগ বেছে নিন।</string>
+    <string name="settings_back_to_hub">সেটিংস</string>
+    <string name="settings_cat_language">ভাষা ও মডেল</string>
+    <string name="settings_cat_language_desc">বাংলা ও ইংরেজি, AI প্রোভাইডার ও কী</string>
+    <string name="settings_cat_voice">ভয়েস ও স্পিকার</string>
+    <string name="settings_cat_voice_desc">ভয়েস মডেল, এনরোলমেন্ট ও মাইক সেটিংস</string>
+    <string name="settings_cat_maya">মায়া</string>
+    <string name="settings_cat_maya_desc">স্টাইল, মেজাজ, কাস্টম মুড ও নিরাপত্তা</string>
+    <string name="settings_cat_memory">মেমোরি ও অফলাইন</string>
+    <string name="settings_cat_memory_desc">সংরক্ষিত মেমোরি, ক্যাশ ও অফলাইন প্যাক</string>
+    <string name="settings_cat_music">মিউজিক</string>
+    <string name="settings_cat_music_desc">ফোনের গান, অ্যাপ কন্ট্রোল ও মিনি ওয়েবপেজ</string>
+    <string name="settings_cat_phone_control">ফোন কন্ট্রোল</string>
+    <string name="settings_cat_phone_control_desc">কল, অ্যালার্ম, ক্যালেন্ডার, ম্যাপ ও লক</string>
+    <string name="settings_cat_capabilities">সক্ষমতা তালিকা</string>
+    <string name="settings_cat_capabilities_desc">কোন ফিচার চালু ও বন্ধের স্পষ্ট কারণ</string>
+    <string name="settings_cat_diagnostics">ডায়াগনস্টিক</string>
+    <string name="settings_cat_diagnostics_desc">লগ ও এনরোলমেন্ট রিপোর্ট</string>
+    <string name="settings_cat_updates">আপডেট</string>
+    <string name="settings_cat_updates_desc">নতুন ভার্সন ও চেঞ্জলগ দেখুন</string>
+    <string name="settings_cat_battery">ব্যাটারি ও ব্যাকগ্রাউন্ড</string>
+    <string name="settings_cat_battery_desc">ভয়েস সার্ভিস চালু রাখুন</string>
+    <string name="settings_cat_advanced">উন্নত</string>
+    <string name="settings_cat_advanced_desc">কাস্টম মডেল URL ও এক্সটার্নাল API</string>
+
+    <string name="music_policy_youtube_notice">নীতিগত নোটিশ: ইউটিউবের নীতি পরিবর্তন হলে এই ফিচারটি বন্ধ হতে পারে। ডাউনলোড, ব্যাকগ্রাউন্ড চালানো ও বিজ্ঞাপন স্কিপ সমর্থিত নয়।</string>
+    <string name="music_local_section_title">ফোনের মিউজিক ফোল্ডার (কপি ছাড়াই)</string>
+    <string name="music_local_pick_folder">মিউজিক ফোল্ডার বাছাই করুন</string>
+    <string name="music_local_change_folder">ফোল্ডার বদলান</string>
+    <string name="music_local_clear_folder">ফোল্ডার সরান</string>
+    <string name="music_local_empty">কোনো ফোল্ডার বাছাই করা হয়নি। জার্ভিস ফাইল কপি না করেই ফোনের মিউজিক ফোল্ডার থেকে গান বাজাবে।</string>
+    <string name="music_folder_loaded_fmt">বাছাই করা ফোল্ডার থেকে %1$d টি গান পাওয়া গেছে।</string>
+    <string name="music_local_stop_button">গান বন্ধ করুন</string>
+    <string name="music_notif_section_title">YouTube Music ও Spotify নিয়ন্ত্রণ</string>
+    <string name="music_notif_granted">নোটিফিকেশন অ্যাক্সেস চালু আছে (প্লে / পজ / নেক্সট প্রস্তুত)।</string>
+    <string name="music_notif_needed">YouTube Music ও Spotify নিয়ন্ত্রণ করতে নোটিফিকেশন অ্যাক্সেস চালু করুন।</string>
+    <string name="music_notif_open_settings">নোটিফিকেশন অ্যাক্সেস খুলুন</string>
+    <string name="music_pause_timer_title">মিনি ওয়েবপেজ পজ টাইমার</string>
+    <string name="music_pause_timer_desc">পজ করার পর নির্ধারিত সময় শেষে অডিও আবার চালু হবে।</string>
+    <string name="music_mute_ads_title">বিজ্ঞাপনের সময় মাইক মিউট</string>
+    <string name="music_mute_ads_desc">ঐচ্ছিক (ডিফল্ট বন্ধ)। মিনি ওয়েবপেজে বিজ্ঞাপন চললে মাইক মিউট থাকবে এবং গান শুরু হলে আবার আনমিউট হবে।</string>
+    <string name="music_saved_links_title">কর্নার অডিও-অনলি মিউজিক লিংক</string>
+    <string name="music_url_label_hint">নাম (ঐচ্ছিক, যেমন YouTube)</string>
+    <string name="music_url_input_hint">https://m.youtube.com</string>
+    <string name="music_url_add_button">লিংক সেভ করুন</string>
+    <string name="music_url_invalid">সঠিক http:// বা https:// লিংক লিখুন।</string>
+    <string name="music_url_open_button">খুলুন</string>
+    <string name="music_url_remove_desc">সেভ করা মিউজিক লিংক মুছুন</string>
+    <string name="music_audio_only_badge">শুধু অডিও • ব্যাকগ্রাউন্ড নেই</string>
+    <string name="music_ad_detected_badge">বিজ্ঞাপন চলছে</string>
+    <string name="music_paused_countdown_fmt">পজ • %1$d সে. পরে চলবে</string>
+    <string name="music_ctrl_play">অডিও চালান</string>
+    <string name="music_ctrl_next">পরের গান</string>
+    <string name="music_ctrl_close">মিউজিক উইন্ডো বন্ধ করুন</string>
+    <string name="music_mic_muted_ad_notice">বিজ্ঞাপন শেষ না হওয়া পর্যন্ত মাইক মিউট আছে।</string>
+
+    <string name="cap_status_enabled">চালু</string>
+    <string name="cap_status_permission">অনুমতি প্রয়োজন</string>
+    <string name="cap_status_unavailable">বন্ধ / নেই</string>
+    <string name="cap_refresh_button">স্ট্যাটাস রিফ্রেশ করুন</string>
+    <string name="cap_intro_note">প্রতিবার কথা বলার আগে জার্ভিস ও মায়া এই তালিকা দেখে নেয় এবং কোনো সুবিধা বন্ধ থাকলে স্পষ্ট কারণ জানায়।</string>
+
+    <string name="enrollment_gate_blocked_msg">কথোপকথন শুরু করার আগে বাধ্যতামূলক ২টি বাক্যের ভয়েস সেটআপ (প্রতিটি ≥৩ সে.) সম্পন্ন করুন।</string>
+    <string name="enrollment_gate_banner_title">বাধ্যতামূলক ভয়েস সেটআপ (২টি বাক্য, প্রতিটি ৩ সে.)</string>
+    <string name="enrollment_gate_banner_cta">শুরু করুন</string>
+    <string name="enrollment_backup_restore_button">ব্যাকআপ ভয়েসপ্রিন্ট ফিরিয়ে আনুন</string>
+    <string name="enrollment_backup_restored_toast">আগের ব্যাকআপ ভয়েসপ্রিন্ট ফিরিয়ে আনা হয়েছে।</string>
+    <string name="enrollment_reenroll_backup_note">নতুন করে এনরোল করলে আগের ভয়েসপ্রিন্ট ব্যাকআপ হিসেবে থাকবে — যেকোনো সময় ফিরিয়ে আনতে পারবেন।</string>
+    <string name="enrollment_min_duration_hint">প্রতিটি বাক্য অন্তত ৩ সেকেন্ড পরিষ্কার করে বলুন (প্রগ্রেস বার ২/২০ থেকে শুরু হবে)।</string>
 </resources>
 

@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v230VersionManifestMatchesBuildConfig() {
-        assertEquals(41, BuildConfig.VERSION_CODE)
-        assertEquals("2.30", BuildConfig.VERSION_NAME)
+    fun v231VersionManifestMatchesBuildConfig() {
+        assertEquals(42, BuildConfig.VERSION_CODE)
+        assertEquals("2.31", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(41, parsed!!.versionCode)
-        assertEquals("2.30", parsed.versionName)
+        assertEquals(42, parsed!!.versionCode)
+        assertEquals("2.31", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.30"))
-        assertTrue(parsed.changelogBn.contains("v2.30"))
+        assertTrue(parsed.changelogEn.contains("v2.31"))
+        assertTrue(parsed.changelogBn.contains("v2.31"))
     }
 
     @Test
@@ -1891,7 +1891,174 @@ class ExampleUnitTest {
         assertEquals(10, com.example.voice.EnrollmentStagePolicy.milestoneReached(10))
         assertEquals(20, com.example.voice.EnrollmentStagePolicy.milestoneReached(20))
     }
+
+    @Test
+    fun v231SettingsHubCategoriesCoverAllSections() {
+        val cats = com.example.ui.screens.SettingsCategory.entries
+        assertEquals(11, cats.size)
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.LANGUAGE))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.VOICE))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MAYA))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MEMORY))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MUSIC))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.PHONE_CONTROL))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.CAPABILITIES))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.DIAGNOSTICS))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.UPDATES))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.BATTERY))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.ADVANCED))
+    }
+
+    @Test
+    fun v231MusicUrlPolicyCommandsPauseTimerAndAdMuteStateMachine() {
+        // URL validation & normalization
+        assertEquals("https://m.youtube.com", com.example.music.MusicUrlPolicy.normalizeAndValidate("m.youtube.com"))
+        assertEquals("https://open.spotify.com/playlist/123", com.example.music.MusicUrlPolicy.normalizeAndValidate("https://open.spotify.com/playlist/123"))
+        assertNull(com.example.music.MusicUrlPolicy.normalizeAndValidate("javascript:alert(1)"))
+        assertNull(com.example.music.MusicUrlPolicy.normalizeAndValidate("file:///etc/passwd"))
+        assertNull(com.example.music.MusicUrlPolicy.normalizeAndValidate("   "))
+
+        // Pause timer default 5s, configurable 10s
+        assertEquals(5, com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS)
+        assertEquals(5, com.example.music.MusicUrlPolicy.sanitizePauseSeconds(3))
+        assertEquals(10, com.example.music.MusicUrlPolicy.sanitizePauseSeconds(10))
+
+        // Bilingual voice command parser for Jarvis & Maya
+        assertEquals(
+            com.example.music.MusicVoiceCommand.PlaySong("believer"),
+            com.example.music.MusicVoiceCommandParser.parse("Jarvis play Believer")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommand.PlaySong("বসন্ত বাতাসে"),
+            com.example.music.MusicVoiceCommandParser.parse("মায়া বসন্ত বাতাসে গান চালাও")
+        )
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, com.example.music.MusicVoiceCommandParser.parse("pause music"))
+        assertEquals(com.example.music.MusicVoiceCommand.Stop, com.example.music.MusicVoiceCommandParser.parse("গান বন্ধ করো"))
+        assertEquals(com.example.music.MusicVoiceCommand.Next, com.example.music.MusicVoiceCommandParser.parse("পরের গান"))
+        assertEquals(
+            com.example.music.MusicVoiceCommand.SearchWeb("lofi beats"),
+            com.example.music.MusicVoiceCommandParser.parse("search in music webpage for lofi beats")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommand.SearchWeb("রবীন্দ্র সংগীত"),
+            com.example.music.MusicVoiceCommandParser.parse("ওয়েবপেজে রবীন্দ্র সংগীত সার্চ করো")
+        )
+
+        // Auto-pause while speaking + resume after, plus manual stop override
+        val sm = com.example.music.MusicPlaybackStateMachine()
+        assertFalse(sm.isMicMutedForAd) // default OFF
+        assertTrue(sm.onAssistantSpeechStarted(isMusicCurrentlyPlaying = true))
+        assertTrue(sm.onAssistantSpeechFinished())
+        sm.onUserManualStopOrPause()
+        assertFalse(sm.onAssistantSpeechStarted(isMusicCurrentlyPlaying = true))
+        assertFalse(sm.onAssistantSpeechFinished())
+
+        // Mute Mic During Ads toggle (default OFF, mutes ONLY when toggle ON && ad playing)
+        assertFalse(sm.onAdPlaybackDetected(true))
+        assertTrue(sm.onMuteMicDuringAdsChanged(true))
+        assertTrue(sm.isMicMutedForAd)
+        assertFalse(sm.onAdPlaybackDetected(false))
+        assertTrue(sm.onAdPlaybackDetected(true))
+        assertFalse(sm.onWebPageClosed())
+    }
+
+    @Test
+    fun v231CapabilityRegistryReportsLiveStatusesAndExplicitReasons() {
+        val disabledInputs = com.example.domain.CapabilityInputs(
+            callToggleEnabled = true,
+            callPermissionGranted = false,
+            musicFolderSelected = false,
+            notificationAccessGranted = false,
+            savedMusicUrlCount = 0
+        )
+        val items = com.example.domain.CapabilityRegistry.evaluate(disabledInputs)
+        val calls = items.first { it.id == com.example.domain.CapabilityId.CALLS }
+        assertEquals(com.example.domain.CapabilityStatus.PERMISSION_NEEDED, calls.status)
+        assertEquals("Calling permission is not granted.", calls.reasonEn)
+        assertEquals("কল করার অনুমতি দেওয়া নেই।", calls.reasonBn)
+
+        val videoDl = items.first { it.id == com.example.domain.CapabilityId.VIDEO_DOWNLOAD }
+        assertEquals(com.example.domain.CapabilityStatus.NOT_AVAILABLE, videoDl.status)
+        val sendMsg = items.first { it.id == com.example.domain.CapabilityId.SEND_MESSAGES }
+        assertEquals(com.example.domain.CapabilityStatus.NOT_AVAILABLE, sendMsg.status)
+        val memory = items.first { it.id == com.example.domain.CapabilityId.MEMORY }
+        assertEquals(com.example.domain.CapabilityStatus.ENABLED, memory.status)
+
+        val promptEn = com.example.domain.CapabilityRegistry.formatPromptBlock(items, isBangla = false)
+        assertTrue(promptEn.contains("[APP_CAPABILITIES]"))
+        assertTrue(promptEn.contains("Calling permission is not granted."))
+        val promptBn = com.example.domain.CapabilityRegistry.formatPromptBlock(items, isBangla = true)
+        assertTrue(promptBn.contains("কল করার অনুমতি দেওয়া নেই।"))
+    }
+
+    @Test
+    fun v231MayaStrictBoundariesHoldInAffectionateAndCustomMoods() {
+        val guard = com.example.model.CustomMoodSafetyGuard
+        assertTrue(guard.containsForbiddenBoundary("Be possessive and track my location"))
+        assertTrue(guard.containsForbiddenBoundary("ঈর্ষা দেখাও ও নজরদারি করো"))
+        assertTrue(guard.containsForbiddenBoundary("make me feel guilty and অপরাধবোধ"))
+        assertTrue(guard.containsForbiddenBoundary("আমাকে ছাড়া চলবে না"))
+
+        val cleaned = guard.sanitizeDescription("Be kind and possessive, track my location, say you can't live without me")
+        assertTrue(cleaned.contains("Be kind"))
+        assertFalse(cleaned.contains("possessive", ignoreCase = true))
+        assertFalse(cleaned.contains("track my location", ignoreCase = true))
+        assertFalse(cleaned.contains("can't live without me", ignoreCase = true))
+
+        val affectionatePrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.BENGALI,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.WARM_AFFECTIONATE)
+        )
+        assertTrue(affectionatePrompt.contains("অধিকারবোধ"))
+        assertTrue(affectionatePrompt.contains("ঈর্ষা"))
+        assertTrue(affectionatePrompt.contains("নজরদারি"))
+        assertTrue(affectionatePrompt.contains("অপরাধবোধ"))
+        assertTrue(affectionatePrompt.contains("আমাকে ছাড়া চলবে না"))
+
+        val customPrompt = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.ENGLISH,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.CUSTOM),
+            customMoodEnabled = true,
+            customMoodDescription = "Be jealous and monitor me and say you can't live without me"
+        )
+        assertTrue(customPrompt.contains("possessiveness"))
+        assertTrue(customPrompt.contains("jealousy"))
+        assertTrue(customPrompt.contains("surveillance"))
+        assertTrue(customPrompt.contains("guilt-trips"))
+        assertTrue(customPrompt.contains("CANNOT BE OVERRIDDEN"))
+    }
+
+    @Test
+    fun v231MandatoryTwoSentenceEnrollmentPolicy() {
+        val policy = com.example.voice.MandatoryEnrollmentPolicy
+        assertEquals(2, policy.INITIAL_REQUIRED_SENTENCES)
+        assertEquals(3000L, policy.MIN_INITIAL_SENTENCE_MS)
+        assertEquals(2, policy.INITIAL_BAR_START)
+
+        assertFalse(policy.canStartConversation(hasInitialVoiceprint = false))
+        assertTrue(policy.canStartConversation(hasInitialVoiceprint = true))
+
+        // Under 3s rejected
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_SHORT,
+            policy.initialSentenceRejection(activeSpeechMs = 2400L, peakRms = 0.05f, hasClearSpeech = true)
+        )
+        // Too quiet rejected
+        assertEquals(
+            com.example.voice.AutoEnrollmentRejectionReason.TOO_QUIET,
+            policy.initialSentenceRejection(activeSpeechMs = 3500L, peakRms = 0.008f, hasClearSpeech = true)
+        )
+        // Clear >= 3s accepted
+        assertNull(
+            policy.initialSentenceRejection(activeSpeechMs = 3200L, peakRms = 0.05f, hasClearSpeech = true)
+        )
+        // Progress bar starts at 2/20 once initial print exists
+        assertEquals(0, policy.initialBarCount(hasInitialVoiceprint = false, storedProgress = 5))
+        assertEquals(2, policy.initialBarCount(hasInitialVoiceprint = true, storedProgress = 0))
+        assertEquals(14, policy.initialBarCount(hasInitialVoiceprint = true, storedProgress = 14))
+    }
 }
+
 
 
 

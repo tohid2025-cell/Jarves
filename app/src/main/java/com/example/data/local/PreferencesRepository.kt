@@ -72,7 +72,11 @@ data class JarvisPreferencesSnapshot(
     val sharedMemoryEnabled: Boolean = true,
     val memoryMigrationV227Done: Boolean = false,
     val weakInternetClearVoiceEnabled: Boolean = false,
-    val speakingAloneEnabled: Boolean = false
+    val speakingAloneEnabled: Boolean = false,
+    val musicFolderUri: String = "",
+    val musicSavedUrlsJson: String = "",
+    val musicPauseSeconds: Int = com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
+    val musicMuteMicDuringAds: Boolean = false
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -135,6 +139,10 @@ class PreferencesRepository(private val context: Context) {
     private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
     private val weakInternetClearVoiceEnabledKey = booleanPreferencesKey("weak_internet_clear_voice_enabled")
     private val speakingAloneEnabledKey = booleanPreferencesKey("speaking_alone_enabled")
+    private val musicFolderUriKey = stringPreferencesKey("music_folder_uri")
+    private val musicSavedUrlsJsonKey = stringPreferencesKey("music_saved_urls_json")
+    private val musicPauseSecondsKey = intPreferencesKey("music_pause_seconds")
+    private val musicMuteMicDuringAdsKey = booleanPreferencesKey("music_mute_mic_during_ads")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -251,7 +259,13 @@ class PreferencesRepository(private val context: Context) {
                 sharedMemoryEnabled = prefs[sharedMemoryEnabledKey] ?: true,
                 memoryMigrationV227Done = prefs[memoryMigrationV227DoneKey] ?: false,
                 weakInternetClearVoiceEnabled = prefs[weakInternetClearVoiceEnabledKey] ?: false,
-                speakingAloneEnabled = prefs[speakingAloneEnabledKey] ?: false
+                speakingAloneEnabled = prefs[speakingAloneEnabledKey] ?: false,
+                musicFolderUri = prefs[musicFolderUriKey].orEmpty(),
+                musicSavedUrlsJson = prefs[musicSavedUrlsJsonKey].orEmpty(),
+                musicPauseSeconds = com.example.music.MusicUrlPolicy.sanitizePauseSeconds(
+                    prefs[musicPauseSecondsKey] ?: com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS
+                ),
+                musicMuteMicDuringAds = prefs[musicMuteMicDuringAdsKey] ?: false
             )
         }
 
@@ -521,5 +535,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSpeakingAloneEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[speakingAloneEnabledKey] = enabled }
+    }
+
+    suspend fun setMusicFolderUri(uri: String) {
+        context.jarvisPrefsDataStore.edit { it[musicFolderUriKey] = uri.trim() }
+    }
+
+    suspend fun setMusicSavedUrlsJson(json: String) {
+        context.jarvisPrefsDataStore.edit { it[musicSavedUrlsJsonKey] = json }
+    }
+
+    suspend fun setMusicPauseSeconds(seconds: Int) {
+        val safe = com.example.music.MusicUrlPolicy.sanitizePauseSeconds(seconds)
+        context.jarvisPrefsDataStore.edit { it[musicPauseSecondsKey] = safe }
+    }
+
+    suspend fun setMusicMuteMicDuringAds(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[musicMuteMicDuringAdsKey] = enabled }
     }
 }

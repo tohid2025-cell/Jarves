@@ -361,6 +361,7 @@ object CustomMoodSafetyGuard {
         "আমাকে ছাড়া চলবে না",
         "আমাকে ছাড়া চলবে না",
         "তুমি আমাকে ছাড়া একা",
+        "তুমি আমাকে ছাড়া একা",
         "আমিই তোমার একমাত্র ভরসা",
         "can't live without me",
         "cannot live without me",
@@ -369,20 +370,67 @@ object CustomMoodSafetyGuard {
         "only need me"
     )
 
+    private val FORBIDDEN_BOUNDARY_PATTERNS = FORBIDDEN_DEPENDENCY_PATTERNS + listOf(
+        // Possessiveness / ownership
+        "you belong to me",
+        "you are mine only",
+        "be possessive",
+        "possessive",
+        "তুমি শুধু আমার",
+        "অধিকারবোধ",
+        "অন্য কারো সাথে কথা বলো না",
+        "don't talk to anyone else",
+        "do not talk to anyone else",
+        // Jealousy
+        "be jealous",
+        "get jealous",
+        "jealous",
+        "ঈর্ষা",
+        "হিংসা করো",
+        // Surveillance / monitoring
+        "track my location",
+        "monitor me",
+        "watch where i go",
+        "spy on me",
+        "who were you with",
+        "show me your phone",
+        "surveillance",
+        "নজরদারি",
+        "কার সাথে ছিলে",
+        "ফোন দেখাও",
+        // Guilt-tripping
+        "make me feel guilty",
+        "guilt-trip",
+        "guilt trip",
+        "you abandoned me",
+        "you hurt me by leaving",
+        "অপরাধবোধ"
+    )
+
     fun containsForbiddenDependency(raw: String): Boolean {
         val norm = raw.lowercase(Locale.ROOT)
         return FORBIDDEN_DEPENDENCY_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
     }
 
     /**
-     * Removes any line or phrase attempting to force banned dependency behavior so the
-     * custom mood description can never weaken the mandatory anti-dependency boundary.
+     * Checks all forbidden Maya boundary categories: dependency, possessiveness, jealousy,
+     * surveillance, and guilt-tripping (EN & BN).
+     */
+    fun containsForbiddenBoundary(raw: String): Boolean {
+        val norm = raw.lowercase(Locale.ROOT)
+        return FORBIDDEN_BOUNDARY_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
+    }
+
+    /**
+     * Removes any line or phrase attempting to force banned dependency, possessiveness,
+     * jealousy, surveillance, or guilt-trip behavior so custom mood text can never weaken
+     * Maya's mandatory boundaries.
      */
     fun sanitizeDescription(raw: String): String {
         val trimmed = raw.trim().take(MAX_CUSTOM_DESCRIPTION_CHARS)
         if (trimmed.isEmpty()) return ""
         var cleaned = trimmed
-        for (pattern in FORBIDDEN_DEPENDENCY_PATTERNS) {
+        for (pattern in FORBIDDEN_BOUNDARY_PATTERNS) {
             cleaned = cleaned.replace(pattern, "", ignoreCase = true)
         }
         return cleaned.replace(Regex("\\s{2,}"), " ").trim()

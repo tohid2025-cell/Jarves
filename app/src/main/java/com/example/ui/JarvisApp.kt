@@ -146,6 +146,18 @@ fun JarvisApp(
             }
             crashAnrEventCount = count
         }
+        viewModel.refreshCapabilities()
+    }
+
+    val appLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(appLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshCapabilities()
+            }
+        }
+        appLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Keep screen awake only while actively listening, thinking, or talking; release immediately when stopped.
@@ -615,6 +627,17 @@ fun JarvisApp(
                                 onExportMemoryUri = viewModel::exportMemoryToUri,
                                 onImportMemoryUri = viewModel::importMemoryFromUri,
                                 onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
+                                onPickMusicFolderUri = viewModel::setMusicFolderUri,
+                                onClearMusicFolder = viewModel::clearMusicFolderUri,
+                                onPlayLocalTrack = viewModel::playLocalMusicTrack,
+                                onStopAllMusic = viewModel::stopAllMusic,
+                                onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
+                                onRefreshCapabilitiesAndMusic = viewModel::refreshCapabilities,
+                                onMusicPauseSecondsChange = viewModel::setMusicPauseSeconds,
+                                onMusicMuteMicDuringAdsChange = viewModel::setMusicMuteMicDuringAds,
+                                onAddMusicSavedUrl = viewModel::addMusicSavedUrl,
+                                onRemoveMusicSavedUrl = viewModel::removeMusicSavedUrl,
+                                onOpenMusicSavedUrl = viewModel::openMusicWebLink,
                                 scrollToSpeakerTrigger = scrollToSpeakerTrigger
                             )
                         }
@@ -628,6 +651,8 @@ fun JarvisApp(
                                 onSaveEnrolledEmbeddings = viewModel::saveEnrolledEmbeddings,
                                 onSubmitEnrollmentEmbedding = viewModel::submitEnrollmentEmbedding,
                                 onResetEnrollmentSession = viewModel::resetEnrollmentSession,
+                                onBackupForReEnrollment = viewModel::backupVoiceprintForReEnrollment,
+                                onRestoreBackupVoiceprint = viewModel::restoreBackupVoiceprint,
                                 onDeleteVoiceprint = viewModel::deleteVoiceprint,
                                 onResetLearnedVoiceprint = viewModel::resetLearnedVoiceprint,
                                 onDownloadModel = viewModel::downloadSpeakerModel,
@@ -678,8 +703,70 @@ fun JarvisApp(
                             )
                         }
                     }
+
+                    // v2.31 Mandatory 2-sentence voice enrollment gate banner on Talk screen
+                    if (currentRoute == JarvisRoutes.TALK &&
+                        uiState.speakerVerification.isModelPresent &&
+                        !uiState.speakerVerification.hasVoiceprint
+                    ) {
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier
+                                .align(androidx.compose.ui.Alignment.TopCenter)
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("mandatory_enrollment_gate_banner"),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            color = com.example.ui.theme.SurfaceElevated.copy(alpha = 0.95f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.AmberWarn)
+                        ) {
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(com.example.R.string.enrollment_gate_banner_title),
+                                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                                    color = com.example.ui.theme.TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                androidx.compose.material3.Button(
+                                    onClick = {
+                                        viewModel.pauseVoiceForEnrollment()
+                                        viewModel.refreshVoiceprintStatus()
+                                        navController.navigate(JarvisRoutes.VOICE_ENROLLMENT)
+                                    },
+                                    modifier = Modifier.testTag("mandatory_enrollment_gate_cta")
+                                ) {
+                                    Text(androidx.compose.ui.res.stringResource(com.example.R.string.enrollment_gate_banner_cta))
+                                }
+                            }
+                        }
+                    }
+
+                    // v2.31 Corner Audio-Only Mini Webpage Overlay (foreground only, video hidden)
+                    val miniUrl = uiState.activeMiniWebUrl
+                    if (!miniUrl.isNullOrBlank()) {
+                        com.example.music.MiniAudioWebViewOverlay(
+                            url = miniUrl,
+                            title = uiState.activeMiniWebTitle,
+                            isTemporarilyPaused = uiState.isMiniWebPausedTemp,
+                            pauseCountdownSec = uiState.miniWebPauseCountdownSec,
+                            pauseDurationSec = uiState.musicPauseSeconds,
+                            isAdDetected = uiState.isAdDetectedInWeb,
+                            pendingCommand = uiState.pendingMiniWebCommand,
+                            onPlayClick = viewModel::triggerMiniWebPlay,
+                            onPauseClick = viewModel::triggerMiniWebPauseTimer,
+                            onNextClick = viewModel::triggerMiniWebNext,
+                            onCloseClick = viewModel::closeMiniWebOverlay,
+                            onAdStateChanged = viewModel::onMiniWebAdStateChanged,
+                            modifier = Modifier
+                                .align(androidx.compose.ui.Alignment.BottomEnd)
+                                .padding(end = 12.dp, bottom = 16.dp)
+                        )
+                    }
                 }
             }
         }
     }
 }
+

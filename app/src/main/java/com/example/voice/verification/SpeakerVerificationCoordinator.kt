@@ -133,7 +133,9 @@ data class SpeakerVerificationSnapshot(
     val partialBytes: Long = 0L,
     val modelActionError: String? = null,
     val hasVoiceprint: Boolean = false,
+    val hasBackupVoiceprint: Boolean = false,
     val enrolledPhraseCount: Int = 0,
+    val enrollmentProgressCount: Int = 0,
     val enrolledAtMs: Long? = null,
     val enrolledMinScore: Float? = null,
     val enrolledMaxScore: Float? = null,
@@ -187,7 +189,9 @@ class SpeakerVerificationCoordinator(context: Context) {
             modelSizeBytes = resolved?.sizeBytes ?: 0L,
             partialBytes = partBytes,
             hasVoiceprint = rec != null,
+            hasBackupVoiceprint = store.hasBackup(),
             enrolledPhraseCount = rec?.phraseCount ?: 0,
+            enrollmentProgressCount = if (rec != null) rec.enrollmentProgressCount.coerceIn(2, 20) else 0,
             enrolledAtMs = rec?.enrolledAtMs,
             enrolledMinScore = rec?.enrolledMinScore,
             enrolledMaxScore = rec?.enrolledMaxScore,
@@ -211,7 +215,9 @@ class SpeakerVerificationCoordinator(context: Context) {
                 modelSizeBytes = resolved?.sizeBytes ?: 0L,
                 partialBytes = partBytes,
                 hasVoiceprint = rec != null,
+                hasBackupVoiceprint = store.hasBackup(),
                 enrolledPhraseCount = rec?.phraseCount ?: 0,
+                enrollmentProgressCount = if (rec != null) rec.enrollmentProgressCount.coerceIn(2, 20) else 0,
                 enrolledAtMs = rec?.enrolledAtMs,
                 enrolledMinScore = rec?.enrolledMinScore,
                 enrolledMaxScore = rec?.enrolledMaxScore,
@@ -430,7 +436,9 @@ class SpeakerVerificationCoordinator(context: Context) {
         _state.update {
             it.copy(
                 hasVoiceprint = true,
+                hasBackupVoiceprint = store.hasBackup(),
                 enrolledPhraseCount = saved.phraseCount,
+                enrollmentProgressCount = saved.enrollmentProgressCount.coerceIn(2, 20),
                 enrolledAtMs = saved.enrolledAtMs,
                 enrolledMinScore = saved.enrolledMinScore,
                 enrolledMaxScore = saved.enrolledMaxScore,
@@ -443,6 +451,43 @@ class SpeakerVerificationCoordinator(context: Context) {
             )
         }
         return Result.success(saved)
+    }
+
+    fun updateEnrollmentProgressCount(progressCount: Int) {
+        val clamped = progressCount.coerceIn(2, 20)
+        val updated = store.updateEnrollmentProgressCount(clamped) ?: return
+        cachedRecord = updated
+        _state.update {
+            it.copy(enrollmentProgressCount = updated.enrollmentProgressCount.coerceIn(2, 20))
+        }
+    }
+
+    fun backupCurrentVoiceprint(): Boolean {
+        val ok = store.backupCurrentVoiceprint()
+        _state.update { it.copy(hasBackupVoiceprint = store.hasBackup()) }
+        return ok
+    }
+
+    fun restoreBackupVoiceprint(): Result<VoiceprintRecord> {
+        val restored = store.restoreBackup()
+            ?: return Result.failure(IllegalStateException("No backup voiceprint found."))
+        cachedRecord = restored
+        _state.update {
+            it.copy(
+                hasVoiceprint = true,
+                hasBackupVoiceprint = store.hasBackup(),
+                enrolledPhraseCount = restored.phraseCount,
+                enrollmentProgressCount = restored.enrollmentProgressCount.coerceIn(2, 20),
+                enrolledAtMs = restored.enrolledAtMs,
+                enrolledMinScore = restored.enrolledMinScore,
+                enrolledMaxScore = restored.enrolledMaxScore,
+                adaptationCount = restored.adaptationCount,
+                isDriftLocked = restored.driftLocked,
+                baselineSimilarity = restored.baselineSimilarity,
+                lastStatusNote = "Restored backup voiceprint"
+            )
+        }
+        return Result.success(restored)
     }
 
     @Volatile
@@ -755,6 +800,28 @@ class SpeakerVerificationCoordinator(context: Context) {
                 reason = com.example.voice.AutoEnrollmentRejectionReason.EMBEDDING_ERROR,
                 metrics = baseMetrics.copy(errorDetail = err.message ?: "embedding failed")
             )
+        }
+
+        // v2.31: When an initial voiceprint exists, every Speaking Alone turn MUST match it
+        // to advance the progress bar from 2/20 up to 20/20.
+        val existingPrint = cachedRecord
+        if (existingPrint != null) {
+            val similarityToOwner = SpeakerFeatureExtractor.cosineSimilarity(
+                embedding,
+                existingPrint.originalEmbedding
+            )
+            val requiredMatch = thresholdValue.coerceIn(0.45f, 0.72f)
+            return if (similarityToOwner >= requiredMatch) {
+                com.example.voice.AutoEnrollmentEvalOutcome.Accepted(
+                    embedding = embedding,
+                    metrics = baseMetrics.copy(similarityScore = similarityToOwner)
+                )
+            } else {
+                com.example.voice.AutoEnrollmentEvalOutcome.Rejected(
+                    reason = com.example.voice.AutoEnrollmentRejectionReason.OTHER_VOICE,
+                    metrics = baseMetrics.copy(similarityScore = similarityToOwner)
+                )
+            }
         }
 
         return when (

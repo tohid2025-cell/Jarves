@@ -690,5 +690,77 @@
     <string name="str_maya_custom_mood_saved">Custom mood description saved.</string>
     <string name="str_maya_custom_mood_boundary_note">Mandatory safety boundary: phrases like \"you can\'t live without me\" are always forbidden and cannot be overridden.</string>
     <string name="str_maya_custom_mood_forbidden_blocked">Blocked forbidden dependency phrase (\"you can\'t live without me\" / \"আমাকে ছাড়া চলবে না\"). Safety boundary stays enforced.</string>
+
+    <!-- v2.31 Modular Settings Hub, Music, Capabilities & Mandatory 2-Sentence Enrollment -->
+    <string name="jarvis_media_listener_label">Jarvis Music Control</string>
+    <string name="settings_hub_subtitle">Choose a category to customize Jarvis &amp; Maya.</string>
+    <string name="settings_back_to_hub">Settings</string>
+    <string name="settings_cat_language">Language</string>
+    <string name="settings_cat_language_desc">English &amp; Bangla, AI provider &amp; keys</string>
+    <string name="settings_cat_voice">Voice &amp; Speaker</string>
+    <string name="settings_cat_voice_desc">Voice model, enrollment &amp; mic controls</string>
+    <string name="settings_cat_maya">Maya Companion</string>
+    <string name="settings_cat_maya_desc">Style, moods, custom mood &amp; safety</string>
+    <string name="settings_cat_memory">Memory &amp; Offline</string>
+    <string name="settings_cat_memory_desc">Saved memory, cache &amp; offline packs</string>
+    <string name="settings_cat_music">Music</string>
+    <string name="settings_cat_music_desc">Local folder, media apps &amp; corner audio link</string>
+    <string name="settings_cat_phone_control">Phone Control</string>
+    <string name="settings_cat_phone_control_desc">Calls, alarms, calendar, navigation &amp; lock</string>
+    <string name="settings_cat_capabilities">Capabilities</string>
+    <string name="settings_cat_capabilities_desc">Live enabled status &amp; clear reasons</string>
+    <string name="settings_cat_diagnostics">Diagnostics</string>
+    <string name="settings_cat_diagnostics_desc">Runtime logs &amp; enrollment traces</string>
+    <string name="settings_cat_updates">Updates</string>
+    <string name="settings_cat_updates_desc">Check new APK versions &amp; changelogs</string>
+    <string name="settings_cat_battery">Battery &amp; Background</string>
+    <string name="settings_cat_battery_desc">Keep voice service responsive</string>
+    <string name="settings_cat_advanced">Advanced</string>
+    <string name="settings_cat_advanced_desc">Custom model URL &amp; external APIs</string>
+
+    <string name="music_policy_youtube_notice">Policy notice: This feature may be turned off if YouTube\'s policies change. Video downloads, background playback, and ad skipping are not supported.</string>
+    <string name="music_local_section_title">Local Music Folder (No Copy)</string>
+    <string name="music_local_pick_folder">Pick Music Folder</string>
+    <string name="music_local_change_folder">Change Folder</string>
+    <string name="music_local_clear_folder">Disconnect Folder</string>
+    <string name="music_local_empty">No folder selected. Jarvis reads matching songs directly from your phone\'s Music folder without copying files.</string>
+    <string name="music_folder_loaded_fmt">Loaded %1$d songs from your selected Music folder.</string>
+    <string name="music_local_stop_button">Stop Music</string>
+    <string name="music_notif_section_title">YouTube Music &amp; Spotify Controls</string>
+    <string name="music_notif_granted">Notification Access is enabled (Play / Pause / Next ready).</string>
+    <string name="music_notif_needed">Enable Notification Access so Jarvis &amp; Maya can control YouTube Music and Spotify.</string>
+    <string name="music_notif_open_settings">Open Notification Access</string>
+    <string name="music_pause_timer_title">Corner Webpage Pause Timer</string>
+    <string name="music_pause_timer_desc">Auto-resumes audio after the selected pause time while you pick another track.</string>
+    <string name="music_mute_ads_title">Mute Mic During Ads</string>
+    <string name="music_mute_ads_desc">Optional (default OFF). Mutes Jarvis/Maya mic while an ad is detected on the mini webpage and unmutes when normal audio resumes.</string>
+    <string name="music_saved_links_title">Corner Audio-Only Music Links</string>
+    <string name="music_url_label_hint">Label (optional, e.g. YouTube)</string>
+    <string name="music_url_input_hint">https://m.youtube.com</string>
+    <string name="music_url_add_button">Save Link</string>
+    <string name="music_url_invalid">Please enter a valid http:// or https:// URL.</string>
+    <string name="music_url_open_button">Open</string>
+    <string name="music_url_remove_desc">Remove saved music link</string>
+    <string name="music_audio_only_badge">Audio-only • Foreground only</string>
+    <string name="music_ad_detected_badge">Ad playing</string>
+    <string name="music_paused_countdown_fmt">Paused • Resuming in %1$ds</string>
+    <string name="music_ctrl_play">Play audio</string>
+    <string name="music_ctrl_next">Next track</string>
+    <string name="music_ctrl_close">Close music window</string>
+    <string name="music_mic_muted_ad_notice">Mic is muted while the ad finishes.</string>
+
+    <string name="cap_status_enabled">ENABLED</string>
+    <string name="cap_status_permission">PERMISSION NEEDED</string>
+    <string name="cap_status_unavailable">NOT AVAILABLE</string>
+    <string name="cap_refresh_button">Refresh Status</string>
+    <string name="cap_intro_note">Jarvis &amp; Maya receive this live list before every turn and always state the real reason when a feature is off.</string>
+
+    <string name="enrollment_gate_blocked_msg">Complete the mandatory 2-sentence voice setup (3s each) before starting a conversation.</string>
+    <string name="enrollment_gate_banner_title">Mandatory Voice Setup (2 sentences, 3s each)</string>
+    <string name="enrollment_gate_banner_cta">Start Setup</string>
+    <string name="enrollment_backup_restore_button">Restore Backup Voiceprint</string>
+    <string name="enrollment_backup_restored_toast">Previous backup voiceprint restored.</string>
+    <string name="enrollment_reenroll_backup_note">Re-enrolling saves a backup of your current voiceprint so you can restore it anytime.</string>
+    <string name="enrollment_min_duration_hint">Hold clear speech for at least 3 seconds per sentence (starts progress at 2/20).</string>
 </resources>
 

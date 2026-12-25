@@ -723,7 +723,67 @@ class ExampleRobolectricTest {
                 .contains("Bar not updated")
         )
     }
+
+    @Test
+    fun v231VoiceprintBackupRestoreAndStringParity() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = com.example.voice.verification.VoiceprintStore(context)
+        store.deleteVoiceprint()
+        store.deleteBackup()
+
+        val initialVec = FloatArray(8) { if (it == 0) 1f else 0f }
+        store.saveVoiceprint(initialVec, phraseCount = 2, modelAssetName = "test.onnx")
+        store.updateEnrollmentProgressCount(7)
+        org.junit.Assert.assertTrue(store.backupCurrentVoiceprint())
+        org.junit.Assert.assertTrue(store.hasBackup())
+
+        val newVec = FloatArray(8) { if (it == 1) 1f else 0f }
+        store.saveVoiceprint(newVec, phraseCount = 2, modelAssetName = "test.onnx")
+        assertEquals(2, store.loadVoiceprint()!!.enrollmentProgressCount)
+
+        val restored = store.restoreBackup()
+        org.junit.Assert.assertNotNull(restored)
+        assertEquals(7, restored!!.enrollmentProgressCount)
+        assertEquals(1f, restored.originalEmbedding[0], 0.001f)
+
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+        // YouTube policy notice parity
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.music_policy_youtube_notice).contains("YouTube")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.music_policy_youtube_notice).contains("ইউটিউব")
+        )
+        // Mute mic during ads parity
+        assertEquals("Mute Mic During Ads", com.example.i18n.AppStrings.get(en, R.string.music_mute_ads_title))
+        assertEquals("বিজ্ঞাপনের সময় মাইক মিউট", com.example.i18n.AppStrings.get(bn, R.string.music_mute_ads_title))
+        // Settings Hub categories parity
+        assertEquals("Music", com.example.i18n.AppStrings.get(en, R.string.settings_cat_music))
+        assertEquals("মিউজিক", com.example.i18n.AppStrings.get(bn, R.string.settings_cat_music))
+        assertEquals("Capabilities", com.example.i18n.AppStrings.get(en, R.string.settings_cat_capabilities))
+        assertEquals("সক্ষমতা তালিকা", com.example.i18n.AppStrings.get(bn, R.string.settings_cat_capabilities))
+        assertEquals("Advanced", com.example.i18n.AppStrings.get(en, R.string.settings_cat_advanced))
+        assertEquals("উন্নত", com.example.i18n.AppStrings.get(bn, R.string.settings_cat_advanced))
+        // Mandatory 2-sentence setup & backup/restore parity
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(en, R.string.enrollment_backup_restore_button).contains("Backup")
+        )
+        org.junit.Assert.assertTrue(
+            com.example.i18n.AppStrings.get(bn, R.string.enrollment_backup_restore_button).contains("ব্যাকআপ")
+        )
+
+        // Saved music link JSON round-trip (uses org.json under Robolectric)
+        val encoded = com.example.music.MusicUrlPolicy.encodeLinks(
+            listOf(com.example.music.MusicWebLink(id = "yt", label = "YouTube", url = "https://m.youtube.com"))
+        )
+        val decoded = com.example.music.MusicUrlPolicy.decodeLinks(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("YouTube", decoded[0].label)
+        assertEquals("https://m.youtube.com", decoded[0].url)
+    }
 }
+
 
 
 
