@@ -902,6 +902,61 @@ class ExampleRobolectricTest {
         assertEquals(1, decoded.size)
         org.junit.Assert.assertTrue(decoded[0].isYouTubePlaylist)
     }
+
+    @Test
+    fun terminalAndMediaPlaybackStringsParity() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.i18n.AppStrings.init(context)
+        val en = com.example.model.AppLanguage.ENGLISH
+        val bn = com.example.model.AppLanguage.BENGALI
+
+        val ids = listOf(
+            R.string.music_notif_channel_name,
+            R.string.music_notif_channel_desc,
+            R.string.music_notif_idle_title,
+            R.string.music_notif_playing,
+            R.string.music_notif_paused,
+            R.string.music_notif_action_play,
+            R.string.music_notif_action_pause,
+            R.string.music_notif_action_next,
+            R.string.music_notif_action_stop,
+            R.string.music_local_error_prefix,
+            R.string.music_local_pause_button,
+            R.string.music_local_resume_button,
+            R.string.music_local_next_button,
+            R.string.terminal_title,
+            R.string.terminal_event_count_fmt,
+            R.string.terminal_status_ok_fmt,
+            R.string.terminal_status_with_fail_fmt,
+            R.string.terminal_filter_all,
+            R.string.terminal_filter_failures,
+            R.string.terminal_filter_music,
+            R.string.terminal_filter_voice,
+            R.string.terminal_copy_summary,
+            R.string.terminal_copy_full,
+            R.string.terminal_clear_logs,
+            R.string.terminal_summary_copied,
+            R.string.terminal_full_log_copied,
+            R.string.terminal_logs_cleared,
+            R.string.terminal_empty
+        )
+        ids.forEach { resId ->
+            org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())
+            org.junit.Assert.assertTrue("BN blank for $resId", com.example.i18n.AppStrings.get(bn, resId).isNotBlank())
+        }
+
+        // Confirm MediaPlaybackService is declared in manifest with mediaPlayback foreground type
+        val pm = context.packageManager
+        val svcInfo = pm.getServiceInfo(
+            android.content.ComponentName(context, com.example.music.MediaPlaybackService::class.java),
+            0
+        )
+        org.junit.Assert.assertNotNull(svcInfo)
+        assertEquals(
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            svcInfo.foregroundServiceType and android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        )
+    }
 }
 
 

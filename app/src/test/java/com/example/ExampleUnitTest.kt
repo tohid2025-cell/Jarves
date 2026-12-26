@@ -2320,6 +2320,77 @@ class ExampleUnitTest {
         val unavailable = com.example.music.MusicTransportResult.UnavailableNoSession("no_active_mediasession")
         assertEquals("no_active_mediasession", unavailable.reasonCode)
     }
+
+    @Test
+    fun terminalRingBufferFiltersSummaryAndMediaErrorDescriptions() {
+        val sampleEvents = (1..250).map { idx ->
+            com.example.diagnostics.TerminalEvent(
+                id = idx.toLong(),
+                timestampMillis = 1_700_000_000_000L + idx * 1000L,
+                category = when {
+                    idx % 5 == 0 -> com.example.diagnostics.TerminalCategory.MUSIC
+                    idx % 3 == 0 -> com.example.diagnostics.TerminalCategory.STT
+                    else -> com.example.diagnostics.TerminalCategory.MEDIA_SESSION
+                },
+                status = if (idx == 240 || idx == 250) {
+                    com.example.diagnostics.TerminalStatus.FAIL
+                } else {
+                    com.example.diagnostics.TerminalStatus.OK
+                },
+                message = "Event $idx",
+                exceptionClass = if (idx == 250) "SecurityException" else "",
+                reason = if (idx == 250) "Folder permission lost" else if (idx == 240) "Old failure" else ""
+            )
+        }
+        val capped = com.example.diagnostics.TerminalLogFormatter.capEvents(sampleEvents)
+        assertEquals(200, capped.size)
+        assertEquals(51L, capped.first().id)
+        assertEquals(250L, capped.last().id)
+
+        val failOnly = com.example.diagnostics.TerminalLogFormatter.filterEvents(
+            capped,
+            com.example.diagnostics.TerminalFilter.FAILURES
+        )
+        assertEquals(2, failOnly.size)
+
+        val musicOnly = com.example.diagnostics.TerminalLogFormatter.filterEvents(
+            capped,
+            com.example.diagnostics.TerminalFilter.MUSIC
+        )
+        assertTrue(musicOnly.all {
+            it.category == com.example.diagnostics.TerminalCategory.MUSIC ||
+                it.category == com.example.diagnostics.TerminalCategory.MEDIA_SESSION
+        })
+
+        val voiceOnly = com.example.diagnostics.TerminalLogFormatter.filterEvents(
+            capped,
+            com.example.diagnostics.TerminalFilter.VOICE
+        )
+        assertTrue(voiceOnly.all { it.category == com.example.diagnostics.TerminalCategory.STT })
+
+        val summary = com.example.diagnostics.TerminalLogFormatter.formatSummary(
+            events = capped,
+            appVersionName = "2.34",
+            appVersionCode = 45,
+            androidRelease = "15",
+            androidSdk = 35
+        )
+        assertTrue(summary.contains("App: v2.34 (45)"))
+        assertTrue(summary.contains("Android: 15 (SDK 35)"))
+        assertTrue(summary.contains("Total events: 200"))
+        assertTrue(summary.contains("Failures: 2"))
+        assertTrue(summary.contains("MUSIC: 2"))
+        assertTrue(summary.contains("SecurityException: Folder permission lost"))
+
+        val (cat, status) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
+            "Music playback failed: MediaPlayer error"
+        )
+        assertEquals(com.example.diagnostics.TerminalCategory.MUSIC, cat)
+        assertEquals(com.example.diagnostics.TerminalStatus.FAIL, status)
+
+        val ioDesc = com.example.music.MediaPlaybackService.describeMediaPlayerError(1, -1004)
+        assertTrue(ioDesc.contains("file read/IO error"))
+    }
 }
 
 

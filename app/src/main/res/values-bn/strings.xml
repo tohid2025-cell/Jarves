@@ -813,6 +813,37 @@
     <string name="music_mediasession_unavailable_msg">এই প্লেয়ার নিয়ন্ত্রণ করা যাচ্ছে না, নোটিফিকেশন অ্যাক্সেস চালু করুন</string>
     <string name="music_web_action_blocked_msg">নীতিগত কারণে ওয়েবপেজে সার্চ, প্লেলিস্ট পড়া এবং অটো-ক্লিক বন্ধ আছে। অনুগ্রহ করে নিজে গান বাছুন।</string>
     <string name="music_mute_ads_zero_dom_note">জিরো-DOM নীতির কারণে বন্ধ: ওয়েবপেজে কোনো JS ইনজেকশন বা DOM পড়া হয় না।</string>
+
+    <!-- Offline MediaPlaybackService & Live Terminal -->
+    <string name="music_notif_channel_name">জারভিস মিউজিক প্লেব্যাক</string>
+    <string name="music_notif_channel_desc">ব্যাকগ্রাউন্ডে বা হোম স্ক্রিনে থাকলেও ফোনের অফলাইন গান চালু রাখে</string>
+    <string name="music_notif_idle_title">জারভিস মিউজিক</string>
+    <string name="music_notif_playing">অফলাইন গান চলছে</string>
+    <string name="music_notif_paused">পজ করা আছে</string>
+    <string name="music_notif_action_play">চালান</string>
+    <string name="music_notif_action_pause">থামান</string>
+    <string name="music_notif_action_next">পরেরটা</string>
+    <string name="music_notif_action_stop">বন্ধ</string>
+    <string name="music_local_error_prefix">প্লেব্যাক ত্রুটি: %1$s</string>
+    <string name="music_local_pause_button">থামান</string>
+    <string name="music_local_resume_button">চালান</string>
+    <string name="music_local_next_button">পরেরটা</string>
+
+    <string name="terminal_title">টার্মিনাল</string>
+    <string name="terminal_event_count_fmt">%1$d / 200 ইভেন্ট</string>
+    <string name="terminal_status_ok_fmt">অবস্থা: %1$s</string>
+    <string name="terminal_status_with_fail_fmt">অবস্থা: %1$s | শেষ ত্রুটি: %2$s</string>
+    <string name="terminal_filter_all">সব</string>
+    <string name="terminal_filter_failures">শুধু ত্রুটি</string>
+    <string name="terminal_filter_music">মিউজিক</string>
+    <string name="terminal_filter_voice">ভয়েস</string>
+    <string name="terminal_copy_summary">সারাংশ কপি</string>
+    <string name="terminal_copy_full">সম্পূর্ণ লগ কপি</string>
+    <string name="terminal_clear_logs">লগ মুছুন</string>
+    <string name="terminal_summary_copied">টার্মিনাল সারাংশ কপি হয়েছে</string>
+    <string name="terminal_full_log_copied">সম্পূর্ণ টার্মিনাল লগ কপি হয়েছে</string>
+    <string name="terminal_logs_cleared">টার্মিনাল লগ মুছে ফেলা হয়েছে</string>
+    <string name="terminal_empty">এই ফিল্টারে এখনো কোনো ইভেন্ট নেই।</string>
 </resources>
 
 

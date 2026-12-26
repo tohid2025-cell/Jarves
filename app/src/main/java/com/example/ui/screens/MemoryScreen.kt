@@ -201,6 +201,13 @@ fun MemoryScreen(
             }
             Spacer(Modifier.height(8.dp))
 
+            // Live activity & error log Terminal (first section inside Memory page)
+            TerminalPanel(
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(Modifier.height(10.dp))
+
             // Cross-provider continuity banner
             Surface(
                 shape = RoundedCornerShape(14.dp),

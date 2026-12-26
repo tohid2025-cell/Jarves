@@ -493,6 +493,12 @@ object CrashAndAnrMonitor {
         asyncLogger.execute {
             try {
                 val topFrame = "MicOwnership:$kind:$ownerId"
+                JarvisTerminalLog.record(
+                    category = TerminalCategory.ANR,
+                    status = TerminalStatus.WARN,
+                    message = "Mic contention ($kind) owner=$ownerId",
+                    reason = detail
+                )
                 store.appendEventSync(
                     DiagnosticEvent(
                         type = DiagnosticEventType.ANR,
@@ -522,10 +528,22 @@ object CrashAndAnrMonitor {
         summary: String,
         detail: String = ""
     ) {
+        val safeCategory = category.trim().ifBlank { "Info" }.take(64)
+        val (termCat, termStatus) = when {
+            safeCategory.equals("MusicControl", ignoreCase = true) ||
+                safeCategory.equals("MusicWebControl", ignoreCase = true) -> TerminalCategory.MEDIA_SESSION to TerminalStatus.WARN
+            safeCategory.equals("Music", ignoreCase = true) -> TerminalCategory.MUSIC to TerminalStatus.OK
+            else -> TerminalLogFormatter.classifyLegacyMessage("$safeCategory $summary")
+        }
+        JarvisTerminalLog.record(
+            category = termCat,
+            status = termStatus,
+            message = "$safeCategory: $summary",
+            reason = if (termStatus == TerminalStatus.FAIL) detail else ""
+        )
         val store = storeRef ?: return
         val callerThread = Thread.currentThread().name
         val now = System.currentTimeMillis()
-        val safeCategory = category.trim().ifBlank { "Info" }.take(64)
         asyncLogger.execute {
             try {
                 store.appendEventSync(

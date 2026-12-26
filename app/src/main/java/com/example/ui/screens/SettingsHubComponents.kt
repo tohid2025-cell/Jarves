@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -64,6 +71,7 @@ import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.SurfaceCard
 
 /**
@@ -274,21 +282,76 @@ fun SettingsMusicPage(
                         }
                     }
                 }
-                if (uiState.isLocalMusicPlaying && !uiState.activeTrackTitle.isNullOrBlank()) {
-                    Row(
+                val localContext = LocalContext.current
+                var pendingTrackToPlay by remember { mutableStateOf<LocalAudioTrack?>(null) }
+                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    // Proceed with playback even if notification permission is denied (Terminal logs WARN).
+                    pendingTrackToPlay?.let { onPlayLocalTrack(it) }
+                    pendingTrackToPlay = null
+                }
+                if (!uiState.localMusicError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = RoseAlert.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("music_local_error_banner")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.music_local_error_prefix, uiState.localMusicError),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RoseAlert,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                if ((uiState.isLocalMusicPlaying || uiState.isLocalMusicPaused) && !uiState.activeTrackTitle.isNullOrBlank()) {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = uiState.activeTrackTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        OutlinedButton(onClick = onStopAllMusic) {
-                            Text(stringResource(R.string.music_local_stop_button))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (uiState.isLocalMusicPlaying) {
+                                        com.example.music.MediaPlaybackBus.pause(localContext)
+                                    } else {
+                                        com.example.music.MediaPlaybackBus.resume(localContext)
+                                    }
+                                },
+                                modifier = Modifier.testTag("music_local_play_pause_button")
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (uiState.isLocalMusicPlaying) R.string.music_local_pause_button
+                                        else R.string.music_local_resume_button
+                                    )
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { com.example.music.MediaPlaybackBus.playNext(localContext) },
+                                modifier = Modifier.testTag("music_local_next_button")
+                            ) {
+                                Text(stringResource(R.string.music_local_next_button))
+                            }
+                            OutlinedButton(
+                                onClick = onStopAllMusic,
+                                modifier = Modifier.testTag("music_local_stop_button")
+                            ) {
+                                Text(stringResource(R.string.music_local_stop_button))
+                            }
                         }
                     }
                 }
@@ -296,7 +359,19 @@ fun SettingsMusicPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPlayLocalTrack(track) }
+                            .clickable {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        localContext,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    pendingTrackToPlay = track
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onPlayLocalTrack(track)
+                                }
+                            }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

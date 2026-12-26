@@ -1,0 +1,302 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalEvent
+import com.example.diagnostics.TerminalFilter
+import com.example.diagnostics.TerminalLogFormatter
+import com.example.diagnostics.TerminalStatus
+import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.BgObsidian
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.RoseAlert
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun TerminalPanel(
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val events by JarvisTerminalLog.events.collectAsStateWithLifecycle()
+    val currentState by JarvisTerminalLog.currentState.collectAsStateWithLifecycle()
+    var selectedFilter by rememberSaveable { mutableStateOf(TerminalFilter.ALL) }
+
+    val filteredEvents = remember(events, selectedFilter) {
+        TerminalLogFormatter.filterEvents(events, selectedFilter).asReversed()
+    }
+    val lastFailure = remember(events) {
+        events.lastOrNull { it.status == TerminalStatus.FAIL }
+    }
+
+    val summaryCopiedMsg = stringResource(R.string.terminal_summary_copied)
+    val fullLogCopiedMsg = stringResource(R.string.terminal_full_log_copied)
+    val clearedMsg = stringResource(R.string.terminal_logs_cleared)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("memory_terminal_panel")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Header + Live one-line status
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.terminal_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CyanPulse
+                )
+                Text(
+                    text = stringResource(R.string.terminal_event_count_fmt, events.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SurfaceElevated,
+                border = BorderStroke(
+                    1.dp,
+                    if (lastFailure != null) RoseAlert.copy(alpha = 0.55f) else EmeraldOk.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("terminal_status_line")
+            ) {
+                val failText = lastFailure?.let { ev ->
+                    val detail = ev.reason.ifBlank { ev.message }
+                    "${ev.category.label}: $detail"
+                }
+                Text(
+                    text = if (failText != null) {
+                        stringResource(R.string.terminal_status_with_fail_fmt, currentState, failText)
+                    } else {
+                        stringResource(R.string.terminal_status_ok_fmt, currentState)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (lastFailure != null) RoseAlert else EmeraldOk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            // Filter chips: All, Failures only, Music, Voice
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val chips = listOf(
+                    TerminalFilter.ALL to stringResource(R.string.terminal_filter_all),
+                    TerminalFilter.FAILURES to stringResource(R.string.terminal_filter_failures),
+                    TerminalFilter.MUSIC to stringResource(R.string.terminal_filter_music),
+                    TerminalFilter.VOICE to stringResource(R.string.terminal_filter_voice)
+                )
+                chips.forEach { (filter, label) ->
+                    val selected = selectedFilter == filter
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanPulse,
+                            selectedLabelColor = BgObsidian
+                        ),
+                        modifier = Modifier.testTag("terminal_filter_${filter.name.lowercase()}")
+                    )
+                }
+            }
+
+            // Live scrollable log viewport
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = BgObsidian,
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp, max = 160.dp)
+            ) {
+                if (filteredEvents.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.terminal_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filteredEvents, key = { it.id }) { event ->
+                            TerminalLogRow(event = event)
+                        }
+                    }
+                }
+            }
+
+            // Action buttons: Copy Summary, Copy Full Log, Clear Logs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        copyText(context, "Jarvis Terminal Summary", JarvisTerminalLog.buildSummary())
+                        Toast.makeText(context, summaryCopiedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("terminal_copy_summary_button")
+                ) {
+                    Text(stringResource(R.string.terminal_copy_summary), maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        copyText(context, "Jarvis Terminal Log", JarvisTerminalLog.buildFullLog())
+                        Toast.makeText(context, fullLogCopiedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("terminal_copy_full_button")
+                ) {
+                    Text(stringResource(R.string.terminal_copy_full), maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        JarvisTerminalLog.clear()
+                        Toast.makeText(context, clearedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("terminal_clear_button")
+                ) {
+                    Text(stringResource(R.string.terminal_clear_logs), maxLines = 1, color = RoseAlert)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalLogRow(event: TerminalEvent) {
+    val badgeColor = when (event.status) {
+        TerminalStatus.OK -> EmeraldOk
+        TerminalStatus.WARN -> AmberWarn
+        TerminalStatus.FAIL -> RoseAlert
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = TerminalLogFormatter.formatTime(event.timestampMillis),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                color = TextMuted
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = event.category.label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                color = CyanPulse
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = event.status.label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = badgeColor
+            )
+        }
+        val body = buildString {
+            append(event.message)
+            if (event.status == TerminalStatus.FAIL) {
+                if (event.exceptionClass.isNotBlank()) append(" (${event.exceptionClass})")
+                if (event.reason.isNotBlank() && !event.message.contains(event.reason, ignoreCase = true)) {
+                    append(": ${event.reason}")
+                }
+            }
+        }
+        Text(
+            text = body,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            color = if (event.status == TerminalStatus.FAIL) RoseAlert else TextPrimary,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+    }
+}
+
+private fun copyText(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}

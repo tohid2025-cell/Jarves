@@ -228,6 +228,8 @@ data class JarvisUiState(
     val localMusicTracks: List<com.example.music.LocalAudioTrack> = emptyList(),
     val activeTrackTitle: String? = null,
     val isLocalMusicPlaying: Boolean = false,
+    val isLocalMusicPaused: Boolean = false,
+    val localMusicError: String? = null,
     val activeMiniWebUrl: String? = null,
     val activeMiniWebTitle: String = "",
     val isMiniWebPausedTemp: Boolean = false,
@@ -452,6 +454,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val localMusicTracks: List<com.example.music.LocalAudioTrack> = emptyList(),
         val activeTrackTitle: String? = null,
         val isLocalMusicPlaying: Boolean = false,
+        val isLocalMusicPaused: Boolean = false,
+        val localMusicError: String? = null,
         val activeMiniWebUrl: String? = null,
         val activeMiniWebTitle: String = "",
         val isMiniWebPausedTemp: Boolean = false,
@@ -598,6 +602,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             localMusicTracks = runtime.localMusicTracks,
             activeTrackTitle = runtime.activeTrackTitle,
             isLocalMusicPlaying = runtime.isLocalMusicPlaying,
+            isLocalMusicPaused = runtime.isLocalMusicPaused,
+            localMusicError = runtime.localMusicError,
             activeMiniWebUrl = runtime.activeMiniWebUrl,
             activeMiniWebTitle = runtime.activeMiniWebTitle,
             isMiniWebPausedTemp = runtime.isMiniWebPausedTemp,
@@ -884,11 +890,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         lastScannedMusicFolderUri = prefs.musicFolderUri
                         if (prefs.musicFolderUri.isNotBlank()) {
                             viewModelScope.launch(Dispatchers.IO) {
-                                val tracks = localMusicRepo.scanFolder(prefs.musicFolderUri)
-                                runtimeState.update { it.copy(localMusicTracks = tracks) }
+                                val scan = localMusicRepo.scanFolderWithResult(prefs.musicFolderUri)
+                                runtimeState.update {
+                                    it.copy(
+                                        localMusicTracks = scan.tracks,
+                                        localMusicError = scan.errorMessage
+                                    )
+                                }
                             }
                         } else {
-                            runtimeState.update { it.copy(localMusicTracks = emptyList()) }
+                            runtimeState.update {
+                                it.copy(localMusicTracks = emptyList(), localMusicError = null)
+                            }
                         }
                     }
                     refreshCapabilities()
@@ -954,6 +967,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         registerNetworkMonitor()
+        viewModelScope.launch {
+            com.example.music.MediaPlaybackBus.state.collect { media ->
+                runtimeState.update { cur ->
+                    cur.copy(
+                        isLocalMusicPlaying = media.isPlaying,
+                        isLocalMusicPaused = media.isPaused,
+                        activeTrackTitle = media.currentTrackTitle,
+                        localMusicError = media.lastError ?: cur.localMusicError.takeIf { media.isPreparing || media.currentTrackUri == null }
+                    )
+                }
+                val voiceState = runtimeState.value.voiceState
+                val statusLabel = when {
+                    media.isPlaying && !media.currentTrackTitle.isNullOrBlank() -> "Playing: ${media.currentTrackTitle}"
+                    voiceState == VoiceSessionState.LISTENING -> "Listening"
+                    voiceState == VoiceSessionState.LIVE_CONNECTING -> "Connecting"
+                    voiceState == VoiceSessionState.LIVE_ACTIVE -> "Listening"
+                    voiceState == VoiceSessionState.THINKING -> "Thinking"
+                    voiceState == VoiceSessionState.SPEAKING -> "Speaking"
+                    media.isPaused && !media.currentTrackTitle.isNullOrBlank() -> "Paused: ${media.currentTrackTitle}"
+                    else -> "Idle"
+                }
+                com.example.diagnostics.JarvisTerminalLog.setState(statusLabel)
+            }
+        }
         try {
             appendDiagnostic("App v${BuildConfig.VERSION_NAME} (${EthernetAwareHttpFactory.describeActiveNetwork(application)})")
         } catch (_: Throwable) {
@@ -1012,8 +1049,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val entry = "[$time] $message"
         val app = getApplication<Application>()
+        com.example.diagnostics.JarvisTerminalLog.recordClassified(message)
         runtimeState.update { state ->
             val updated = (state.diagnosticLogs + entry).takeLast(14)
+            val media = com.example.music.MediaPlaybackBus.state.value
+            val statusLabel = when {
+                media.isPlaying && !media.currentTrackTitle.isNullOrBlank() -> "Playing: ${media.currentTrackTitle}"
+                state.voiceState == VoiceSessionState.LISTENING -> "Listening"
+                state.voiceState == VoiceSessionState.LIVE_CONNECTING -> "Connecting"
+                state.voiceState == VoiceSessionState.LIVE_ACTIVE -> "Listening"
+                state.voiceState == VoiceSessionState.THINKING -> "Thinking"
+                state.voiceState == VoiceSessionState.SPEAKING -> "Speaking"
+                media.isPaused && !media.currentTrackTitle.isNullOrBlank() -> "Paused: ${media.currentTrackTitle}"
+                else -> "Idle"
+            }
+            com.example.diagnostics.JarvisTerminalLog.setState(statusLabel)
             state.copy(
                 diagnosticLogs = updated,
                 liveStatusDetail = message,
@@ -5661,15 +5711,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- v2.31 Music Subsystem ----
     fun setMusicFolderUri(uri: android.net.Uri) {
-        localMusicRepo.takePersistableFolderPermission(uri)
+        val permResult = localMusicRepo.takePersistableFolderPermission(uri)
         val uriStr = uri.toString()
         viewModelScope.launch {
             prefsRepo.setMusicFolderUri(uriStr)
-            val tracks = withContext(Dispatchers.IO) { localMusicRepo.scanFolder(uriStr) }
-            val msg = AppStrings.get(uiState.value.language, R.string.music_folder_loaded_fmt, tracks.size)
+            val scan = withContext(Dispatchers.IO) { localMusicRepo.scanFolderWithResult(uriStr) }
+            val errorMsg = scan.errorMessage ?: permResult.exceptionOrNull()?.let {
+                "${it.javaClass.simpleName}: ${it.message ?: "Permission not persisted"}"
+            }
+            val msg = if (errorMsg != null) {
+                AppStrings.get(uiState.value.language, R.string.music_local_error_prefix, errorMsg)
+            } else {
+                AppStrings.get(uiState.value.language, R.string.music_folder_loaded_fmt, scan.tracks.size)
+            }
             runtimeState.update {
                 it.copy(
-                    localMusicTracks = tracks,
+                    localMusicTracks = scan.tracks,
+                    localMusicError = errorMsg,
                     toastMessage = msg,
                     statusBanner = msg
                 )
@@ -5973,31 +6031,22 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack) {
         closeMiniWebOverlay()
+        com.example.music.MediaPlaybackBus.clearError()
         musicStateMachine.onUserManualPlay()
-        val ok = localMusicRepo.playTrack(
-            track = track,
-            onCompletion = {
-                viewModelScope.launch(Dispatchers.Main) {
-                    val next = localMusicRepo.playNext()
-                    runtimeState.update {
-                        it.copy(
-                            activeTrackTitle = next?.title,
-                            isLocalMusicPlaying = next != null
-                        )
-                    }
-                }
-            },
-            onError = { err ->
-                viewModelScope.launch(Dispatchers.Main) {
-                    runtimeState.update { it.copy(errorMessage = err, isLocalMusicPlaying = false) }
-                }
-            }
-        )
-        if (ok) {
-            runtimeState.update {
-                it.copy(activeTrackTitle = track.title, isLocalMusicPlaying = true)
-            }
-        }
+        runtimeState.update { it.copy(localMusicError = null) }
+        localMusicRepo.playTrack(track)
+    }
+
+    fun pauseLocalMusic() {
+        localMusicRepo.pause()
+    }
+
+    fun resumeLocalMusic() {
+        localMusicRepo.resume()
+    }
+
+    fun nextLocalMusicTrack() {
+        localMusicRepo.playNext()
     }
 
     fun stopAllMusic() {
@@ -6183,7 +6232,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         networkCallback = null
         miniWebPauseTimerJob?.cancel()
-        localMusicRepo.stop()
+        // Keep foreground MediaPlaybackService playing across Activity/ViewModel teardown.
         LiveVoiceServiceBus.onStopLiveRequested = null
         FloatingOrbBus.onOrbTapped = null
         FloatingOrbBus.onOrbPositionChanged = null

@@ -813,6 +813,37 @@
     <string name="music_mediasession_unavailable_msg">This player can\'t be controlled right now. Please enable Notification Access.</string>
     <string name="music_web_action_blocked_msg">Webpage search, playlist reading, and auto-click are turned off by policy. Please pick a song manually.</string>
     <string name="music_mute_ads_zero_dom_note">Paused under zero-DOM policy: no JavaScript injection or DOM reading runs inside the webpage.</string>
+
+    <!-- Offline MediaPlaybackService & Live Terminal -->
+    <string name="music_notif_channel_name">Jarvis Music Playback</string>
+    <string name="music_notif_channel_desc">Keeps offline local music playing when Jarvis is in the background</string>
+    <string name="music_notif_idle_title">Jarvis Music</string>
+    <string name="music_notif_playing">Playing offline track</string>
+    <string name="music_notif_paused">Paused</string>
+    <string name="music_notif_action_play">Play</string>
+    <string name="music_notif_action_pause">Pause</string>
+    <string name="music_notif_action_next">Next</string>
+    <string name="music_notif_action_stop">Stop</string>
+    <string name="music_local_error_prefix">Playback error: %1$s</string>
+    <string name="music_local_pause_button">Pause</string>
+    <string name="music_local_resume_button">Resume</string>
+    <string name="music_local_next_button">Next</string>
+
+    <string name="terminal_title">Terminal</string>
+    <string name="terminal_event_count_fmt">%1$d / 200 events</string>
+    <string name="terminal_status_ok_fmt">Status: %1$s</string>
+    <string name="terminal_status_with_fail_fmt">Status: %1$s | Last fail: %2$s</string>
+    <string name="terminal_filter_all">All</string>
+    <string name="terminal_filter_failures">Failures only</string>
+    <string name="terminal_filter_music">Music</string>
+    <string name="terminal_filter_voice">Voice</string>
+    <string name="terminal_copy_summary">Copy Summary</string>
+    <string name="terminal_copy_full">Copy Full Log</string>
+    <string name="terminal_clear_logs">Clear Logs</string>
+    <string name="terminal_summary_copied">Terminal summary copied</string>
+    <string name="terminal_full_log_copied">Full terminal log copied</string>
+    <string name="terminal_logs_cleared">Terminal logs cleared</string>
+    <string name="terminal_empty">No events in this filter yet.</string>
 </resources>
 
 

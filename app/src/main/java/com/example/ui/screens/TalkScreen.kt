@@ -467,24 +467,21 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Surface(
-                            onClick = {
-                                bookmarkDraft = ""
-                                showBookmarkDialog = true
-                            },
+                            onClick = onOpenMemory,
                             shape = CircleShape,
                             color = Color.White.copy(alpha = 0.14f),
                             border = androidx.compose.foundation.BorderStroke(1.dp, JarvisGlass.BorderLight),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("quick_bookmark_button")
+                                .testTag("top_bar_memory_button")
                         ) {
                             Box(
                                 modifier = Modifier.padding(8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = JarvisIcons.BookmarkAdd,
-                                    contentDescription = strings.quickBookmarkTitle,
+                                    imageVector = JarvisIcons.Psychology,
+                                    contentDescription = strings.navMemory,
                                     tint = CyanPulse,
                                     modifier = Modifier.size(18.dp)
                                 )
