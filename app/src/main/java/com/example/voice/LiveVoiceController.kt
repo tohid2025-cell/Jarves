@@ -17,15 +17,27 @@ import android.os.Looper
 import android.os.Process
 import android.util.Base64
 import com.example.data.network.EthernetAwareHttpFactory
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
 import com.example.voice.verification.SpeakerEvalResult
 import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
 import com.example.voice.verification.SpeakerVerificationCoordinator
+import okhttp3.Call
+import okhttp3.Connection
+import okhttp3.EventListener
+import okhttp3.Handshake
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.security.cert.X509Certificate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,6 +46,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
@@ -94,6 +107,7 @@ class LiveVoiceController(
     private var isRunning = false
     @Volatile
     private var setupCompleted = false
+    private val firstAudioFrameLogged = AtomicBoolean(false)
 
     private val sessionSeq = AtomicInteger(0)
     private val isModelSpeaking = AtomicBoolean(false)
@@ -284,6 +298,7 @@ class LiveVoiceController(
 
         isRunning = true
         setupCompleted = false
+        firstAudioFrameLogged.set(false)
         isModelSpeaking.set(false)
         lastAudioEnqueuedAtMs = 0L
         synchronized(transcriptLock) {
@@ -327,29 +342,198 @@ class LiveVoiceController(
         val attemptTimeoutSec = (attemptTimeoutMs / 1000L).toInt()
         val attemptNumber = attemptIndex + 1
         val totalAttempts = attemptPlans.size
-        val attemptClient = client.newBuilder()
+        val modeTag = if (useMinimalSetup) "minimal-setup" else "full-setup"
+
+        val currentStageRef = AtomicReference("INIT")
+
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.NETWORK,
+            stage = "KEY_MODEL_CHECK",
+            component = "LiveVoiceController.openSocketAttempt",
+            retryNumber = attemptNumber,
+            message = "Config check: model=$liveModel mode=$modeTag voice=$voiceName keyPresent=${apiKey.isNotEmpty()} keyLen=${apiKey.length} hasEdgeWhitespace=${apiKey != apiKey.trim()} timeout=${attemptTimeoutSec}s"
+        )
+
+        val attemptClientBuilder = client.newBuilder()
             .connectTimeout(attemptTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(attemptTimeoutMs, TimeUnit.MILLISECONDS)
-            .build()
+
+        val netInfo = EthernetAwareHttpFactory.applyExplicitNetworkBindingWithLogging(
+            context = context,
+            builder = attemptClientBuilder,
+            component = "LiveVoiceController.openSocketAttempt",
+            retryNumber = attemptNumber
+        )
+        val boundNetLabel = "${netInfo.transportLabel}(id=${netInfo.networkId},validated=${netInfo.isValidated})"
+
+        attemptClientBuilder.eventListener(object : EventListener() {
+            override fun dnsStart(call: Call, domainName: String) {
+                currentStageRef.set("DNS_RESOLVE")
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "DNS_RESOLVE",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "DNS start: host=$domainName via $boundNetLabel"
+                )
+            }
+
+            override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+                val ips = inetAddressList.take(6).joinToString(",") { it.hostAddress ?: it.toString() }
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "DNS_RESOLVE",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "DNS ok: host=$domainName ips=[$ips]"
+                )
+            }
+
+            override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                currentStageRef.set("TCP_CONNECT")
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TCP_CONNECT",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "TCP start: remote=$inetSocketAddress proxy=${proxy.type()} net=$boundNetLabel"
+                )
+            }
+
+            override fun secureConnectStart(call: Call) {
+                currentStageRef.set("TLS_HANDSHAKE")
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TLS_HANDSHAKE",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "TLS handshake start via $boundNetLabel"
+                )
+            }
+
+            override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+                val proto = handshake?.tlsVersion?.javaName ?: "unknown"
+                val cipher = handshake?.cipherSuite?.javaName ?: "unknown"
+                val subjects = handshake?.peerCertificates
+                    ?.take(3)
+                    ?.joinToString(" | ") { cert ->
+                        (cert as? X509Certificate)?.subjectX500Principal?.name ?: cert.type
+                    }
+                    .orEmpty()
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TLS_HANDSHAKE",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "TLS ok: protocol=$proto cipher=$cipher certs=[$subjects]"
+                )
+            }
+
+            override fun connectEnd(
+                call: Call,
+                inetSocketAddress: InetSocketAddress,
+                proxy: Proxy,
+                protocol: Protocol?
+            ) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TCP_CONNECT",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "TCP connected: remote=$inetSocketAddress protocol=${protocol?.toString() ?: "pending"} net=$boundNetLabel"
+                )
+            }
+
+            override fun connectFailed(
+                call: Call,
+                inetSocketAddress: InetSocketAddress,
+                proxy: Proxy,
+                protocol: Protocol?,
+                ioe: IOException
+            ) {
+                val failStage = if (currentStageRef.get() == "TLS_HANDSHAKE") "TLS_HANDSHAKE" else "TCP_CONNECT"
+                currentStageRef.set(failStage)
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.NETWORK,
+                    stage = failStage,
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "$failStage failed: remote=$inetSocketAddress net=$boundNetLabel",
+                    throwable = ioe
+                )
+            }
+
+            override fun connectionAcquired(call: Call, connection: Connection) {
+                val sock = runCatching { connection.socket() }.getOrNull()
+                val local = sock?.localSocketAddress?.toString() ?: "unknown"
+                val remote = sock?.remoteSocketAddress?.toString() ?: "unknown"
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TCP_CONNECT",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "Connection acquired: local=$local remote=$remote net=$boundNetLabel"
+                )
+            }
+
+            override fun requestHeadersEnd(call: Call, request: Request) {
+                currentStageRef.set("WS_UPGRADE")
+                val safePath = request.url.encodedPath
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "WS_UPGRADE",
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    message = "WS upgrade request sent: host=${request.url.host} path=$safePath"
+                )
+            }
+
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                val safeHeaders = response.headers.names()
+                    .filterNot { it.equals("set-cookie", ignoreCase = true) }
+                    .take(8)
+                    .joinToString("; ") { name -> "$name=${response.header(name)}" }
+                JarvisTerminalLog.record(
+                    category = TerminalCategory.NETWORK,
+                    stage = "WS_UPGRADE",
+                    status = if (response.code == 101 || response.isSuccessful) {
+                        com.example.diagnostics.TerminalStatus.OK
+                    } else {
+                        com.example.diagnostics.TerminalStatus.FAIL
+                    },
+                    component = "LiveVoiceController.EventListener",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = response.code,
+                    message = "WS upgrade response: HTTP ${response.code} ${response.message} headers=[$safeHeaders]"
+                )
+            }
+        })
+
+        val attemptClient = attemptClientBuilder.build()
 
         val wsUrl =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
         postToMain {
-            val modeTag = if (useMinimalSetup) "minimal-setup" else "full-setup"
             onDiagnosticEvent(
                 "LiveVoiceController opening WS ($liveModel, $modeTag, voice=$voiceName, attempt=$attemptNumber/$totalAttempts, timeout=${attemptTimeoutSec}s) via $netName"
             )
         }
 
         val attemptFailedFlag = AtomicBoolean(false)
-        fun tryNextAttemptOrFallback(errorReason: String) {
+        fun tryNextAttemptOrFallback(
+            errorReason: String,
+            failedStage: String = currentStageRef.get(),
+            throwable: Throwable? = null,
+            code: Int? = null
+        ) {
             if (!attemptFailedFlag.compareAndSet(false, true)) return
             if (sessionSeq.get() != sessionId) return
             try {
                 watchdogThread?.interrupt()
             } catch (_: Exception) {
             }
+            val reasonWithStage = "[$failedStage] $errorReason"
             val nextIdx = attemptIndex + 1
             if (!setupCompleted &&
                 !isFatalAuthOrKeyError(errorReason) &&
@@ -364,12 +548,21 @@ class LiveVoiceController(
                     }
                     webSocket = null
                 }
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.NETWORK,
+                    stage = failedStage,
+                    component = "LiveVoiceController.retry",
+                    retryNumber = nextIdx + 1,
+                    httpStatusOrCloseCode = code,
+                    message = "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s) after stage=$failedStage",
+                    reason = errorReason
+                )
                 postToMain {
                     val (nextModel, nextMinimal) = attemptPlans[nextIdx]
                     onDiagnosticEvent(
-                        "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s, $nextModel, minimal=$nextMinimal) after: $errorReason"
+                        "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s, $nextModel, minimal=$nextMinimal) after stage=$failedStage: $errorReason"
                     )
-                    onRetryStatus(nextIdx + 1, totalAttempts, nextTimeoutSec, errorReason)
+                    onRetryStatus(nextIdx + 1, totalAttempts, nextTimeoutSec, reasonWithStage)
                 }
                 openSocketAttempt(
                     sessionId = sessionId,
@@ -382,6 +575,17 @@ class LiveVoiceController(
                 return
             }
 
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.NETWORK,
+                stage = failedStage,
+                component = "LiveVoiceController.stop",
+                retryNumber = attemptNumber,
+                httpStatusOrCloseCode = code,
+                throwable = throwable,
+                message = "Live WS stopped at stage=$failedStage",
+                reason = errorReason
+            )
+
             val wasSetup = setupCompleted
             isRunning = false
             setupCompleted = false
@@ -389,10 +593,10 @@ class LiveVoiceController(
             flushRemainingUserTranscript()
             audioLifecycleExecutor.execute { cleanupAudio() }
             postToMain {
-                onDiagnosticEvent("Live WS stopped: $errorReason")
+                onDiagnosticEvent("Live WS stopped at $failedStage: $errorReason")
                 onAmplitudeChanged(0f)
                 if (!wasSetup) {
-                    onFallbackToOffline(errorReason)
+                    onFallbackToOffline(reasonWithStage)
                 } else {
                     onSessionEnded()
                 }
@@ -407,7 +611,11 @@ class LiveVoiceController(
             try {
                 Thread.sleep(attemptTimeoutMs)
                 if (sessionSeq.get() == sessionId && isRunning && !setupCompleted) {
-                    tryNextAttemptOrFallback("SocketTimeoutException: timeout (${attemptTimeoutSec}s)")
+                    val stuckStage = currentStageRef.get()
+                    tryNextAttemptOrFallback(
+                        errorReason = "SocketTimeoutException: timeout (${attemptTimeoutSec}s) stuck at $stuckStage",
+                        failedStage = stuckStage
+                    )
                 }
             } catch (_: InterruptedException) {
             }
@@ -417,6 +625,15 @@ class LiveVoiceController(
         val socket = attemptClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (sessionSeq.get() != sessionId || !isRunning) return
+                currentStageRef.set("SETUP_SEND")
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "WS_UPGRADE",
+                    component = "LiveVoiceController.onOpen",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = response.code,
+                    message = "WS opened HTTP ${response.code} ${response.message}"
+                )
                 postToMain {
                     onDiagnosticEvent("Live WS connected (HTTP ${response.code}), sending setup...")
                 }
@@ -435,8 +652,26 @@ class LiveVoiceController(
                     )
                 }
                 try {
-                    webSocket.send(setupPayload.toString())
-                } catch (_: Exception) {
+                    val sent = webSocket.send(setupPayload.toString())
+                    currentStageRef.set("SETUP_WAIT")
+                    JarvisTerminalLog.record(
+                        category = TerminalCategory.NETWORK,
+                        stage = "SETUP_SEND",
+                        status = if (sent) com.example.diagnostics.TerminalStatus.OK else com.example.diagnostics.TerminalStatus.FAIL,
+                        component = "LiveVoiceController.onOpen",
+                        retryNumber = attemptNumber,
+                        message = "Setup message sent=$sent model=$liveModel mode=$modeTag"
+                    )
+                } catch (e: Exception) {
+                    JarvisTerminalLog.recordFailure(
+                        category = TerminalCategory.NETWORK,
+                        stage = "SETUP_SEND",
+                        component = "LiveVoiceController.onOpen",
+                        retryNumber = attemptNumber,
+                        throwable = e,
+                        message = "Failed sending setup payload"
+                    )
+                    tryNextAttemptOrFallback("Setup send failed: ${e.javaClass.simpleName}: ${e.message}", failedStage = "SETUP_SEND", throwable = e)
                 }
             }
 
@@ -448,7 +683,7 @@ class LiveVoiceController(
                         webSocket.close(1000, "Retry setup")
                     } catch (_: Exception) {
                     }
-                    tryNextAttemptOrFallback(errorBeforeSetup)
+                    tryNextAttemptOrFallback(errorBeforeSetup, failedStage = "SETUP_WAIT")
                     return
                 }
                 handleServerMessage(sessionId, text)
@@ -463,10 +698,22 @@ class LiveVoiceController(
                         webSocket.close(1000, "Retry setup")
                     } catch (_: Exception) {
                     }
-                    tryNextAttemptOrFallback(errorBeforeSetup)
+                    tryNextAttemptOrFallback(errorBeforeSetup, failedStage = "SETUP_WAIT")
                     return
                 }
                 handleServerMessage(sessionId, text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (sessionSeq.get() != sessionId) return
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.NETWORK,
+                    stage = "WS_CLOSING",
+                    component = "LiveVoiceController.onClosing",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = code,
+                    message = "WS closing code=$code reason=${reason.ifBlank { "(none)" }}"
+                )
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -477,7 +724,11 @@ class LiveVoiceController(
                     }
                 }
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
-                tryNextAttemptOrFallback("Live closed$detail — using VoiceController.")
+                tryNextAttemptOrFallback(
+                    errorReason = "Live closed$detail — using VoiceController.",
+                    failedStage = "WS_CLOSED",
+                    code = code
+                )
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -487,9 +738,25 @@ class LiveVoiceController(
                         return
                     }
                 }
-                val httpInfo = response?.let { " HTTP ${it.code}" }.orEmpty()
+                val httpCode = response?.code
+                val httpInfo = response?.let { " HTTP ${it.code} ${it.message}" }.orEmpty()
                 val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
-                tryNextAttemptOrFallback("Live failed ($errMsg) — using VoiceController.")
+                val failStage = currentStageRef.get()
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.NETWORK,
+                    stage = failStage,
+                    component = "LiveVoiceController.onFailure",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = httpCode,
+                    throwable = t,
+                    message = "WS failure at stage=$failStage$httpInfo"
+                )
+                tryNextAttemptOrFallback(
+                    errorReason = "Live failed ($errMsg) — using VoiceController.",
+                    failedStage = failStage,
+                    throwable = t,
+                    code = httpCode
+                )
             }
         })
         synchronized(socketLock) {
@@ -553,6 +820,12 @@ class LiveVoiceController(
             if (json.has("setupComplete")) {
                 if (sessionSeq.get() != sessionId || !isRunning) return
                 setupCompleted = true
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "SETUP_COMPLETE",
+                    component = "LiveVoiceController.handleServerMessage",
+                    message = "setupComplete received; starting audio capture & playback"
+                )
                 audioLifecycleExecutor.execute {
                     if (sessionSeq.get() == sessionId && isRunning) {
                         if (audioTrack == null) {
@@ -614,7 +887,16 @@ class LiveVoiceController(
                     val mimeType = inlineData?.optString("mimeType").orEmpty()
                     val base64Audio = inlineData?.optString("data").orEmpty()
                     if (mimeType.startsWith("audio/pcm") && base64Audio.isNotEmpty()) {
-                        enqueuePcmAudio(Base64.decode(base64Audio, Base64.DEFAULT))
+                        val decoded = Base64.decode(base64Audio, Base64.DEFAULT)
+                        if (firstAudioFrameLogged.compareAndSet(false, true)) {
+                            JarvisTerminalLog.recordOk(
+                                category = TerminalCategory.NETWORK,
+                                stage = "FIRST_AUDIO",
+                                component = "LiveVoiceController.handleServerMessage",
+                                message = "First audio frame received: mime=$mimeType bytes=${decoded.size}"
+                            )
+                        }
+                        enqueuePcmAudio(decoded)
                     }
                 }
             }

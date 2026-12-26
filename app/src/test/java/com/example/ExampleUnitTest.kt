@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v234VersionManifestMatchesBuildConfig() {
-        assertEquals(45, BuildConfig.VERSION_CODE)
-        assertEquals("2.34", BuildConfig.VERSION_NAME)
+    fun v235VersionManifestMatchesBuildConfig() {
+        assertEquals(46, BuildConfig.VERSION_CODE)
+        assertEquals("2.35", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(45, parsed!!.versionCode)
-        assertEquals("2.34", parsed.versionName)
+        assertEquals(46, parsed!!.versionCode)
+        assertEquals("2.35", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.34"))
-        assertTrue(parsed.changelogBn.contains("v2.34"))
+        assertTrue(parsed.changelogEn.contains("v2.35"))
+        assertTrue(parsed.changelogBn.contains("v2.35"))
     }
 
     @Test
@@ -2323,29 +2323,46 @@ class ExampleUnitTest {
 
     @Test
     fun terminalRingBufferFiltersSummaryAndMediaErrorDescriptions() {
-        val sampleEvents = (1..250).map { idx ->
+        val sampleEvents = (1..550).map { idx ->
             com.example.diagnostics.TerminalEvent(
                 id = idx.toLong(),
-                timestampMillis = 1_700_000_000_000L + idx * 1000L,
+                timestampMillis = 1_700_000_000_000L + idx * 1000L + (idx % 1000),
+                appVersionName = "2.35",
+                appVersionCode = 46,
                 category = when {
+                    idx % 7 == 0 -> com.example.diagnostics.TerminalCategory.NETWORK
                     idx % 5 == 0 -> com.example.diagnostics.TerminalCategory.MUSIC
                     idx % 3 == 0 -> com.example.diagnostics.TerminalCategory.STT
                     else -> com.example.diagnostics.TerminalCategory.MEDIA_SESSION
                 },
-                status = if (idx == 240 || idx == 250) {
+                stage = when (idx) {
+                    540 -> "TCP_CONNECT"
+                    550 -> "TLS_HANDSHAKE"
+                    else -> "STAGE_$idx"
+                },
+                status = if (idx == 540 || idx == 550) {
                     com.example.diagnostics.TerminalStatus.FAIL
                 } else {
                     com.example.diagnostics.TerminalStatus.OK
                 },
-                message = "Event $idx",
-                exceptionClass = if (idx == 250) "SecurityException" else "",
-                reason = if (idx == 250) "Folder permission lost" else if (idx == 240) "Old failure" else ""
+                component = "TestComp",
+                networkType = "Ethernet",
+                networkValidated = true,
+                message = if (idx == 550) {
+                    "WS failed wss://example.com?key=SECRET123456789"
+                } else {
+                    "Event $idx"
+                },
+                exceptionClass = if (idx == 550) "SSLHandshakeException" else "",
+                reason = if (idx == 550) "Cert chain untrusted" else if (idx == 540) "Old failure" else "",
+                httpStatusOrCloseCode = if (idx == 550) 403 else null,
+                retryNumber = if (idx == 550) 2 else null
             )
         }
         val capped = com.example.diagnostics.TerminalLogFormatter.capEvents(sampleEvents)
-        assertEquals(200, capped.size)
+        assertEquals(500, capped.size)
         assertEquals(51L, capped.first().id)
-        assertEquals(250L, capped.last().id)
+        assertEquals(550L, capped.last().id)
 
         val failOnly = com.example.diagnostics.TerminalLogFormatter.filterEvents(
             capped,
@@ -2368,19 +2385,74 @@ class ExampleUnitTest {
         )
         assertTrue(voiceOnly.all { it.category == com.example.diagnostics.TerminalCategory.STT })
 
+        val networkOnly = com.example.diagnostics.TerminalLogFormatter.filterEvents(
+            capped,
+            com.example.diagnostics.TerminalFilter.NETWORK
+        )
+        assertTrue(networkOnly.isNotEmpty())
+        assertTrue(networkOnly.all { it.category == com.example.diagnostics.TerminalCategory.NETWORK })
+
+        val redacted = com.example.diagnostics.TerminalLogFormatter.redactSecrets(
+            "wss://generativelanguage.googleapis.com/ws?key=AIzaTEST_SECRET&alt=json Authorization: Bearer MY_TOKEN_XYZ"
+        )
+        assertFalse(redacted.contains("AIzaTEST_SECRET"))
+        assertFalse(redacted.contains("MY_TOKEN_XYZ"))
+        assertTrue(redacted.contains("key=<REDACTED>"))
+        assertTrue(redacted.contains("Bearer <REDACTED>"))
+
+        val msTime = com.example.diagnostics.TerminalLogFormatter.formatTime(1_700_000_000_123L)
+        assertTrue(msTime.endsWith(".123"))
+
+        val formattedLine = com.example.diagnostics.TerminalLogFormatter.formatLine(capped.last())
+        assertTrue(formattedLine.contains("stage=TLS_HANDSHAKE"))
+        assertTrue(formattedLine.contains("retry=2"))
+        assertTrue(formattedLine.contains("code=403"))
+        assertTrue(formattedLine.contains("SSLHandshakeException"))
+
+        val fullLog = com.example.diagnostics.TerminalLogFormatter.formatFullLog(
+            events = capped.reversed(),
+            appVersionName = "2.35",
+            appVersionCode = 46,
+            androidRelease = "15",
+            androidSdk = 35,
+            deviceModel = "Pixel Test",
+            currentNetwork = "Ethernet (validated=true)"
+        )
+        assertTrue(fullLog.contains("Device: Pixel Test"))
+        assertTrue(fullLog.contains("Android: 15 (SDK 35)"))
+        assertTrue(fullLog.contains("App: v2.35 (46)"))
+        assertTrue(fullLog.contains("Network: Ethernet (validated=true)"))
+        assertTrue(fullLog.contains("Events: 500 (cap=500)"))
+        val idx51 = fullLog.indexOf("Event 51")
+        val idx550 = fullLog.indexOf("stage=TLS_HANDSHAKE")
+        assertTrue("Full log must be sorted ascending by time", idx51 in 0 until idx550)
+        assertFalse("Full log must redact API key query param", fullLog.contains("SECRET123456789"))
+        assertTrue(fullLog.contains("key=<REDACTED>"))
+
         val summary = com.example.diagnostics.TerminalLogFormatter.formatSummary(
             events = capped,
-            appVersionName = "2.34",
-            appVersionCode = 45,
+            appVersionName = "2.35",
+            appVersionCode = 46,
             androidRelease = "15",
-            androidSdk = 35
+            androidSdk = 35,
+            deviceModel = "Pixel Test",
+            currentNetwork = "Ethernet (validated=true)"
         )
-        assertTrue(summary.contains("App: v2.34 (45)"))
+        assertTrue(summary.contains("App: v2.35 (46)"))
+        assertTrue(summary.contains("Device: Pixel Test"))
         assertTrue(summary.contains("Android: 15 (SDK 35)"))
-        assertTrue(summary.contains("Total events: 200"))
+        assertTrue(summary.contains("Network: Ethernet (validated=true)"))
+        assertTrue(summary.contains("Total events: 500"))
+        assertTrue(summary.contains("Counts by category:"))
         assertTrue(summary.contains("Failures: 2"))
-        assertTrue(summary.contains("MUSIC: 2"))
-        assertTrue(summary.contains("SecurityException: Folder permission lost"))
+        assertTrue(summary.contains("[stage=TLS_HANDSHAKE]"))
+        assertTrue(summary.contains("SSLHandshakeException: Cert chain untrusted"))
+
+        val (netCat, netStatus) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
+            "TLS handshake timeout on USB Ethernet socket"
+        )
+        assertEquals(com.example.diagnostics.TerminalCategory.NETWORK, netCat)
+        assertEquals(com.example.diagnostics.TerminalStatus.FAIL, netStatus)
 
         val (cat, status) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
             "Music playback failed: MediaPlayer error"

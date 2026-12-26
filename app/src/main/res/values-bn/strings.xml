@@ -830,13 +830,14 @@
     <string name="music_local_next_button">পরেরটা</string>
 
     <string name="terminal_title">টার্মিনাল</string>
-    <string name="terminal_event_count_fmt">%1$d / 200 ইভেন্ট</string>
+    <string name="terminal_event_count_fmt">%1$d / 500 ইভেন্ট</string>
     <string name="terminal_status_ok_fmt">অবস্থা: %1$s</string>
     <string name="terminal_status_with_fail_fmt">অবস্থা: %1$s | শেষ ত্রুটি: %2$s</string>
     <string name="terminal_filter_all">সব</string>
     <string name="terminal_filter_failures">শুধু ত্রুটি</string>
     <string name="terminal_filter_music">মিউজিক</string>
     <string name="terminal_filter_voice">ভয়েস</string>
+    <string name="terminal_filter_network">নেটওয়ার্ক</string>
     <string name="terminal_copy_summary">সারাংশ কপি</string>
     <string name="terminal_copy_full">সম্পূর্ণ লগ কপি</string>
     <string name="terminal_clear_logs">লগ মুছুন</string>

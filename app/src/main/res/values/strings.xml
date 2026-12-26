@@ -830,13 +830,14 @@
     <string name="music_local_next_button">Next</string>
 
     <string name="terminal_title">Terminal</string>
-    <string name="terminal_event_count_fmt">%1$d / 200 events</string>
+    <string name="terminal_event_count_fmt">%1$d / 500 events</string>
     <string name="terminal_status_ok_fmt">Status: %1$s</string>
     <string name="terminal_status_with_fail_fmt">Status: %1$s | Last fail: %2$s</string>
     <string name="terminal_filter_all">All</string>
     <string name="terminal_filter_failures">Failures only</string>
     <string name="terminal_filter_music">Music</string>
     <string name="terminal_filter_voice">Voice</string>
+    <string name="terminal_filter_network">Network</string>
     <string name="terminal_copy_summary">Copy Summary</string>
     <string name="terminal_copy_full">Copy Full Log</string>
     <string name="terminal_clear_logs">Clear Logs</string>

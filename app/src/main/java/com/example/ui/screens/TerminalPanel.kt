@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -93,7 +92,6 @@ fun TerminalPanel(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header + Live one-line status
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -112,6 +110,7 @@ fun TerminalPanel(
                 )
             }
 
+            // One-line status: current state + last failure with stage
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = SurfaceElevated,
@@ -124,8 +123,9 @@ fun TerminalPanel(
                     .testTag("terminal_status_line")
             ) {
                 val failText = lastFailure?.let { ev ->
+                    val stageTag = if (ev.stage.isNotBlank()) "[${ev.stage}] " else ""
                     val detail = ev.reason.ifBlank { ev.message }
-                    "${ev.category.label}: $detail"
+                    "${ev.category.label} $stageTag: $detail"
                 }
                 Text(
                     text = if (failText != null) {
@@ -142,7 +142,7 @@ fun TerminalPanel(
                 )
             }
 
-            // Filter chips: All, Failures only, Music, Voice
+            // Filter chips: All, Failures only, Music, Voice, Network
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -153,7 +153,8 @@ fun TerminalPanel(
                     TerminalFilter.ALL to stringResource(R.string.terminal_filter_all),
                     TerminalFilter.FAILURES to stringResource(R.string.terminal_filter_failures),
                     TerminalFilter.MUSIC to stringResource(R.string.terminal_filter_music),
-                    TerminalFilter.VOICE to stringResource(R.string.terminal_filter_voice)
+                    TerminalFilter.VOICE to stringResource(R.string.terminal_filter_voice),
+                    TerminalFilter.NETWORK to stringResource(R.string.terminal_filter_network)
                 )
                 chips.forEach { (filter, label) ->
                     val selected = selectedFilter == filter
@@ -257,7 +258,7 @@ private fun TerminalLogRow(event: TerminalEvent) {
                 fontFamily = FontFamily.Monospace,
                 color = TextMuted
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = event.category.label,
                 fontSize = 10.sp,
@@ -265,7 +266,7 @@ private fun TerminalLogRow(event: TerminalEvent) {
                 fontFamily = FontFamily.Monospace,
                 color = CyanPulse
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = event.status.label,
                 fontSize = 10.sp,
@@ -273,9 +274,22 @@ private fun TerminalLogRow(event: TerminalEvent) {
                 fontFamily = FontFamily.Monospace,
                 color = badgeColor
             )
+            if (event.stage.isNotBlank()) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = event.stage,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AmberWarn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         val body = buildString {
             append(event.message)
+            event.retryNumber?.let { append(" [retry=$it]") }
+            event.httpStatusOrCloseCode?.let { append(" [code=$it]") }
             if (event.status == TerminalStatus.FAIL) {
                 if (event.exceptionClass.isNotBlank()) append(" (${event.exceptionClass})")
                 if (event.reason.isNotBlank() && !event.message.contains(event.reason, ignoreCase = true)) {

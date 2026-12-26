@@ -932,6 +932,7 @@ class ExampleRobolectricTest {
             R.string.terminal_filter_failures,
             R.string.terminal_filter_music,
             R.string.terminal_filter_voice,
+            R.string.terminal_filter_network,
             R.string.terminal_copy_summary,
             R.string.terminal_copy_full,
             R.string.terminal_clear_logs,

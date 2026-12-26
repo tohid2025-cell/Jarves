@@ -24,6 +24,7 @@ enum class TerminalCategory(val label: String) {
     UPDATE("UPDATE"),
     PERMISSION("PERMISSION"),
     SERVICE("SERVICE"),
+    NETWORK("NETWORK"),
     ANR("ANR")
 }
 
@@ -37,26 +38,41 @@ enum class TerminalFilter {
     ALL,
     FAILURES,
     MUSIC,
-    VOICE
+    VOICE,
+    NETWORK
 }
 
 data class TerminalEvent(
     val id: Long,
     val timestampMillis: Long,
+    val appVersionName: String = BuildConfig.VERSION_NAME,
+    val appVersionCode: Int = BuildConfig.VERSION_CODE,
     val category: TerminalCategory,
+    val stage: String = "",
     val status: TerminalStatus,
+    val component: String = "",
+    val networkType: String = "unknown",
+    val networkValidated: Boolean = false,
     val message: String,
     val exceptionClass: String = "",
-    val reason: String = ""
-)
+    val reason: String = "",
+    val httpStatusOrCloseCode: Int? = null,
+    val retryNumber: Int? = null
+) {
+    val exceptionMessage: String
+        get() = reason
+}
 
 /**
  * Pure Kotlin formatting, filtering, and redaction helpers for the in-memory Terminal.
  */
 object TerminalLogFormatter {
-    const val MAX_EVENTS = 200
-    const val MAX_MESSAGE_CHARS = 180
-    const val MAX_REASON_CHARS = 180
+    const val MAX_EVENTS = 500
+    const val MAX_MESSAGE_CHARS = 240
+    const val MAX_REASON_CHARS = 240
+
+    private val apiKeyQueryRegex = Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
+    private val bearerRegex = Regex("(Bearer\\s+)[A-Za-z0-9._\\-]+", RegexOption.IGNORE_CASE)
 
     fun capEvents(events: List<TerminalEvent>): List<TerminalEvent> {
         return if (events.size <= MAX_EVENTS) events else events.takeLast(MAX_EVENTS)
@@ -76,69 +92,104 @@ object TerminalLogFormatter {
                     it.category == TerminalCategory.STT ||
                     it.category == TerminalCategory.TTS
             }
+            TerminalFilter.NETWORK -> events.filter { it.category == TerminalCategory.NETWORK }
         }
     }
 
     fun formatTime(timestampMillis: Long): String {
-        val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+        val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         return fmt.format(Date(timestampMillis))
     }
 
+    fun formatFullTimestamp(timestampMillis: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+        return fmt.format(Date(timestampMillis))
+    }
+
+    fun redactSecrets(raw: String): String {
+        return raw
+            .replace(apiKeyQueryRegex, "$1<REDACTED>")
+            .replace(bearerRegex, "$1<REDACTED>")
+    }
+
+    fun sanitizeMessage(raw: String, maxChars: Int = MAX_MESSAGE_CHARS): String {
+        return redactSecrets(raw)
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(maxChars)
+            .ifBlank { "(empty)" }
+    }
+
     fun formatLine(event: TerminalEvent): String {
-        val base = "[${formatTime(event.timestampMillis)}] [${event.category.label}] [${event.status.label}] ${event.message}"
-        if (event.status != TerminalStatus.FAIL && event.exceptionClass.isBlank() && event.reason.isBlank()) {
-            return base
-        }
-        val exc = event.exceptionClass.trim()
-        val reason = event.reason.trim()
-        val suffix = buildString {
-            if (exc.isNotEmpty()) append(" ($exc)")
-            if (reason.isNotEmpty() && !event.message.contains(reason, ignoreCase = true)) {
-                append(": $reason")
-            }
-        }
-        return base + suffix
+        val ts = formatFullTimestamp(event.timestampMillis)
+        val stagePart = if (event.stage.isNotBlank()) " stage=${event.stage}" else ""
+        val compPart = if (event.component.isNotBlank()) " comp=${event.component}" else ""
+        val netPart = " net=${event.networkType}(validated=${event.networkValidated})"
+        val verPart = " v${event.appVersionName}(${event.appVersionCode})"
+        val retryPart = event.retryNumber?.let { " retry=$it" }.orEmpty()
+        val codePart = event.httpStatusOrCloseCode?.let { " code=$it" }.orEmpty()
+        val excPart = if (event.status == TerminalStatus.FAIL && event.exceptionClass.isNotBlank()) {
+            " exc=${event.exceptionClass}"
+        } else ""
+        val reasonPart = if (event.reason.isNotBlank() &&
+            !event.message.contains(event.reason, ignoreCase = true)
+        ) {
+            " reason=${sanitizeMessage(event.reason, MAX_REASON_CHARS)}"
+        } else ""
+        val safeMsg = redactSecrets(event.message)
+        return "[$ts]$verPart [${event.category.label}] [${event.status.label}]$stagePart$compPart$netPart$retryPart$codePart$excPart msg=$safeMsg$reasonPart"
     }
 
     /**
      * Produces a short, privacy-safe plain-text summary.
-     * Never includes user voice data or saved memory contents.
+     * Never includes user voice data, saved memory contents, or API keys.
      */
     fun formatSummary(
         events: List<TerminalEvent>,
         appVersionName: String,
         appVersionCode: Int,
         androidRelease: String,
-        androidSdk: Int
+        androidSdk: Int,
+        deviceModel: String = "unknown",
+        currentNetwork: String = "unknown"
     ): String {
-        val failuresByCategory = linkedMapOf<TerminalCategory, Pair<Int, TerminalEvent>>()
-        events.forEach { ev ->
+        val countsByCategory = linkedMapOf<TerminalCategory, Int>()
+        val lastFailureByCategory = linkedMapOf<TerminalCategory, TerminalEvent>()
+        val sorted = events.sortedBy { it.timestampMillis }
+        sorted.forEach { ev ->
+            countsByCategory[ev.category] = (countsByCategory[ev.category] ?: 0) + 1
             if (ev.status == TerminalStatus.FAIL) {
-                val prev = failuresByCategory[ev.category]
-                failuresByCategory[ev.category] = Pair((prev?.first ?: 0) + 1, ev)
+                lastFailureByCategory[ev.category] = ev
             }
         }
         val sb = StringBuilder()
         sb.appendLine("Jarvis Terminal Summary")
         sb.appendLine("App: v$appVersionName ($appVersionCode)")
+        sb.appendLine("Device: $deviceModel")
         sb.appendLine("Android: $androidRelease (SDK $androidSdk)")
-        sb.appendLine("Total events: ${events.size}")
-        if (failuresByCategory.isEmpty()) {
-            sb.appendLine("Failures: 0")
-        } else {
-            val totalFailures = failuresByCategory.values.sumOf { it.first }
-            sb.appendLine("Failures: $totalFailures")
-            failuresByCategory.forEach { (category, pair) ->
-                val latest = pair.second
-                val reasonPart = when {
-                    latest.exceptionClass.isNotBlank() && latest.reason.isNotBlank() ->
-                        "${latest.exceptionClass}: ${latest.reason}"
-                    latest.reason.isNotBlank() -> latest.reason
-                    latest.exceptionClass.isNotBlank() -> "${latest.exceptionClass}: ${latest.message}"
-                    else -> latest.message
-                }.take(MAX_REASON_CHARS)
-                sb.appendLine("- ${category.label}: ${pair.first} (latest: $reasonPart)")
-            }
+        sb.appendLine("Network: $currentNetwork")
+        sb.appendLine("Total events: ${sorted.size}")
+        if (countsByCategory.isNotEmpty()) {
+            val countsLine = countsByCategory.entries.joinToString(", ") { "${it.key.label}=${it.value}" }
+            sb.appendLine("Counts by category: $countsLine")
+        }
+        val totalFailures = sorted.count { it.status == TerminalStatus.FAIL }
+        sb.appendLine("Failures: $totalFailures")
+        lastFailureByCategory.forEach { (category, latest) ->
+            val failCount = sorted.count { it.category == category && it.status == TerminalStatus.FAIL }
+            val stageStr = if (latest.stage.isNotBlank()) " [stage=${latest.stage}]" else ""
+            val codeStr = latest.httpStatusOrCloseCode?.let { " [code=$it]" }.orEmpty()
+            val retryStr = latest.retryNumber?.let { " [retry=$it]" }.orEmpty()
+            val reasonPart = when {
+                latest.exceptionClass.isNotBlank() && latest.reason.isNotBlank() ->
+                    "${latest.exceptionClass}: ${latest.reason}"
+                latest.reason.isNotBlank() -> latest.reason
+                latest.exceptionClass.isNotBlank() -> "${latest.exceptionClass}: ${latest.message}"
+                else -> latest.message
+            }.let { sanitizeMessage(it, MAX_REASON_CHARS) }
+            sb.appendLine("- ${category.label}: $failCount$stageStr$codeStr$retryStr (latest: $reasonPart)")
         }
         return sb.toString().trim()
     }
@@ -148,14 +199,22 @@ object TerminalLogFormatter {
         appVersionName: String,
         appVersionCode: Int,
         androidRelease: String,
-        androidSdk: Int
+        androidSdk: Int,
+        deviceModel: String = "unknown",
+        currentNetwork: String = "unknown"
     ): String {
+        val sorted = events.sortedBy { it.timestampMillis }
         val sb = StringBuilder()
-        sb.appendLine("=== Jarvis Terminal Log (v$appVersionName/$appVersionCode, Android $androidRelease SDK $androidSdk) ===")
-        if (events.isEmpty()) {
+        sb.appendLine("=== Jarvis Full Terminal Log ===")
+        sb.appendLine("Device: $deviceModel")
+        sb.appendLine("Android: $androidRelease (SDK $androidSdk)")
+        sb.appendLine("App: v$appVersionName ($appVersionCode)")
+        sb.appendLine("Network: $currentNetwork")
+        sb.appendLine("Events: ${sorted.size} (cap=$MAX_EVENTS)")
+        if (sorted.isEmpty()) {
             sb.appendLine("No events recorded.")
         } else {
-            events.forEach { sb.appendLine(formatLine(it)) }
+            sorted.forEach { sb.appendLine(formatLine(it)) }
         }
         return sb.toString().trim()
     }
@@ -168,6 +227,10 @@ object TerminalLogFormatter {
         val lower = raw.lowercase(Locale.ROOT)
         val category = when {
             lower.contains("anr") || lower.contains("watchdog") || lower.contains("unresponsive") -> TerminalCategory.ANR
+            lower.contains("dns") || lower.contains("tcp") || lower.contains("tls") ||
+                lower.contains("ssl") || lower.contains("socket") || lower.contains("ethernet") ||
+                lower.contains("network") || lower.contains("live ws") ||
+                lower.contains("opening ws") || lower.contains("websocket") -> TerminalCategory.NETWORK
             lower.contains("mediasession") || lower.contains("media session") -> TerminalCategory.MEDIA_SESSION
             lower.contains("music") || lower.contains("track") || lower.contains("saf folder") || lower.contains("mediaplayer") -> TerminalCategory.MUSIC
             lower.contains("permission") || lower.contains("notification access") -> TerminalCategory.PERMISSION
@@ -192,23 +255,11 @@ object TerminalLogFormatter {
         }
         return category to status
     }
-
-    /**
-     * Strips any accidental user memory content or voice transcript text before storing in Terminal.
-     */
-    fun sanitizeMessage(raw: String): String {
-        return raw.replace('\n', ' ')
-            .replace('\r', ' ')
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(MAX_MESSAGE_CHARS)
-            .ifBlank { "(empty)" }
-    }
 }
 
 /**
- * In-memory-only live ring buffer (last 200 events) powering the Terminal panel inside Memory.
- * Never persisted to disk and never stores voice audio or user memory contents.
+ * In-memory-only live ring buffer (last 500 events) powering the Terminal panel inside Memory.
+ * Never persisted to disk and never stores voice audio, user memory contents, or API keys.
  */
 object JarvisTerminalLog {
     private val seq = AtomicLong(1L)
@@ -219,10 +270,32 @@ object JarvisTerminalLog {
     private val _currentState = MutableStateFlow("Idle")
     val currentState: StateFlow<String> = _currentState.asStateFlow()
 
+    @Volatile
+    var networkSnapshotProvider: (() -> Pair<String, Boolean>)? = null
+
     fun setState(stateLabel: String) {
         val clean = stateLabel.trim().take(80).ifBlank { "Idle" }
         if (_currentState.value != clean) {
             _currentState.value = clean
+        }
+    }
+
+    private fun currentNetworkSnapshot(): Pair<String, Boolean> {
+        return try {
+            networkSnapshotProvider?.invoke() ?: ("unknown" to false)
+        } catch (_: Throwable) {
+            "unknown" to false
+        }
+    }
+
+    private fun deviceModelLabel(): String {
+        val mfg = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        return when {
+            mfg.isNotEmpty() && model.startsWith(mfg, ignoreCase = true) -> model
+            mfg.isNotEmpty() && model.isNotEmpty() -> "$mfg $model"
+            model.isNotEmpty() -> model
+            else -> "unknown"
         }
     }
 
@@ -232,35 +305,90 @@ object JarvisTerminalLog {
         message: String,
         exceptionClass: String = "",
         reason: String = "",
+        stage: String = "",
+        component: String = "",
+        httpStatusOrCloseCode: Int? = null,
+        retryNumber: Int? = null,
+        networkTypeOverride: String? = null,
+        networkValidatedOverride: Boolean? = null,
         timestampMillis: Long = System.currentTimeMillis()
     ) {
+        val (netType, netValidated) = if (networkTypeOverride != null && networkValidatedOverride != null) {
+            networkTypeOverride to networkValidatedOverride
+        } else {
+            currentNetworkSnapshot()
+        }
         val event = TerminalEvent(
             id = seq.getAndIncrement(),
             timestampMillis = timestampMillis,
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
             category = category,
+            stage = stage.trim().take(48),
             status = status,
+            component = component.trim().take(64),
+            networkType = netType.trim().ifBlank { "unknown" }.take(32),
+            networkValidated = netValidated,
             message = TerminalLogFormatter.sanitizeMessage(message),
             exceptionClass = exceptionClass.trim().take(80),
-            reason = reason.replace('\n', ' ').trim().take(TerminalLogFormatter.MAX_REASON_CHARS)
+            reason = if (reason.isBlank()) "" else TerminalLogFormatter.sanitizeMessage(reason, TerminalLogFormatter.MAX_REASON_CHARS),
+            httpStatusOrCloseCode = httpStatusOrCloseCode,
+            retryNumber = retryNumber
         )
         _events.update { prev ->
             TerminalLogFormatter.capEvents(prev + event)
         }
     }
 
-    fun recordOk(category: TerminalCategory, message: String) {
-        record(category, TerminalStatus.OK, message)
+    fun recordOk(
+        category: TerminalCategory,
+        message: String,
+        stage: String = "",
+        component: String = "",
+        httpStatusOrCloseCode: Int? = null,
+        retryNumber: Int? = null
+    ) {
+        record(
+            category = category,
+            status = TerminalStatus.OK,
+            message = message,
+            stage = stage,
+            component = component,
+            httpStatusOrCloseCode = httpStatusOrCloseCode,
+            retryNumber = retryNumber
+        )
     }
 
-    fun recordWarn(category: TerminalCategory, message: String, reason: String = "") {
-        record(category, TerminalStatus.WARN, message, reason = reason)
+    fun recordWarn(
+        category: TerminalCategory,
+        message: String,
+        reason: String = "",
+        stage: String = "",
+        component: String = "",
+        httpStatusOrCloseCode: Int? = null,
+        retryNumber: Int? = null
+    ) {
+        record(
+            category = category,
+            status = TerminalStatus.WARN,
+            message = message,
+            reason = reason,
+            stage = stage,
+            component = component,
+            httpStatusOrCloseCode = httpStatusOrCloseCode,
+            retryNumber = retryNumber
+        )
     }
 
     fun recordFailure(
         category: TerminalCategory,
         message: String,
         throwable: Throwable? = null,
-        reason: String = ""
+        reason: String = "",
+        stage: String = "",
+        component: String = "",
+        httpStatusOrCloseCode: Int? = null,
+        retryNumber: Int? = null
     ) {
         val excClass = throwable?.javaClass?.simpleName.orEmpty()
         val resolvedReason = reason.ifBlank {
@@ -271,13 +399,22 @@ object JarvisTerminalLog {
             status = TerminalStatus.FAIL,
             message = message,
             exceptionClass = excClass,
-            reason = resolvedReason
+            reason = resolvedReason,
+            stage = stage,
+            component = component,
+            httpStatusOrCloseCode = httpStatusOrCloseCode,
+            retryNumber = retryNumber
         )
     }
 
-    fun recordClassified(rawMessage: String) {
+    fun recordClassified(rawMessage: String, component: String = "JarvisViewModel.appendDiagnostic") {
         val (category, status) = TerminalLogFormatter.classifyLegacyMessage(rawMessage)
-        record(category, status, rawMessage)
+        record(
+            category = category,
+            status = status,
+            message = rawMessage,
+            component = component
+        )
     }
 
     fun clear() {
@@ -286,23 +423,29 @@ object JarvisTerminalLog {
 
     fun buildSummary(): String {
         val release = Build.VERSION.RELEASE ?: "unknown"
+        val (netType, netValidated) = currentNetworkSnapshot()
         return TerminalLogFormatter.formatSummary(
             events = _events.value,
             appVersionName = BuildConfig.VERSION_NAME,
             appVersionCode = BuildConfig.VERSION_CODE,
             androidRelease = release,
-            androidSdk = Build.VERSION.SDK_INT
+            androidSdk = Build.VERSION.SDK_INT,
+            deviceModel = deviceModelLabel(),
+            currentNetwork = "$netType (validated=$netValidated)"
         )
     }
 
     fun buildFullLog(): String {
         val release = Build.VERSION.RELEASE ?: "unknown"
+        val (netType, netValidated) = currentNetworkSnapshot()
         return TerminalLogFormatter.formatFullLog(
             events = _events.value,
             appVersionName = BuildConfig.VERSION_NAME,
             appVersionCode = BuildConfig.VERSION_CODE,
             androidRelease = release,
-            androidSdk = Build.VERSION.SDK_INT
+            androidSdk = Build.VERSION.SDK_INT,
+            deviceModel = deviceModelLabel(),
+            currentNetwork = "$netType (validated=$netValidated)"
         )
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.Inet4Address
@@ -14,10 +16,25 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
 /**
+ * Metadata describing the network selected for binding an OkHttp/WebSocket connection.
+ */
+data class NetworkSelectionInfo(
+    val network: Network?,
+    val networkId: String,
+    val transportLabel: String,
+    val isEthernetOrWifi: Boolean,
+    val hasInternet: Boolean,
+    val isValidated: Boolean,
+    val isActiveDefault: Boolean,
+    val fallbackNote: String = ""
+)
+
+/**
  * Builds OkHttpClient instances that:
  * 1. Prefer IPv4 before IPv6 (avoids IPv6 stalls on USB Ethernet adapters/routers).
- * 2. Explicitly resolve DNS & bind sockets to active/USB-Ethernet networks even when
- *    Airplane Mode is active on Android 10 / MIUI 12.
+ * 2. Explicitly resolve DNS & bind sockets via `network.socketFactory` whenever the chosen
+ *    network is Ethernet or Wi-Fi (even if it is already `cm.activeNetwork`), and falls back
+ *    to the next validated network if the default network lacks `NET_CAPABILITY_VALIDATED`.
  */
 object EthernetAwareHttpFactory {
 
@@ -45,11 +62,94 @@ object EthernetAwareHttpFactory {
 
         if (cm != null) {
             builder
-                .dns(EthernetFirstDns(cm))
-                .socketFactory(EthernetFirstSocketFactory(cm))
+                .dns(EthernetFirstDns(cm, logStages = false, component = "EthernetAwareHttpFactory"))
+                .socketFactory(EthernetFirstSocketFactory(cm, logStages = false, component = "EthernetAwareHttpFactory"))
         }
 
         return builder
+    }
+
+    /**
+     * Explicitly selects the best validated Ethernet/Wi-Fi/active network and configures
+     * dedicated stage-logging DNS and `network.socketFactory` bindings on [builder].
+     */
+    fun applyExplicitNetworkBindingWithLogging(
+        context: Context?,
+        builder: OkHttpClient.Builder,
+        component: String,
+        retryNumber: Int? = null
+    ): NetworkSelectionInfo {
+        val cm = context?.applicationContext
+            ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            val empty = NetworkSelectionInfo(
+                network = null,
+                networkId = "none",
+                transportLabel = "Offline",
+                isEthernetOrWifi = false,
+                hasInternet = false,
+                isValidated = false,
+                isActiveDefault = false,
+                fallbackNote = "ConnectivityManager unavailable"
+            )
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.NETWORK,
+                stage = "NETWORK_SELECT",
+                component = component,
+                retryNumber = retryNumber,
+                message = "ConnectivityManager unavailable; using default sockets"
+            )
+            return empty
+        }
+
+        val info = inspectBestNetwork(cm)
+        if (info.fallbackNote.isNotBlank()) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.NETWORK,
+                stage = "NETWORK_SELECT",
+                component = component,
+                retryNumber = retryNumber,
+                message = "Network fallback: ${info.fallbackNote}",
+                reason = info.fallbackNote
+            )
+        }
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.NETWORK,
+            stage = "NETWORK_SELECT",
+            component = component,
+            retryNumber = retryNumber,
+            message = "Selected net=${info.transportLabel} id=${info.networkId} active=${info.isActiveDefault} internet=${info.hasInternet} validated=${info.isValidated} explicitBind=${info.network != null && info.isEthernetOrWifi}"
+        )
+
+        val fixedNet = if (info.network != null && info.isEthernetOrWifi) info.network else null
+        builder
+            .dns(
+                EthernetFirstDns(
+                    cm = cm,
+                    preferredNetwork = fixedNet,
+                    logStages = true,
+                    component = component,
+                    retryNumber = retryNumber
+                )
+            )
+            .socketFactory(
+                EthernetFirstSocketFactory(
+                    cm = cm,
+                    preferredNetwork = fixedNet,
+                    logStages = true,
+                    component = component,
+                    retryNumber = retryNumber
+                )
+            )
+        return info
+    }
+
+    fun getCurrentNetworkSnapshot(context: Context?): Pair<String, Boolean> {
+        val cm = context?.applicationContext
+            ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "OFFLINE" to false
+        val info = inspectBestNetwork(cm)
+        return info.transportLabel to info.isValidated
     }
 
     fun isInternetAvailable(context: Context?): Boolean {
@@ -79,12 +179,30 @@ object EthernetAwareHttpFactory {
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
             return NetworkTransportType.OFFLINE
         }
+        return classifyCaps(caps)
+    }
+
+    private fun classifyCaps(caps: NetworkCapabilities?): NetworkTransportType {
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return NetworkTransportType.OFFLINE
+        }
         return when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransportType.ETHERNET
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkTransportType.WIFI
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkTransportType.CELLULAR
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransportType.VPN
             else -> NetworkTransportType.OTHER
+        }
+    }
+
+    private fun labelForCaps(caps: NetworkCapabilities?): String {
+        return when (classifyCaps(caps)) {
+            NetworkTransportType.ETHERNET -> "ETHERNET"
+            NetworkTransportType.WIFI -> "WIFI"
+            NetworkTransportType.CELLULAR -> "CELLULAR"
+            NetworkTransportType.VPN -> "VPN"
+            NetworkTransportType.OTHER -> "OTHER"
+            NetworkTransportType.OFFLINE -> "OFFLINE"
         }
     }
 
@@ -136,35 +254,72 @@ object EthernetAwareHttpFactory {
     }
 
     @Suppress("DEPRECATION")
-    private fun findBestNetwork(cm: ConnectivityManager): Network? {
+    fun inspectBestNetwork(cm: ConnectivityManager): NetworkSelectionInfo {
         return try {
             val active = cm.activeNetwork
             val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
-            if (active != null &&
-                activeCaps != null &&
-                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            ) {
-                return active
+            val activeInternet = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val activeValidated = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
+            if (active != null && activeInternet && activeValidated) {
+                val label = labelForCaps(activeCaps)
+                return NetworkSelectionInfo(
+                    network = active,
+                    networkId = active.toString(),
+                    transportLabel = label,
+                    isEthernetOrWifi = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                        activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    hasInternet = true,
+                    isValidated = true,
+                    isActiveDefault = true
+                )
+            }
+
+            val fallbackPrefix = if (active != null) {
+                "Active net=${labelForCaps(activeCaps)} id=$active lacks validated internet (internet=$activeInternet, validated=$activeValidated)"
+            } else {
+                "No active default network"
             }
 
             val networks = cm.allNetworks
-            // Prefer validated USB Ethernet when Airplane Mode disables Wi-Fi/Cellular
-            networks.firstOrNull { net ->
+            val validatedEth = networks.firstOrNull { net ->
                 val caps = cm.getNetworkCapabilities(net)
                 caps != null &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-            } ?: networks.firstOrNull { net ->
+            }
+            val validatedWifi = networks.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps != null &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            }
+            val validatedAny = networks.firstOrNull { net ->
                 val caps = cm.getNetworkCapabilities(net)
                 caps != null &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            } ?: if (active != null &&
-                activeCaps != null &&
-                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            ) {
+            }
+
+            val chosenValidated = validatedEth ?: validatedWifi ?: validatedAny
+            if (chosenValidated != null) {
+                val caps = cm.getNetworkCapabilities(chosenValidated)
+                return NetworkSelectionInfo(
+                    network = chosenValidated,
+                    networkId = chosenValidated.toString(),
+                    transportLabel = labelForCaps(caps),
+                    isEthernetOrWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ||
+                        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                    hasInternet = true,
+                    isValidated = true,
+                    isActiveDefault = chosenValidated == active,
+                    fallbackNote = "$fallbackPrefix -> fell back to validated ${labelForCaps(caps)} id=$chosenValidated"
+                )
+            }
+
+            val unvalidatedCandidate = if (active != null && activeInternet) {
                 active
             } else {
                 networks.firstOrNull { net ->
@@ -177,50 +332,117 @@ object EthernetAwareHttpFactory {
                     caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 }
             }
-        } catch (_: Throwable) {
-            null
+
+            if (unvalidatedCandidate != null) {
+                val caps = cm.getNetworkCapabilities(unvalidatedCandidate)
+                return NetworkSelectionInfo(
+                    network = unvalidatedCandidate,
+                    networkId = unvalidatedCandidate.toString(),
+                    transportLabel = labelForCaps(caps),
+                    isEthernetOrWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true ||
+                        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                    hasInternet = true,
+                    isValidated = false,
+                    isActiveDefault = unvalidatedCandidate == active,
+                    fallbackNote = "$fallbackPrefix -> no validated network found; using unvalidated ${labelForCaps(caps)} id=$unvalidatedCandidate"
+                )
+            }
+
+            NetworkSelectionInfo(
+                network = null,
+                networkId = "none",
+                transportLabel = "OFFLINE",
+                isEthernetOrWifi = false,
+                hasInternet = false,
+                isValidated = false,
+                isActiveDefault = false,
+                fallbackNote = "$fallbackPrefix -> no internet-capable network found"
+            )
+        } catch (t: Throwable) {
+            NetworkSelectionInfo(
+                network = null,
+                networkId = "err",
+                transportLabel = "OFFLINE",
+                isEthernetOrWifi = false,
+                hasInternet = false,
+                isValidated = false,
+                isActiveDefault = false,
+                fallbackNote = "Network lookup error: ${t.javaClass.simpleName}: ${t.message}"
+            )
         }
     }
 
+    private fun findBestNetwork(cm: ConnectivityManager): Network? = inspectBestNetwork(cm).network
+
     private fun shouldBindExplicitNetwork(cm: ConnectivityManager, best: Network?): Boolean {
         if (best == null) return false
+        val caps = try {
+            cm.getNetworkCapabilities(best)
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        // Explicitly bind network.socketFactory for Ethernet or Wi-Fi (even when active default),
+        // fixing USB-C Ethernet routing quirks on Android.
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        ) {
+            return true
+        }
         val active = try {
             cm.activeNetwork
         } catch (_: Throwable) {
             null
         }
-        // Only bind explicit network sockets when bypassing offline/Airplane active route (e.g., USB Ethernet)
-        if (active != null && best == active) {
-            return false
-        }
-        val caps = try {
-            cm.getNetworkCapabilities(best)
-        } catch (_: Throwable) {
-            null
-        }
-        return caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true || active == null
+        return active == null || best != active
     }
 
     private class EthernetFirstDns(
-        private val cm: ConnectivityManager
+        private val cm: ConnectivityManager,
+        private val preferredNetwork: Network? = null,
+        private val logStages: Boolean,
+        private val component: String,
+        private val retryNumber: Int? = null
     ) : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val network = findBestNetwork(cm)
-            val preferExplicit = shouldBindExplicitNetwork(cm, network)
+            val network = preferredNetwork ?: findBestNetwork(cm)
+            val preferExplicit = preferredNetwork != null || shouldBindExplicitNetwork(cm, network)
+            var usedSource = if (preferExplicit && network != null) "Network($network)" else "Dns.SYSTEM"
             val rawAddresses = try {
                 if (preferExplicit && network != null) {
                     network.getAllByName(hostname).toList()
                 } else {
                     Dns.SYSTEM.lookup(hostname)
                 }
-            } catch (_: Throwable) {
+            } catch (firstErr: Throwable) {
+                if (logStages) {
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.NETWORK,
+                        stage = "DNS_RESOLVE",
+                        component = "$component.Dns",
+                        retryNumber = retryNumber,
+                        message = "DNS primary failed for $hostname via $usedSource; trying fallback",
+                        reason = "${firstErr.javaClass.simpleName}: ${firstErr.message}"
+                    )
+                }
                 try {
                     if (network != null && !preferExplicit) {
+                        usedSource = "Network($network)"
                         network.getAllByName(hostname).toList()
                     } else {
+                        usedSource = "Dns.SYSTEM"
                         Dns.SYSTEM.lookup(hostname)
                     }
-                } catch (_: Throwable) {
+                } catch (secondErr: Throwable) {
+                    if (logStages) {
+                        JarvisTerminalLog.recordFailure(
+                            category = TerminalCategory.NETWORK,
+                            stage = "DNS_RESOLVE",
+                            component = "$component.Dns",
+                            retryNumber = retryNumber,
+                            message = "DNS resolve failed for $hostname",
+                            throwable = secondErr
+                        )
+                    }
                     emptyList()
                 }
             }
@@ -230,37 +452,93 @@ object EthernetAwareHttpFactory {
             }
 
             // Sort IPv4 first so USB-Ethernet routers without IPv6 routing connect immediately
-            return rawAddresses.distinct().sortedBy { if (it is Inet4Address) 0 else 1 }
+            val sorted = rawAddresses.distinct().sortedBy { if (it is Inet4Address) 0 else 1 }
+            if (logStages) {
+                val ips = sorted.take(6).joinToString(",") { it.hostAddress ?: it.toString() }
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "DNS_RESOLVE",
+                    component = "$component.Dns",
+                    retryNumber = retryNumber,
+                    message = "Resolved $hostname -> [$ips] via $usedSource"
+                )
+            }
+            return sorted
         }
     }
 
     private class EthernetFirstSocketFactory(
-        private val cm: ConnectivityManager
+        private val cm: ConnectivityManager,
+        private val preferredNetwork: Network? = null,
+        private val logStages: Boolean,
+        private val component: String,
+        private val retryNumber: Int? = null
     ) : SocketFactory() {
 
-        private fun delegate(): SocketFactory {
-            val best = findBestNetwork(cm)
-            return if (shouldBindExplicitNetwork(cm, best)) {
-                try {
-                    best?.socketFactory ?: getDefault()
-                } catch (_: Throwable) {
-                    getDefault()
+        private fun resolveDelegate(): Pair<SocketFactory, String> {
+            val best = preferredNetwork ?: findBestNetwork(cm)
+            val explicit = preferredNetwork != null || shouldBindExplicitNetwork(cm, best)
+            if (explicit && best != null) {
+                return try {
+                    best.socketFactory to "Network($best)"
+                } catch (t: Throwable) {
+                    if (logStages) {
+                        JarvisTerminalLog.recordWarn(
+                            category = TerminalCategory.NETWORK,
+                            stage = "TCP_CONNECT",
+                            component = "$component.SocketFactory",
+                            retryNumber = retryNumber,
+                            message = "Bound socketFactory unavailable for $best; falling back to default",
+                            reason = "${t.javaClass.simpleName}: ${t.message}"
+                        )
+                    }
+                    getDefault() to "DefaultSocketFactory"
                 }
+            }
+            return getDefault() to "DefaultSocketFactory"
+        }
+
+        private fun logSocketBound(source: String, socket: Socket? = null, err: Throwable? = null) {
+            if (!logStages) return
+            if (err != null) {
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TCP_CONNECT",
+                    component = "$component.SocketFactory",
+                    retryNumber = retryNumber,
+                    message = "Socket create failed via $source",
+                    throwable = err
+                )
             } else {
-                getDefault()
+                val local = socket?.localSocketAddress?.toString() ?: "unbound"
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = "TCP_CONNECT",
+                    component = "$component.SocketFactory",
+                    retryNumber = retryNumber,
+                    message = "Socket created via $source local=$local"
+                )
             }
         }
 
-        override fun createSocket(): Socket = try {
-            delegate().createSocket()
-        } catch (_: Throwable) {
-            getDefault().createSocket()
+        override fun createSocket(): Socket {
+            val (factory, src) = resolveDelegate()
+            return try {
+                factory.createSocket().also { logSocketBound(src, it) }
+            } catch (t: Throwable) {
+                logSocketBound(src, err = t)
+                getDefault().createSocket()
+            }
         }
 
-        override fun createSocket(host: String?, port: Int): Socket = try {
-            delegate().createSocket(host, port)
-        } catch (_: Throwable) {
-            getDefault().createSocket(host, port)
+        override fun createSocket(host: String?, port: Int): Socket {
+            val (factory, src) = resolveDelegate()
+            return try {
+                factory.createSocket(host, port).also { logSocketBound(src, it) }
+            } catch (t: Throwable) {
+                logSocketBound(src, err = t)
+                getDefault().createSocket(host, port)
+            }
         }
 
         override fun createSocket(
@@ -268,16 +546,24 @@ object EthernetAwareHttpFactory {
             port: Int,
             localHost: InetAddress?,
             localPort: Int
-        ): Socket = try {
-            delegate().createSocket(host, port, localHost, localPort)
-        } catch (_: Throwable) {
-            getDefault().createSocket(host, port, localHost, localPort)
+        ): Socket {
+            val (factory, src) = resolveDelegate()
+            return try {
+                factory.createSocket(host, port, localHost, localPort).also { logSocketBound(src, it) }
+            } catch (t: Throwable) {
+                logSocketBound(src, err = t)
+                getDefault().createSocket(host, port, localHost, localPort)
+            }
         }
 
-        override fun createSocket(host: InetAddress?, port: Int): Socket = try {
-            delegate().createSocket(host, port)
-        } catch (_: Throwable) {
-            getDefault().createSocket(host, port)
+        override fun createSocket(host: InetAddress?, port: Int): Socket {
+            val (factory, src) = resolveDelegate()
+            return try {
+                factory.createSocket(host, port).also { logSocketBound(src, it) }
+            } catch (t: Throwable) {
+                logSocketBound(src, err = t)
+                getDefault().createSocket(host, port)
+            }
         }
 
         override fun createSocket(
@@ -285,10 +571,14 @@ object EthernetAwareHttpFactory {
             port: Int,
             localAddress: InetAddress?,
             localPort: Int
-        ): Socket = try {
-            delegate().createSocket(address, port, localAddress, localPort)
-        } catch (_: Throwable) {
-            getDefault().createSocket(address, port, localAddress, localPort)
+        ): Socket {
+            val (factory, src) = resolveDelegate()
+            return try {
+                factory.createSocket(address, port, localAddress, localPort).also { logSocketBound(src, it) }
+            } catch (t: Throwable) {
+                logSocketBound(src, err = t)
+                getDefault().createSocket(address, port, localAddress, localPort)
+            }
         }
     }
 }
