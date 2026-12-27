@@ -51,7 +51,8 @@ fun MayaAvatarBubble(
     onBubbleSizeChanged: (Float) -> Unit,
     maxDragXFractionPx: Float,
     maxDragYFractionPx: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    avatarContent: (@Composable (sizeDp: Float) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -144,15 +145,19 @@ fun MayaAvatarBubble(
             },
         contentAlignment = Alignment.Center
     ) {
-        MayaAnimatedPortrait(
-            voiceState = voiceState,
-            amplitude = amplitude,
-            customPortraitPath = customPortraitPath,
-            contentDescriptionText = contentDescriptionText,
-            isStrangerRejected = isStrangerRejected,
-            size = safeSizeDp.dp,
-            onClick = {},
-            enableInternalClick = false
-        )
+        if (avatarContent != null) {
+            avatarContent(safeSizeDp)
+        } else {
+            MayaAnimatedPortrait(
+                voiceState = voiceState,
+                amplitude = amplitude,
+                customPortraitPath = customPortraitPath,
+                contentDescriptionText = contentDescriptionText,
+                isStrangerRejected = isStrangerRejected,
+                size = safeSizeDp.dp,
+                onClick = {},
+                enableInternalClick = false
+            )
+        }
     }
 }

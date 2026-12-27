@@ -318,6 +318,7 @@ fun JarvisApp(
                         onBubbleSizeChanged = viewModel::setMayaBubbleSizeDp,
                         onResumeEnsureWakeWord = viewModel::ensureWakeWordOnLaunchIfPermitted,
                         onDismissError = viewModel::dismissError,
+                        onStopSpeechOnly = viewModel::stopSpeechOnly,
                         openTextInputTrigger = openTextInputTrigger,
                         onConsumeOpenTextInput = { openTextInputTrigger = 0 }
                     )

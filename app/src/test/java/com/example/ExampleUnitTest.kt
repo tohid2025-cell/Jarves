@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v237VersionManifestMatchesBuildConfig() {
-        assertEquals(48, BuildConfig.VERSION_CODE)
-        assertEquals("2.37", BuildConfig.VERSION_NAME)
+    fun v238VersionManifestMatchesBuildConfig() {
+        assertEquals(49, BuildConfig.VERSION_CODE)
+        assertEquals("2.38", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(48, parsed!!.versionCode)
-        assertEquals("2.37", parsed.versionName)
+        assertEquals(49, parsed!!.versionCode)
+        assertEquals("2.38", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.37"))
-        assertTrue(parsed.changelogBn.contains("v2.37"))
+        assertTrue(parsed.changelogEn.contains("v2.38"))
+        assertTrue(parsed.changelogBn.contains("v2.38"))
     }
 
     @Test
@@ -2554,6 +2554,61 @@ class ExampleUnitTest {
             com.example.model.MayaBubbleDefaults.sanitizeSizeDp(165f),
             0.01f
         )
+    }
+
+    @Test
+    fun v238MusicStageLoggingAndNavigatorTest() {
+        // Previous / Next wrapping across empty, single, and multi-track playlists
+        assertEquals(-1, com.example.music.MediaPlaylistNavigator.nextIndex(0, 0))
+        assertEquals(-1, com.example.music.MediaPlaylistNavigator.previousIndex(0, 0))
+        assertEquals(0, com.example.music.MediaPlaylistNavigator.nextIndex(0, 1))
+        assertEquals(0, com.example.music.MediaPlaylistNavigator.previousIndex(0, 1))
+        assertEquals(1, com.example.music.MediaPlaylistNavigator.nextIndex(0, 3))
+        assertEquals(0, com.example.music.MediaPlaylistNavigator.nextIndex(2, 3))
+        assertEquals(2, com.example.music.MediaPlaylistNavigator.previousIndex(0, 3))
+        assertEquals(1, com.example.music.MediaPlaylistNavigator.previousIndex(2, 3))
+        assertEquals(2, com.example.music.MediaPlaylistNavigator.previousIndex(-1, 3))
+
+        // MUSIC and SERVICE stage events remain in the 500-event cap and appear in Copy Full Log
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        try {
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_TAP,
+                message = "PLAY_TAP title=Song1 uri=content://doc/1"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_SERVICE_START,
+                message = "SERVICE_START startForegroundService succeeded"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.SERVICE,
+                stage = com.example.music.MediaPlaybackBus.STAGE_FGS_START,
+                message = "MediaPlaybackService foreground started"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_PREPARE,
+                message = "PREPARE succeeded title=Song1"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_START,
+                message = "PLAY_START audible playback started title=Song1"
+            )
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            assertTrue(fullLog.contains("stage=PLAY_TAP"))
+            assertTrue(fullLog.contains("stage=SERVICE_START"))
+            assertTrue(fullLog.contains("stage=FGS_START"))
+            assertTrue(fullLog.contains("stage=PREPARE"))
+            assertTrue(fullLog.contains("stage=PLAY_START"))
+            assertTrue(fullLog.contains("[SERVICE]"))
+            assertTrue(fullLog.contains("[MUSIC]"))
+            assertTrue(fullLog.contains("cap=500"))
+        } finally {
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
     }
 }
 

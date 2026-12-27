@@ -886,6 +886,15 @@
     <string name="memory_hub_back_home">Back to Home</string>
     <string name="memory_hub_terminal_show">Show</string>
     <string name="memory_hub_terminal_hide">Hide</string>
+
+    <!-- v2.38 Offline Music Logging/Controls & Live Voice Options Panel -->
+    <string name="music_notif_action_previous">Previous</string>
+    <string name="music_local_previous_button">Prev</string>
+    <string name="live_jarvis_avatar_content_desc">Jarvis avatar bubble — tap for live voice options, drag to any edge, pinch to resize</string>
+    <string name="live_options_title_fmt">%1$s Live</string>
+    <string name="live_options_hide">Hide options</string>
+    <string name="live_options_stop_speech">Stop Speech</string>
+    <string name="live_options_end_voice">End Voice</string>
 </resources>
 
 

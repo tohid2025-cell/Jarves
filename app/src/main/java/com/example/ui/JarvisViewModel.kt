@@ -5988,6 +5988,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         tryDispatchMediaSession(action)
                     }
                 }
+                com.example.music.MediaTransportAction.PREVIOUS -> {
+                    val prev = localMusicRepo.playPrevious()
+                    runtimeState.update {
+                        it.copy(activeTrackTitle = prev?.title, isLocalMusicPlaying = prev != null)
+                    }
+                    if (prev != null) {
+                        com.example.music.MusicTransportResult.HandledLocal
+                    } else {
+                        tryDispatchMediaSession(action)
+                    }
+                }
                 com.example.music.MediaTransportAction.STOP -> {
                     localMusicRepo.stop()
                     runtimeState.update { it.copy(isLocalMusicPlaying = false, activeTrackTitle = null) }
@@ -6111,6 +6122,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         localMusicRepo.playNext()
     }
 
+    fun previousLocalMusicTrack() {
+        localMusicRepo.playPrevious()
+    }
+
     fun stopAllMusic() {
         musicStateMachine.onUserManualStopOrPause()
         localMusicRepo.stop()
@@ -6128,11 +6143,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleAssistantSpeakingTransitionForMusic(isSpeakingNow: Boolean) {
         val cur = runtimeState.value
-        val musicActive = cur.isLocalMusicPlaying ||
+        val mediaState = com.example.music.MediaPlaybackBus.state.value
+        val localPlaying = mediaState.isPlaying || cur.isLocalMusicPlaying
+        val localPaused = mediaState.isPaused || cur.isLocalMusicPaused
+        val musicActive = localPlaying ||
             (cur.notificationAccessGranted && com.example.music.JarvisMediaNotificationListener.getActiveMediaLabel(getApplication()) != null)
         if (isSpeakingNow) {
             if (musicStateMachine.onAssistantSpeechStarted(musicActive)) {
-                if (cur.isLocalMusicPlaying) localMusicRepo.pause()
+                if (localPlaying) localMusicRepo.pause()
                 if (cur.notificationAccessGranted) {
                     com.example.music.JarvisMediaNotificationListener.sendTransportAction(
                         getApplication(),
@@ -6142,7 +6160,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         } else {
             if (musicStateMachine.onAssistantSpeechFinished()) {
-                if (cur.isLocalMusicPlaying) localMusicRepo.resume()
+                if (localPaused && !mediaState.currentTrackUri.isNullOrBlank()) localMusicRepo.resume()
                 if (cur.notificationAccessGranted) {
                     com.example.music.JarvisMediaNotificationListener.sendTransportAction(
                         getApplication(),

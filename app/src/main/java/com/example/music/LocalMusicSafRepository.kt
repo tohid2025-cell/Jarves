@@ -182,6 +182,8 @@ class LocalMusicSafRepository(private val context: Context) {
 
     fun playNext(): LocalAudioTrack? = MediaPlaybackBus.playNext(context)
 
+    fun playPrevious(): LocalAudioTrack? = MediaPlaybackBus.playPrevious(context)
+
     fun isPlaying(): Boolean = MediaPlaybackBus.state.value.isPlaying
 
     fun stop() {

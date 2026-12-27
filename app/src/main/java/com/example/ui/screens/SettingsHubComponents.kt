@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -321,8 +323,21 @@ fun SettingsMusicPage(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            OutlinedButton(
+                                onClick = { com.example.music.MediaPlaybackBus.playPrevious(localContext) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("music_local_prev_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.music_local_previous_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             OutlinedButton(
                                 onClick = {
                                     if (uiState.isLocalMusicPlaying) {
@@ -331,34 +346,66 @@ fun SettingsMusicPage(
                                         com.example.music.MediaPlaybackBus.resume(localContext)
                                     }
                                 },
-                                modifier = Modifier.testTag("music_local_play_pause_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("music_local_play_pause_button")
                             ) {
                                 Text(
-                                    stringResource(
+                                    text = stringResource(
                                         if (uiState.isLocalMusicPlaying) R.string.music_local_pause_button
                                         else R.string.music_local_resume_button
-                                    )
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { com.example.music.MediaPlaybackBus.playNext(localContext) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("music_local_next_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.music_local_next_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             OutlinedButton(
-                                onClick = { com.example.music.MediaPlaybackBus.playNext(localContext) },
-                                modifier = Modifier.testTag("music_local_next_button")
-                            ) {
-                                Text(stringResource(R.string.music_local_next_button))
-                            }
-                            OutlinedButton(
                                 onClick = onStopAllMusic,
-                                modifier = Modifier.testTag("music_local_stop_button")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("music_local_stop_button")
                             ) {
-                                Text(stringResource(R.string.music_local_stop_button))
+                                Text(
+                                    text = stringResource(R.string.music_local_stop_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
-                uiState.localMusicTracks.take(5).forEach { track ->
+                uiState.localMusicTracks.forEachIndexed { idx, track ->
+                    val isActiveTrack = uiState.activeTrackTitle == track.title &&
+                        (uiState.isLocalMusicPlaying || uiState.isLocalMusicPaused)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isActiveTrack) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else Color.Transparent
+                            )
                             .clickable {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                     ContextCompat.checkSelfPermission(
@@ -372,19 +419,21 @@ fun SettingsMusicPage(
                                     onPlayLocalTrack(track)
                                 }
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .testTag("music_local_track_row_$idx"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            contentDescription = stringResource(R.string.music_notif_action_play),
+                            modifier = Modifier.size(20.dp),
+                            tint = if (isActiveTrack) EmeraldOk else MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = track.title,
                             style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isActiveTrack) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

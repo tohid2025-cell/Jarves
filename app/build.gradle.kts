@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.jarvisvoice.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 48
-    versionName = "2.37"
+    versionCode = 49
+    versionName = "2.38"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

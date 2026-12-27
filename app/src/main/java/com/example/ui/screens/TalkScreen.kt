@@ -11,7 +11,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -121,6 +124,7 @@ fun TalkScreen(
     onBubbleSizeChanged: (Float) -> Unit,
     onResumeEnsureWakeWord: () -> Unit,
     onDismissError: () -> Unit,
+    onStopSpeechOnly: () -> Unit = {},
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -135,7 +139,14 @@ fun TalkScreen(
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var draftText by rememberSaveable { mutableStateOf("") }
     var hasPromptedStartupPermissions by rememberSaveable { mutableStateOf(false) }
+    var showLiveOptionsPanel by rememberSaveable { mutableStateOf(false) }
     val inputFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isLiveSessionActive) {
+        if (!isLiveSessionActive) {
+            showLiveOptionsPanel = false
+        }
+    }
 
     LaunchedEffect(openTextInputTrigger) {
         if (openTextInputTrigger > 0) {
@@ -618,22 +629,230 @@ fun TalkScreen(
             }
         }
 
-        // PART 2 & PART 3: Floating Maya Avatar Bubble — always visible, draggable to any edge
-        // (springs back on release), pinch-resizable, and the ONLY element visible while speaking.
+        // PART 2 (v2.38): Only attach empty-area outside dismiss layer while options panel is visible.
+        // When hidden, tapping empty space outside the avatar does NOT show options.
+        if (isLiveSessionActive && showLiveOptionsPanel) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showLiveOptionsPanel = false }
+                    )
+                    .testTag("live_options_outside_dismiss")
+            )
+        }
+
+        val showJarvisLiveAvatar = isLiveSessionActive && uiState.activePersona == AssistantPersona.JARVIS
+        val avatarContentDesc = if (showJarvisLiveAvatar) {
+            stringResource(R.string.live_jarvis_avatar_content_desc)
+        } else {
+            stringResource(R.string.maya_bubble_content_desc)
+        }
+
+        // Floating avatar bubble — draggable to any edge (springs back on release), pinch-resizable.
+        // During live voice, tapping toggles the options panel instead of stopping the session directly.
         MayaAvatarBubble(
             voiceState = uiState.voiceState,
             amplitude = uiState.audioAmplitude,
             customPortraitPath = uiState.mayaConfig.portraitPath,
             bubbleSizeDp = uiState.mayaBubbleSizeDp,
-            contentDescriptionText = stringResource(R.string.maya_bubble_content_desc),
+            contentDescriptionText = avatarContentDesc,
             isStrangerRejected = uiState.isStrangerRejected,
-            onTap = mayaTapAction,
+            onTap = {
+                if (isLiveSessionActive) {
+                    showLiveOptionsPanel = !showLiveOptionsPanel
+                } else {
+                    mayaTapAction()
+                }
+            },
             onBubbleSizeChanged = onBubbleSizeChanged,
             maxDragXFractionPx = maxDragX,
             maxDragYFractionPx = maxDragY,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(top = if (isLiveSessionActive) 0.dp else 188.dp)
+                .padding(top = if (isLiveSessionActive) 0.dp else 188.dp),
+            avatarContent = if (showJarvisLiveAvatar) {
+                { sizeDp ->
+                    val pulseScale = 1f + uiState.audioAmplitude.coerceIn(0f, 1f) * 0.08f
+                    val ringColor = if (uiState.isStrangerRejected) RoseAlert else CyanPulse
+                    Box(
+                        modifier = Modifier
+                            .size((sizeDp * pulseScale).dp)
+                            .clip(CircleShape)
+                            .border(3.dp, ringColor.copy(alpha = 0.85f), CircleShape)
+                            .background(SurfaceCard.copy(alpha = 0.85f))
+                            .testTag("jarvis_live_avatar_badge"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        JarvisAppIconBadge(
+                            choice = uiState.appIconChoice,
+                            contentDescription = avatarContentDesc,
+                            size = (sizeDp * 0.84f).dp
+                        )
+                    }
+                }
+            } else {
+                null
+            }
         )
+
+        // PART 2 (v2.38): Options panel toggled strictly by tapping the avatar during live voice.
+        AnimatedVisibility(
+            visible = isLiveSessionActive && showLiveOptionsPanel,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = SurfaceCard.copy(alpha = 0.94f),
+                border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.6f)),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {} // Consume taps inside panel so they don't hit outside dismiss
+                    )
+                    .testTag("live_options_panel")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldOk)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.live_options_title_fmt,
+                                    AppStrings.get(
+                                        uiState.language,
+                                        if (uiState.activePersona == AssistantPersona.MAYA) {
+                                            R.string.str_persona_maya
+                                        } else {
+                                            R.string.str_persona_jarvis
+                                        }
+                                    )
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { showLiveOptionsPanel = false },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("live_close_options_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.live_options_hide),
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onStopSpeechOnly,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("live_stop_speech_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.live_options_stop_speech),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                showLiveOptionsPanel = false
+                                mayaTapAction()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RoseAlert,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("end_live_voice_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.live_options_end_voice),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showLiveOptionsPanel = false
+                                onOpenMemory()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("live_open_memory_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_bottom_memory_button),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showLiveOptionsPanel = false
+                                onOpenSettings()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("live_open_settings_button")
+                        ) {
+                            Text(
+                                text = strings.navSettings,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

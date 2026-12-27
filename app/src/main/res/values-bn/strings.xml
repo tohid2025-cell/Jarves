@@ -886,6 +886,15 @@
     <string name="memory_hub_back_home">হোমে ফিরুন</string>
     <string name="memory_hub_terminal_show">দেখুন</string>
     <string name="memory_hub_terminal_hide">লুকান</string>
+
+    <!-- v2.38 Offline Music Logging/Controls & Live Voice Options Panel -->
+    <string name="music_notif_action_previous">আগেরটা</string>
+    <string name="music_local_previous_button">আগেরটা</string>
+    <string name="live_jarvis_avatar_content_desc">জার্ভিস অ্যাভাটার বাবল — অপশনের জন্য ট্যাপ করুন, টেনে প্রান্তে নিন, দুই আঙুলে ছোট/বড় করুন</string>
+    <string name="live_options_title_fmt">%1$s লাইভ</string>
+    <string name="live_options_hide">অপশন লুকান</string>
+    <string name="live_options_stop_speech">কথা থামান</string>
+    <string name="live_options_end_voice">ভয়েস বন্ধ</string>
 </resources>
 
 

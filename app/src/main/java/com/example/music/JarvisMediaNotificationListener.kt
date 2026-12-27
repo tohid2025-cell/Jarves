@@ -11,6 +11,7 @@ enum class MediaTransportAction {
     PLAY,
     PAUSE,
     NEXT,
+    PREVIOUS,
     STOP
 }
 
@@ -68,6 +69,7 @@ class JarvisMediaNotificationListener : android.service.notification.Notificatio
                     MediaTransportAction.PLAY -> controls.play()
                     MediaTransportAction.PAUSE -> controls.pause()
                     MediaTransportAction.NEXT -> controls.skipToNext()
+                    MediaTransportAction.PREVIOUS -> controls.skipToPrevious()
                     MediaTransportAction.STOP -> controls.stop()
                 }
                 true
