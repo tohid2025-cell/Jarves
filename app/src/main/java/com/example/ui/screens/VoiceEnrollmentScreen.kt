@@ -174,6 +174,7 @@ fun VoiceEnrollmentScreen(
     onOpenResourceManager: () -> Unit = {},
     onSelectSentenceLengthMode: (com.example.voice.EnrollmentSentenceLengthMode) -> Unit = {},
     onTestMyVoice: suspend (FloatArray) -> Result<Pair<Float, Boolean>>,
+    onSkipEnrollment: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -246,10 +247,8 @@ fun VoiceEnrollmentScreen(
         retryWarningText = null
         pendingShortConfirmationEmbedding = null
         pendingShortConfirmationMs = 0L
-        if (!verification.hasVoiceprint &&
-            collectedEmbeddings.size == com.example.voice.MandatoryEnrollmentPolicy.INITIAL_REQUIRED_SENTENCES
-        ) {
-            // Save initial 2-sentence voiceprint immediately; bar starts at 2/20
+        if (!verification.hasVoiceprint && collectedEmbeddings.size == 1) {
+            // Save initial voiceprint immediately from the first sample without forcing 2 sentences
             onSaveEnrolledEmbeddings(collectedEmbeddings.toList())
         }
         val totalVerified = maxOf(
@@ -922,6 +921,27 @@ fun VoiceEnrollmentScreen(
                 )
             }
 
+            OutlinedButton(
+                onClick = {
+                    activeJob?.cancel()
+                    recorder.releaseAsync()
+                    showEnrollFlow = false
+                    onSkipEnrollment()
+                },
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("enrollment_skip_button")
+            ) {
+                Text(
+                    text = "${AppStrings.get(uiState.language, R.string.enrollment_skip_button)} (${AppStrings.get(uiState.language, R.string.enrollment_optional_label)})",
+                    color = TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             if (isConversationBusy) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -1571,16 +1591,34 @@ fun VoiceEnrollmentScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = String.format(
-                                    strings.enrollmentProgressLabel,
-                                    currentPhraseIdx + 1,
-                                    phrases.size
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = CyanPulse,
-                                modifier = Modifier.testTag("enrollment_phrase_progress_text")
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        strings.enrollmentProgressLabel,
+                                        currentPhraseIdx + 1,
+                                        phrases.size
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = CyanPulse,
+                                    modifier = Modifier.testTag("enrollment_phrase_progress_text")
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = AmberWarn.copy(alpha = 0.16f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("enrollment_optional_badge")
+                                ) {
+                                    Text(
+                                        text = AppStrings.get(uiState.language, R.string.enrollment_optional_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AmberWarn,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             val rangeLabel = when (sentenceLengthMode) {
                                 com.example.voice.EnrollmentSentenceLengthMode.LARGE_ONLY ->
                                     AppStrings.get(uiState.language, R.string.str_enroll_len_large_only_range)
@@ -1947,6 +1985,24 @@ fun VoiceEnrollmentScreen(
                                     isRecording -> strings.enrollmentStopPhrase
                                     else -> strings.enrollmentRecordPhrase
                                 }
+                            )
+                        }
+
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                activeJob?.cancel()
+                                recorder.releaseAsync()
+                                showEnrollFlow = false
+                                onSkipEnrollment()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("enrollment_flow_skip_button")
+                        ) {
+                            Text(
+                                text = AppStrings.get(uiState.language, R.string.enrollment_skip_button),
+                                color = TextSecondary
                             )
                         }
 

@@ -34,6 +34,7 @@ enum class MicDiagnosticKind {
 object MicOwnershipManager {
 
     const val DEFAULT_RELEASE_LOCK_TIMEOUT_MS = 250L
+    const val DEFAULT_HANDOFF_WAIT_TIMEOUT_MS = 1500L
     const val DEFAULT_THREAD_JOIN_TIMEOUT_MS = 500L
     private const val MAX_STACK_FRAMES = 24
 
@@ -44,6 +45,7 @@ object MicOwnershipManager {
     )
 
     private val lock = ReentrantLock()
+    private val handoffLock = ReentrantLock()
     private val releasers = ConcurrentHashMap<String, () -> Unit>()
     private val activeHandles = ConcurrentHashMap<String, ActiveMicHandle>()
     private val staleOwners: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -52,12 +54,22 @@ object MicOwnershipManager {
     @Volatile
     private var currentOwner: String? = null
 
+    @Volatile
+    private var ownerAcquiredAtMs: Long = 0L
+
     /**
      * Optional hook wired by `JarvisApplication` to persist lock contention,
      * thread-join timeouts, stale force-releases, and main-thread warnings into Diagnostics.
      */
     @Volatile
     var diagnosticLogger: ((kind: MicDiagnosticKind, ownerId: String, detail: String, stackTrace: String) -> Unit)? = null
+
+    /**
+     * Optional hook wired by `JarvisApplication` to log every explicit mic handoff
+     * into the in-memory Terminal under category MIC.
+     */
+    @Volatile
+    var handoffLogger: ((stage: String, oldOwner: String, newOwner: String, heldMs: Long, detail: String) -> Unit)? = null
 
     /**
      * Overridable in JVM unit tests where Android `Looper` may not be configured.
@@ -78,7 +90,7 @@ object MicOwnershipManager {
 
     /**
      * Tracks the active hardware closer and recording thread for [ownerId] so a future
-     * stale force-release can directly shut down the AudioRecord & thread before transferring
+     * clean handoff or stale recovery can shut down the AudioRecord & thread before transferring
      * ownership to another component.
      */
     fun registerActiveHandle(
@@ -158,8 +170,9 @@ object MicOwnershipManager {
     }
 
     /**
-     * Stops and closes any previous or `stale` owner's releaser, AudioRecord, and recording
-     * thread BEFORE transferring microphone ownership to [ownerId].
+     * Waits cleanly for any in-flight handoff/release to finish, shuts down the previous owner's
+     * AudioRecord and recording thread WITHOUT holding the fast state [lock] (preventing
+     * `tryLock(250ms)` contention), and then transfers single-owner mic state to [ownerId].
      *
      * MUST be called from a background thread (e.g., `Dispatchers.IO`), never from Main.
      */
@@ -175,45 +188,79 @@ object MicOwnershipManager {
                 detail = "acquireExclusive($ownerId) called on main thread '$tName'; refusing blocking acquire.",
                 stackTrace = tStack
             )
-            if (!lock.tryLock()) {
-                staleOwners.add(ownerId)
+            if (!handoffLock.tryLock()) {
                 return false
             }
         } else {
-            lock.lock()
+            val gotHandoff = try {
+                handoffLock.tryLock(DEFAULT_HANDOFF_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!gotHandoff) {
+                val (holderName, holderStack) = snapshotThread(lockHolderThread.get())
+                emitDiagnostic(
+                    kind = MicDiagnosticKind.LOCK_CONTENTION,
+                    ownerId = ownerId,
+                    detail = "acquireExclusive($ownerId) waited ${DEFAULT_HANDOFF_WAIT_TIMEOUT_MS}ms for handoff; held by thread '$holderName'.",
+                    stackTrace = holderStack
+                )
+                return false
+            }
         }
 
-        lockHolderThread.set(Thread.currentThread())
         return try {
-            val prevOwner = currentOwner
-            val ownersToForceStop = LinkedHashSet<String>()
-            ownersToForceStop.addAll(staleOwners)
-            if (prevOwner != null && prevOwner != ownerId) {
-                ownersToForceStop.add(prevOwner)
+            val nowStart = System.currentTimeMillis()
+            val prevOwner: String?
+            val prevAcquiredAt: Long
+            val targetsToStop = LinkedHashMap<String, Pair<Boolean, ActiveMicHandle?>>()
+
+            // Short critical section: snapshot owners to release and immediately unlock `lock`
+            // so concurrent release() calls complete immediately without contention.
+            val gotState = try {
+                lock.tryLock(DEFAULT_HANDOFF_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
             }
-            activeHandles.keys.forEach { id ->
-                if (id != ownerId) ownersToForceStop.add(id)
+            if (!gotState) {
+                return false
+            }
+            val prevHolder = lockHolderThread.get()
+            lockHolderThread.set(Thread.currentThread())
+            try {
+                prevOwner = currentOwner
+                prevAcquiredAt = ownerAcquiredAtMs
+                val ids = LinkedHashSet<String>()
+                ids.addAll(staleOwners)
+                if (prevOwner != null && prevOwner != ownerId) {
+                    ids.add(prevOwner)
+                }
+                activeHandles.keys.forEach { id ->
+                    if (id != ownerId) ids.add(id)
+                }
+                for (id in ids) {
+                    val wasStale = staleOwners.remove(id)
+                    val handle = activeHandles.remove(id)
+                    targetsToStop[id] = wasStale to handle
+                }
+            } finally {
+                lockHolderThread.set(prevHolder)
+                lock.unlock()
             }
 
+            // Release previous owners strictly outside `lock` so they never contend on release()
             var releasedPrevious = false
-            for (targetId in ownersToForceStop) {
-                val wasStale = staleOwners.contains(targetId)
-                forceReleaseOwnerLocked(
+            for ((targetId, pair) in targetsToStop) {
+                val (wasStale, handle) = pair
+                stopOwnerOutsideLock(
                     ownerId = targetId,
-                    reason = if (wasStale) "staleForceRelease->$ownerId" else "acquireExclusive->$ownerId",
+                    handle = handle,
+                    reason = if (wasStale) "staleRecovery->$ownerId" else "handoff->$ownerId",
                     logAsStale = wasStale
                 )
                 releasedPrevious = true
-            }
-
-            // Ensure any other registered holders without active handles are idle
-            for ((otherId, stopper) in releasers) {
-                if (otherId != ownerId && !ownersToForceStop.contains(otherId)) {
-                    try {
-                        stopper.invoke()
-                    } catch (_: Throwable) {
-                    }
-                }
             }
 
             if (releasedPrevious && settleDelayMs > 0L) {
@@ -223,20 +270,53 @@ object MicOwnershipManager {
                     Thread.currentThread().interrupt()
                 }
             }
-            currentOwner = ownerId
+
+            val acquiredAt = System.currentTimeMillis()
+            val heldMs = if (prevOwner != null && prevAcquiredAt > 0L) {
+                (nowStart - prevAcquiredAt).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+
+            // Commit the single new owner atomically after old owner fully stopped
+            lock.lock()
+            val prevCommitHolder = lockHolderThread.get()
+            lockHolderThread.set(Thread.currentThread())
+            try {
+                staleOwners.remove(ownerId)
+                currentOwner = ownerId
+                ownerAcquiredAtMs = acquiredAt
+            } finally {
+                lockHolderThread.set(prevCommitHolder)
+                lock.unlock()
+            }
+
+            val oldLabel = prevOwner ?: "none"
+            val stage = if (prevOwner != null && prevOwner != ownerId) "MIC_HANDOFF" else "MIC_ACQUIRE"
+            emitHandoff(
+                stage = stage,
+                oldOwner = oldLabel,
+                newOwner = ownerId,
+                heldMs = heldMs,
+                detail = if (stage == "MIC_HANDOFF") {
+                    "Mic handoff: old=$oldLabel -> new=$ownerId held=${heldMs}ms"
+                } else {
+                    "Mic acquired: old=$oldLabel -> new=$ownerId"
+                }
+            )
             true
         } finally {
-            lockHolderThread.set(null)
-            lock.unlock()
+            handoffLock.unlock()
         }
     }
 
     /**
-     * Non-blocking/bounded idempotent release.
+     * Fast, bounded, idempotent release.
      *
-     * Uses `tryLock(timeoutMs)`: if the lock is currently held by another thread beyond
-     * [timeoutMs], does NOT wait — marks [ownerId] as `stale`, logs the lock-holder thread's
-     * name and stack trace to Diagnostics, and returns `false`.
+     * Because [acquireExclusive] never holds [lock] while stopping/joining threads, normal
+     * handoff releases succeed immediately. If an external holder genuinely keeps [lock]
+     * beyond [timeoutMs], marks [ownerId] as `stale`, logs the actual holder thread & stack
+     * trace, and returns `false`.
      */
     fun release(
         ownerId: String,
@@ -262,18 +342,40 @@ object MicOwnershipManager {
             return false
         }
 
+        val prevHolder = lockHolderThread.get()
         lockHolderThread.set(Thread.currentThread())
-        return try {
+        val wasCurrent: Boolean
+        val heldMs: Long
+        try {
             staleOwners.remove(ownerId)
             activeHandles.remove(ownerId)
-            if (currentOwner == ownerId) {
+            wasCurrent = currentOwner == ownerId
+            if (wasCurrent) {
+                heldMs = if (ownerAcquiredAtMs > 0L) {
+                    (System.currentTimeMillis() - ownerAcquiredAtMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
                 currentOwner = null
+                ownerAcquiredAtMs = 0L
+            } else {
+                heldMs = 0L
             }
-            true
         } finally {
-            lockHolderThread.set(null)
+            lockHolderThread.set(prevHolder)
             lock.unlock()
         }
+
+        if (wasCurrent) {
+            emitHandoff(
+                stage = "MIC_RELEASE",
+                oldOwner = ownerId,
+                newOwner = "none",
+                heldMs = heldMs,
+                detail = "Mic released: old=$ownerId -> new=none held=${heldMs}ms"
+            )
+        }
+        return true
     }
 
     /**
@@ -289,70 +391,114 @@ object MicOwnershipManager {
             staleOwners.clear()
             return
         }
+        val prevHolder = lockHolderThread.get()
         lockHolderThread.set(Thread.currentThread())
+        val hadLeftover: Boolean
+        val previousOwner: String?
+        val oldStale: List<String>
+        val targets = LinkedHashMap<String, ActiveMicHandle?>()
         try {
-            val hadLeftover = currentOwner != null || staleOwners.isNotEmpty() || activeHandles.isNotEmpty()
-            val previousOwner = currentOwner
-            val oldStale = staleOwners.toList()
-            val targets = LinkedHashSet<String>().apply {
+            hadLeftover = currentOwner != null || staleOwners.isNotEmpty() || activeHandles.isNotEmpty()
+            previousOwner = currentOwner
+            oldStale = staleOwners.toList()
+            val ids = LinkedHashSet<String>().apply {
                 previousOwner?.let(::add)
                 addAll(oldStale)
                 addAll(activeHandles.keys)
             }
-            targets.forEach { id ->
-                forceReleaseOwnerLocked(id, reason = "startupCleanup", logAsStale = false)
+            for (id in ids) {
+                targets[id] = activeHandles.remove(id)
             }
             staleOwners.clear()
             activeHandles.clear()
             currentOwner = null
-            if (hadLeftover) {
-                emitDiagnostic(
-                    kind = MicDiagnosticKind.STARTUP_CLEANUP,
-                    ownerId = previousOwner ?: oldStale.firstOrNull() ?: "none",
-                    detail = "Cleared leftover mic state on startup (owner=$previousOwner, stale=$oldStale).",
-                    stackTrace = ""
-                )
-            }
+            ownerAcquiredAtMs = 0L
         } finally {
-            lockHolderThread.set(null)
+            lockHolderThread.set(prevHolder)
             lock.unlock()
+        }
+
+        targets.forEach { (id, handle) ->
+            stopOwnerOutsideLock(id, handle, reason = "startupCleanup", logAsStale = false)
+        }
+        if (hadLeftover) {
+            emitDiagnostic(
+                kind = MicDiagnosticKind.STARTUP_CLEANUP,
+                ownerId = previousOwner ?: oldStale.firstOrNull() ?: "none",
+                detail = "Cleared leftover mic state on startup (owner=$previousOwner, stale=$oldStale).",
+                stackTrace = ""
+            )
         }
     }
 
     fun releaseAllBlocking(settleDelayMs: Long = 80L) {
-        val acquired = try {
-            lock.tryLock(DEFAULT_RELEASE_LOCK_TIMEOUT_MS * 2L, TimeUnit.MILLISECONDS)
+        val gotHandoff = try {
+            handoffLock.tryLock(DEFAULT_HANDOFF_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
             false
         }
-        if (!acquired) {
+        if (!gotHandoff) {
             val owner = currentOwner
-            if (owner != null) staleOwners.add(owner)
             val holder = lockHolderThread.get()
             val (holderName, holderStack) = snapshotThread(holder)
             emitDiagnostic(
                 kind = MicDiagnosticKind.LOCK_CONTENTION,
                 ownerId = owner ?: "all",
-                detail = "releaseAllBlocking tryLock failed; lock held by thread '$holderName'.",
+                detail = "releaseAllBlocking waited for handoff; lock held by thread '$holderName'.",
                 stackTrace = holderStack
             )
             return
         }
-
-        lockHolderThread.set(Thread.currentThread())
         try {
-            val targets = LinkedHashSet<String>().apply {
-                currentOwner?.let(::add)
-                addAll(staleOwners)
-                addAll(activeHandles.keys)
-                addAll(releasers.keys)
+            val acquired = try {
+                lock.tryLock(DEFAULT_RELEASE_LOCK_TIMEOUT_MS * 2L, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                false
             }
-            targets.forEach { id ->
-                forceReleaseOwnerLocked(id, reason = "releaseAllBlocking", logAsStale = false)
+            if (!acquired) {
+                val owner = currentOwner
+                if (owner != null) staleOwners.add(owner)
+                val holder = lockHolderThread.get()
+                val (holderName, holderStack) = snapshotThread(holder)
+                emitDiagnostic(
+                    kind = MicDiagnosticKind.LOCK_CONTENTION,
+                    ownerId = owner ?: "all",
+                    detail = "releaseAllBlocking tryLock failed; lock held by thread '$holderName'.",
+                    stackTrace = holderStack
+                )
+                return
             }
-            currentOwner = null
-            staleOwners.clear()
-            activeHandles.clear()
+
+            val prevOwner: String?
+            val prevAcquiredAt: Long
+            val targets = LinkedHashMap<String, ActiveMicHandle?>()
+            val prevHolder = lockHolderThread.get()
+            lockHolderThread.set(Thread.currentThread())
+            try {
+                prevOwner = currentOwner
+                prevAcquiredAt = ownerAcquiredAtMs
+                val ids = LinkedHashSet<String>().apply {
+                    currentOwner?.let(::add)
+                    addAll(staleOwners)
+                    addAll(activeHandles.keys)
+                    addAll(releasers.keys)
+                }
+                for (id in ids) {
+                    targets[id] = activeHandles.remove(id)
+                }
+                currentOwner = null
+                ownerAcquiredAtMs = 0L
+                staleOwners.clear()
+                activeHandles.clear()
+            } finally {
+                lockHolderThread.set(prevHolder)
+                lock.unlock()
+            }
+
+            targets.forEach { (id, handle) ->
+                stopOwnerOutsideLock(id, handle, reason = "releaseAllBlocking", logAsStale = false)
+            }
             if (settleDelayMs > 0L) {
                 try {
                     Thread.sleep(settleDelayMs)
@@ -360,9 +506,18 @@ object MicOwnershipManager {
                     Thread.currentThread().interrupt()
                 }
             }
+            if (prevOwner != null) {
+                val heldMs = if (prevAcquiredAt > 0L) (System.currentTimeMillis() - prevAcquiredAt).coerceAtLeast(0L) else 0L
+                emitHandoff(
+                    stage = "MIC_RELEASE_ALL",
+                    oldOwner = prevOwner,
+                    newOwner = "none",
+                    heldMs = heldMs,
+                    detail = "Mic released all: old=$prevOwner -> new=none held=${heldMs}ms"
+                )
+            }
         } finally {
-            lockHolderThread.set(null)
-            lock.unlock()
+            handoffLock.unlock()
         }
     }
 
@@ -378,11 +533,12 @@ object MicOwnershipManager {
      */
     internal fun runWhileHoldingLockForTest(block: () -> Unit) {
         lock.lock()
+        val prevHolder = lockHolderThread.get()
         lockHolderThread.set(Thread.currentThread())
         try {
             block()
         } finally {
-            lockHolderThread.set(null)
+            lockHolderThread.set(prevHolder)
             lock.unlock()
         }
     }
@@ -392,8 +548,10 @@ object MicOwnershipManager {
         activeHandles.clear()
         staleOwners.clear()
         currentOwner = null
+        ownerAcquiredAtMs = 0L
         lockHolderThread.set(null)
         diagnosticLogger = null
+        handoffLogger = null
         mainThreadCheck = {
             try {
                 val mainLooper = Looper.getMainLooper()
@@ -404,12 +562,12 @@ object MicOwnershipManager {
         }
     }
 
-    private fun forceReleaseOwnerLocked(
+    private fun stopOwnerOutsideLock(
         ownerId: String,
+        handle: ActiveMicHandle?,
         reason: String,
         logAsStale: Boolean
     ) {
-        val handle = activeHandles.remove(ownerId)
         val stopper = releasers[ownerId]
 
         // 1. Explicitly close the tracked AudioRecord first so capture unblocks quickly
@@ -420,7 +578,7 @@ object MicOwnershipManager {
             }
         }
 
-        // 2. Invoke the owner's registered releaser safely
+        // 2. Invoke the owner's registered releaser safely (never holds `lock` so release() won't contend)
         if (stopper != null) {
             try {
                 stopper.invoke()
@@ -439,17 +597,11 @@ object MicOwnershipManager {
             )
         }
 
-        staleOwners.remove(ownerId)
-        activeHandles.remove(ownerId)
-        if (currentOwner == ownerId) {
-            currentOwner = null
-        }
-
         if (logAsStale) {
             emitDiagnostic(
                 kind = MicDiagnosticKind.STALE_FORCE_RELEASE,
                 ownerId = ownerId,
-                detail = "Force-released stale mic owner '$ownerId' ($reason) before granting new owner.",
+                detail = "Recovered stale mic owner '$ownerId' ($reason) before granting new owner.",
                 stackTrace = ""
             )
         }
@@ -494,6 +646,20 @@ object MicOwnershipManager {
         val logger = diagnosticLogger ?: return
         try {
             logger(kind, ownerId, detail, stackTrace)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun emitHandoff(
+        stage: String,
+        oldOwner: String,
+        newOwner: String,
+        heldMs: Long,
+        detail: String
+    ) {
+        val logger = handoffLogger ?: return
+        try {
+            logger(stage, oldOwner, newOwner, heldMs, detail)
         } catch (_: Throwable) {
         }
     }

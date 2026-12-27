@@ -755,13 +755,17 @@
     <string name="cap_refresh_button">Refresh Status</string>
     <string name="cap_intro_note">Jarvis &amp; Maya receive this live list before every turn and always state the real reason when a feature is off.</string>
 
-    <string name="enrollment_gate_blocked_msg">Complete the mandatory 2-sentence voice setup (3s each) before starting a conversation.</string>
-    <string name="enrollment_gate_banner_title">Mandatory Voice Setup (2 sentences, 3s each)</string>
+    <string name="enrollment_gate_blocked_msg">Voice setup is optional. You can start talking right away or enroll anytime.</string>
+    <string name="enrollment_gate_banner_title">Optional Voice Setup (2 sentences, skippable)</string>
     <string name="enrollment_gate_banner_cta">Start Setup</string>
+    <string name="enrollment_optional_label">Optional</string>
+    <string name="enrollment_skip_button">Skip</string>
+    <string name="enrollment_skip_notice_existing">Skipped — keeping your existing voiceprint.</string>
+    <string name="enrollment_skip_notice_auto">Skipped — your voiceprint will be created from your first speech sample.</string>
     <string name="enrollment_backup_restore_button">Restore Backup Voiceprint</string>
     <string name="enrollment_backup_restored_toast">Previous backup voiceprint restored.</string>
     <string name="enrollment_reenroll_backup_note">Re-enrolling saves a backup of your current voiceprint so you can restore it anytime.</string>
-    <string name="enrollment_min_duration_hint">Hold clear speech for at least 3 seconds per sentence (starts progress at 2/20).</string>
+    <string name="enrollment_min_duration_hint">Optional: hold clear speech for about 3 seconds per sentence (or tap Skip).</string>
 
     <!-- v2.32 Uncertain-Voice Enrollment Tick & Custom Character Forbidden Box -->
     <string name="str_speaking_alone_confirmed_added">Confirmed — sentence added to your voice enrollment (+1).</string>

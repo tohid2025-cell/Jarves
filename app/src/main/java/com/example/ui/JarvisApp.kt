@@ -665,6 +665,10 @@ fun JarvisApp(
                                 onOpenResourceManager = { navController.navigate(JarvisRoutes.RESOURCE_MANAGER) },
                                 onSelectSentenceLengthMode = viewModel::setEnrollmentSentenceLengthMode,
                                 onTestMyVoice = viewModel::testVoiceprintSample,
+                                onSkipEnrollment = {
+                                    viewModel.skipVoiceEnrollment()
+                                    navController.popBackStack()
+                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -710,10 +714,11 @@ fun JarvisApp(
                         }
                     }
 
-                    // v2.31 Mandatory 2-sentence voice enrollment gate banner on Talk screen
+                    // v2.36 Optional voice enrollment banner on Talk screen (skippable, non-blocking)
                     if (currentRoute == JarvisRoutes.TALK &&
                         uiState.speakerVerification.isModelPresent &&
-                        !uiState.speakerVerification.hasVoiceprint
+                        !uiState.speakerVerification.hasVoiceprint &&
+                        !uiState.enrollmentSkipped
                     ) {
                         androidx.compose.material3.Surface(
                             modifier = Modifier
@@ -727,7 +732,7 @@ fun JarvisApp(
                             androidx.compose.foundation.layout.Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = androidx.compose.ui.res.stringResource(com.example.R.string.enrollment_gate_banner_title),
@@ -735,6 +740,12 @@ fun JarvisApp(
                                     color = com.example.ui.theme.TextPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
+                                androidx.compose.material3.TextButton(
+                                    onClick = { viewModel.skipVoiceEnrollment() },
+                                    modifier = Modifier.testTag("enrollment_banner_skip_button")
+                                ) {
+                                    Text(androidx.compose.ui.res.stringResource(com.example.R.string.enrollment_skip_button))
+                                }
                                 androidx.compose.material3.Button(
                                     onClick = {
                                         viewModel.pauseVoiceForEnrollment()

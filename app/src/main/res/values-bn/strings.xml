@@ -755,13 +755,17 @@
     <string name="cap_refresh_button">স্ট্যাটাস রিফ্রেশ করুন</string>
     <string name="cap_intro_note">প্রতিবার কথা বলার আগে জার্ভিস ও মায়া এই তালিকা দেখে নেয় এবং কোনো সুবিধা বন্ধ থাকলে স্পষ্ট কারণ জানায়।</string>
 
-    <string name="enrollment_gate_blocked_msg">কথোপকথন শুরু করার আগে বাধ্যতামূলক ২টি বাক্যের ভয়েস সেটআপ (প্রতিটি ≥৩ সে.) সম্পন্ন করুন।</string>
-    <string name="enrollment_gate_banner_title">বাধ্যতামূলক ভয়েস সেটআপ (২টি বাক্য, প্রতিটি ৩ সে.)</string>
+    <string name="enrollment_gate_blocked_msg">ভয়েস সেটআপ ঐচ্ছিক। এখনই কথা শুরু করতে পারেন অথবা পরে এনরোল করতে পারেন।</string>
+    <string name="enrollment_gate_banner_title">ঐচ্ছিক ভয়েস সেটআপ (২টি বাক্য, এড়িয়ে যাওয়া যাবে)</string>
     <string name="enrollment_gate_banner_cta">শুরু করুন</string>
+    <string name="enrollment_optional_label">ঐচ্ছিক</string>
+    <string name="enrollment_skip_button">এড়িয়ে যান</string>
+    <string name="enrollment_skip_notice_existing">এড়িয়ে যাওয়া হয়েছে — আপনার আগের ভয়েসপ্রিন্ট রাখা হয়েছে।</string>
+    <string name="enrollment_skip_notice_auto">এড়িয়ে যাওয়া হয়েছে — আপনার প্রথম কথার নমুনা থেকেই ভয়েসপ্রিন্ট তৈরি হবে।</string>
     <string name="enrollment_backup_restore_button">ব্যাকআপ ভয়েসপ্রিন্ট ফিরিয়ে আনুন</string>
     <string name="enrollment_backup_restored_toast">আগের ব্যাকআপ ভয়েসপ্রিন্ট ফিরিয়ে আনা হয়েছে।</string>
     <string name="enrollment_reenroll_backup_note">নতুন করে এনরোল করলে আগের ভয়েসপ্রিন্ট ব্যাকআপ হিসেবে থাকবে — যেকোনো সময় ফিরিয়ে আনতে পারবেন।</string>
-    <string name="enrollment_min_duration_hint">প্রতিটি বাক্য অন্তত ৩ সেকেন্ড পরিষ্কার করে বলুন (প্রগ্রেস বার ২/২০ থেকে শুরু হবে)।</string>
+    <string name="enrollment_min_duration_hint">ঐচ্ছিক: প্রতিটি বাক্য প্রায় ৩ সেকেন্ড স্পষ্ট করে বলুন (অথবা এড়িয়ে যান)।</string>
 
     <!-- v2.32 Uncertain-Voice Enrollment Tick & Custom Character Forbidden Box -->
     <string name="str_speaking_alone_confirmed_added">নিশ্চিত — বাক্যটি আপনার ভয়েস এনরোলমেন্টে যোগ হয়েছে (+১)।</string>

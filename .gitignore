@@ -19,4 +19,5 @@ debug.keystore
 *.jks
 *.keystore
 *.keystore.base64
+debug.keystore.base64
 keystore.properties

@@ -939,7 +939,11 @@ class ExampleRobolectricTest {
             R.string.terminal_summary_copied,
             R.string.terminal_full_log_copied,
             R.string.terminal_logs_cleared,
-            R.string.terminal_empty
+            R.string.terminal_empty,
+            R.string.enrollment_optional_label,
+            R.string.enrollment_skip_button,
+            R.string.enrollment_skip_notice_existing,
+            R.string.enrollment_skip_notice_auto
         )
         ids.forEach { resId ->
             org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())

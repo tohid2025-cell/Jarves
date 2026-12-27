@@ -366,10 +366,10 @@ enum class EnrollmentSentenceLengthMode(
 }
 
 /**
- * Mandatory initial voice enrollment rule (v2.31/v2.33):
- * - First launch (no saved voiceprint): 2 sentences required before conversation unlocks.
- * - Uses the selected [EnrollmentSentenceLengthMode] (default: 3s each).
- * - Progress bar starts at 2/20 once the initial print is saved.
+ * Voice enrollment policy (v2.36 — optional 2 sentences):
+ * - The two enrollment sentences are optional and skippable.
+ * - If skipped, existing voiceprint is kept; if none exists, the app creates it from the
+ *   first available speech sample during conversation without blocking Start / Continue.
  */
 object MandatoryEnrollmentPolicy {
     const val INITIAL_REQUIRED_SENTENCES: Int = 2
@@ -377,7 +377,10 @@ object MandatoryEnrollmentPolicy {
     const val INITIAL_BAR_START: Int = 2
     const val MIN_INITIAL_PEAK_RMS: Float = ConversationalEnrollmentPolicy.MIN_PEAK_RMS
 
-    fun canStartConversation(hasInitialVoiceprint: Boolean): Boolean = hasInitialVoiceprint
+    fun canStartConversation(
+        hasInitialVoiceprint: Boolean,
+        sentencesSkipped: Boolean = true
+    ): Boolean = hasInitialVoiceprint || sentencesSkipped
 
     fun initialSentenceRejection(
         activeSpeechMs: Long,

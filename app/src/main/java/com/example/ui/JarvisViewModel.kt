@@ -218,6 +218,7 @@ data class JarvisUiState(
     val enrollmentTotalTarget: Int = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
     val enrollmentMilestoneMessage: String? = null,
     val enrollmentLastFailureReason: String? = null,
+    val enrollmentSkipped: Boolean = false,
     val incompleteSpeechPending: Boolean = false,
     val capabilities: List<com.example.domain.CapabilityItem> = emptyList(),
     val musicFolderUri: String = "",
@@ -448,6 +449,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val enrollmentVerifiedCount: Int = 0,
         val enrollmentMilestoneMessage: String? = null,
         val enrollmentLastFailureReason: String? = null,
+        val enrollmentSkipped: Boolean = false,
         val incompleteSpeechPending: Boolean = false,
         val capabilities: List<com.example.domain.CapabilityItem> = emptyList(),
         val notificationAccessGranted: Boolean = false,
@@ -592,6 +594,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             enrollmentTotalTarget = com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET,
             enrollmentMilestoneMessage = runtime.enrollmentMilestoneMessage,
             enrollmentLastFailureReason = runtime.enrollmentLastFailureReason,
+            enrollmentSkipped = runtime.enrollmentSkipped,
             incompleteSpeechPending = runtime.incompleteSpeechPending,
             capabilities = runtime.capabilities,
             musicFolderUri = prefs.musicFolderUri,
@@ -1368,7 +1371,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 val state = uiState.value
                 val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                 recordHeardPhrase(transcript, verifiedInTurn)
-                if (state.speakingAloneEnabled &&
+                val needsInitialPrint = state.speakerVerification.isModelPresent &&
+                    !state.speakerVerification.hasVoiceprint &&
+                    !isEnrollmentActive
+                if (needsInitialPrint) {
+                    val liveSamples = liveVoiceController.consumeRecentAudioSamplesSnapshot(clearAfterRead = true)
+                    tryCreateInitialVoiceprintFromFirstSample("Live", liveSamples)
+                } else if (state.speakingAloneEnabled &&
                     !isEnrollmentActive &&
                     state.enrollmentVerifiedCount < com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET
                 ) {
@@ -1960,12 +1969,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        // v2.31: Mandatory 2-sentence (>=3s each) initial voiceprint gate before normal conversation
-        if (state.speakerVerification.isModelPresent && !state.speakerVerification.hasVoiceprint) {
-            val msg = AppStrings.get(state.language, R.string.enrollment_gate_blocked_msg)
-            runtimeState.update { it.copy(errorMessage = msg, statusBanner = msg) }
-            return
-        }
+        // v2.36: Enrollment sentences are optional; never block starting conversation.
 
         // Allow offline VoiceController fallback when offline; check active key when online
         if (online && !state.hasActiveKey) {
@@ -5169,6 +5173,47 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             summary = "Bar unchanged ($currentCount/${com.example.voice.EnrollmentStagePolicy.TOTAL_TARGET}): ${reason.code}",
             detail = diagDetail
         )
+    }
+
+    fun skipVoiceEnrollment() {
+        val lang = uiState.value.language
+        val hasExisting = speakerVerifier.state.value.hasVoiceprint
+        val notice = if (hasExisting) {
+            AppStrings.get(lang, R.string.enrollment_skip_notice_existing)
+        } else {
+            AppStrings.get(lang, R.string.enrollment_skip_notice_auto)
+        }
+        runtimeState.update {
+            it.copy(
+                enrollmentSkipped = true,
+                errorMessage = null,
+                statusBanner = notice,
+                toastMessage = notice
+            )
+        }
+        appendDiagnostic(
+            if (hasExisting) {
+                "Voice enrollment skipped (keeping existing voiceprint)"
+            } else {
+                "Voice enrollment skipped (will create voiceprint from first available speech sample)"
+            }
+        )
+    }
+
+    private fun tryCreateInitialVoiceprintFromFirstSample(source: String, samples: FloatArray?) {
+        if (speakerVerifier.state.value.hasVoiceprint) return
+        if (!speakerVerifier.state.value.isModelPresent) return
+        if (samples == null || samples.size < 8_000) return
+        viewModelScope.launch(Dispatchers.Default) {
+            val embResult = speakerVerifier.computePhraseEmbedding(samples)
+            val emb = embResult.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (!speakerVerifier.state.value.hasVoiceprint) {
+                    saveEnrolledEmbeddings(listOf(emb))
+                    appendDiagnostic("Voiceprint created automatically from first speech sample ($source)")
+                }
+            }
+        }
     }
 
     fun tryAutoEnrollFromConversation(

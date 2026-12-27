@@ -4,6 +4,7 @@ import android.app.Application
 import com.example.data.network.EthernetAwareHttpFactory
 import com.example.diagnostics.CrashAndAnrMonitor
 import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
 import com.example.voice.MicOwnershipManager
 
 class JarvisApplication : Application() {
@@ -15,6 +16,14 @@ class JarvisApplication : Application() {
         CrashAndAnrMonitor.install(this)
         MicOwnershipManager.diagnosticLogger = { kind, ownerId, detail, stackTrace ->
             CrashAndAnrMonitor.recordMicDiagnosticAsync(kind, ownerId, detail, stackTrace)
+        }
+        MicOwnershipManager.handoffLogger = { stage, oldOwner, newOwner, heldMs, detail ->
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MIC,
+                stage = stage,
+                component = "MicOwnershipManager",
+                message = "$detail (old=$oldOwner new=$newOwner heldMs=$heldMs)"
+            )
         }
         MicOwnershipManager.clearStaleOnStartup()
     }

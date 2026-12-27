@@ -244,10 +244,16 @@ object TerminalLogFormatter {
             lower.contains("memory") || lower.contains("note") || lower.contains("bookmark") -> TerminalCategory.MEMORY
             else -> TerminalCategory.LLM
         }
+        val isStartAttemptLine = lower.contains("opening ws") ||
+            lower.contains("ws attempt") ||
+            lower.contains("config check:")
+        val hasActualFailure = lower.contains("fail") || lower.contains("error") || lower.contains("exception") ||
+            lower.contains("denied") || lower.contains("unavailable") ||
+            lower.contains("could not") || lower.contains("unable") ||
+            lower.contains("timed out") || lower.contains("sockettimeout") ||
+            (!isStartAttemptLine && lower.contains("timeout"))
         val status = when {
-            lower.contains("fail") || lower.contains("error") || lower.contains("exception") ||
-                lower.contains("timeout") || lower.contains("denied") || lower.contains("unavailable") ||
-                lower.contains("could not") || lower.contains("unable") -> TerminalStatus.FAIL
+            hasActualFailure -> TerminalStatus.FAIL
             lower.contains("warn") || lower.contains("retry") || lower.contains("fallback") ||
                 lower.contains("skipped") || lower.contains("busy") || lower.contains("not saved") ||
                 lower.contains("not installed") || lower.contains("reset") -> TerminalStatus.WARN

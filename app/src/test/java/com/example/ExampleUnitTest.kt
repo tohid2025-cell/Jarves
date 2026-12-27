@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v235VersionManifestMatchesBuildConfig() {
-        assertEquals(46, BuildConfig.VERSION_CODE)
-        assertEquals("2.35", BuildConfig.VERSION_NAME)
+    fun v236VersionManifestMatchesBuildConfig() {
+        assertEquals(47, BuildConfig.VERSION_CODE)
+        assertEquals("2.36", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(46, parsed!!.versionCode)
-        assertEquals("2.35", parsed.versionName)
+        assertEquals(47, parsed!!.versionCode)
+        assertEquals("2.36", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.35"))
-        assertTrue(parsed.changelogBn.contains("v2.35"))
+        assertTrue(parsed.changelogEn.contains("v2.36"))
+        assertTrue(parsed.changelogBn.contains("v2.36"))
     }
 
     @Test
@@ -2035,7 +2035,9 @@ class ExampleUnitTest {
         assertEquals(3000L, policy.MIN_INITIAL_SENTENCE_MS)
         assertEquals(2, policy.INITIAL_BAR_START)
 
-        assertFalse(policy.canStartConversation(hasInitialVoiceprint = false))
+        // v2.36: enrollment sentences are optional; conversation starts cleanly when skipped
+        assertTrue(policy.canStartConversation(hasInitialVoiceprint = false, sentencesSkipped = true))
+        assertFalse(policy.canStartConversation(hasInitialVoiceprint = false, sentencesSkipped = false))
         assertTrue(policy.canStartConversation(hasInitialVoiceprint = true))
 
         // Under 3s rejected
@@ -2462,6 +2464,66 @@ class ExampleUnitTest {
 
         val ioDesc = com.example.music.MediaPlaybackService.describeMediaPlayerError(1, -1004)
         assertTrue(ioDesc.contains("file read/IO error"))
+    }
+
+    @Test
+    fun v236WsStartClassificationAndCleanMicHandoffWithoutContention() {
+        // Part 1: "Opening WS attempt 1/3 ... timeout=10s" must NOT be classified as FAIL
+        val (openCat, openStatus) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
+            "Opening WS attempt 1/3 (gemini-2.5-flash-native-audio-preview-12-2025, full-setup, voice=Aoede, limit=10s) via Ethernet"
+        )
+        assertEquals(com.example.diagnostics.TerminalCategory.NETWORK, openCat)
+        assertEquals(com.example.diagnostics.TerminalStatus.OK, openStatus)
+
+        val (legacyOpenCat, legacyOpenStatus) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
+            "LiveVoiceController opening WS (timeout=10s)"
+        )
+        assertEquals(com.example.diagnostics.TerminalCategory.NETWORK, legacyOpenCat)
+        assertEquals(com.example.diagnostics.TerminalStatus.OK, legacyOpenStatus)
+
+        val (realTimeoutCat, realTimeoutStatus) = com.example.diagnostics.TerminalLogFormatter.classifyLegacyMessage(
+            "SocketTimeoutException: timed out after 10s on Live WS"
+        )
+        assertEquals(com.example.diagnostics.TerminalCategory.NETWORK, realTimeoutCat)
+        assertEquals(com.example.diagnostics.TerminalStatus.FAIL, realTimeoutStatus)
+
+        // Part 2: wake_standby -> live_voice handoff releases without LOCK_CONTENTION & logs MIC handoff
+        val mgr = com.example.voice.MicOwnershipManager
+        mgr.resetForTests()
+        try {
+            val diagnostics = java.util.Collections.synchronizedList(mutableListOf<com.example.voice.MicDiagnosticKind>())
+            val handoffs = java.util.Collections.synchronizedList(mutableListOf<String>())
+            mgr.diagnosticLogger = { kind, _, _, _ -> diagnostics.add(kind) }
+            mgr.handoffLogger = { stage, oldOwner, newOwner, heldMs, _ ->
+                handoffs.add("$stage:$oldOwner->$newOwner:${heldMs >= 0L}")
+            }
+
+            mgr.registerReleaser("wake_standby") {
+                // Simulates realistic WakeWordController cleanup taking > 250ms while releasing
+                Thread.sleep(320L)
+                val ok = mgr.release("wake_standby", timeoutMs = 100L)
+                assertTrue("release() must succeed immediately without contention during handoff", ok)
+            }
+
+            assertTrue(mgr.acquireExclusive("wake_standby", settleDelayMs = 0L))
+            val concurrentReleaseOk = java.util.concurrent.atomic.AtomicBoolean(false)
+            val handoffThread = Thread {
+                assertTrue(mgr.acquireExclusive("live_voice", settleDelayMs = 0L))
+            }.apply { start() }
+            Thread.sleep(40L)
+            // Concurrent release from another thread during active handoff must NOT hit LOCK_CONTENTION
+            concurrentReleaseOk.set(mgr.release("wake_standby", timeoutMs = 100L))
+            handoffThread.join(2000L)
+
+            assertTrue("concurrent release during handoff must succeed cleanly", concurrentReleaseOk.get())
+            assertEquals("live_voice", mgr.activeOwner())
+            assertTrue("no LOCK_CONTENTION expected, got $diagnostics", diagnostics.none { it == com.example.voice.MicDiagnosticKind.LOCK_CONTENTION })
+            assertTrue("expected MIC_HANDOFF wake_standby->live_voice in $handoffs", handoffs.any { it.startsWith("MIC_HANDOFF:wake_standby->live_voice:true") })
+            assertTrue(mgr.release("live_voice"))
+            assertTrue("expected MIC_RELEASE live_voice->none in $handoffs", handoffs.any { it.startsWith("MIC_RELEASE:live_voice->none:true") })
+        } finally {
+            mgr.resetForTests()
+        }
     }
 }
 

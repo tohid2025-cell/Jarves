@@ -108,6 +108,22 @@ class LiveVoiceController(
     @Volatile
     private var setupCompleted = false
     private val firstAudioFrameLogged = AtomicBoolean(false)
+    private val firstChunkSentLogged = AtomicBoolean(false)
+    private val turnFirstTokenLogged = AtomicBoolean(false)
+    private val turnFirstAudioLogged = AtomicBoolean(false)
+    @Volatile
+    private var setupCompletedAtMs = 0L
+    @Volatile
+    private var lastSpeechDetectedAtMs = 0L
+    @Volatile
+    private var lastSpeechEndAtMs = 0L
+    @Volatile
+    private var lastRequestSentAtMs = 0L
+    @Volatile
+    private var lastSpeechEndToReqMs = -1L
+    @Volatile
+    private var userSpeechActive = false
+    private val speechEndLoggedForBurst = AtomicBoolean(false)
 
     private val sessionSeq = AtomicInteger(0)
     private val isModelSpeaking = AtomicBoolean(false)
@@ -299,6 +315,16 @@ class LiveVoiceController(
         isRunning = true
         setupCompleted = false
         firstAudioFrameLogged.set(false)
+        firstChunkSentLogged.set(false)
+        turnFirstTokenLogged.set(false)
+        turnFirstAudioLogged.set(false)
+        setupCompletedAtMs = 0L
+        lastSpeechDetectedAtMs = 0L
+        lastSpeechEndAtMs = 0L
+        lastRequestSentAtMs = 0L
+        lastSpeechEndToReqMs = -1L
+        userSpeechActive = false
+        speechEndLoggedForBurst.set(false)
         isModelSpeaking.set(false)
         lastAudioEnqueuedAtMs = 0L
         synchronized(transcriptLock) {
@@ -514,10 +540,17 @@ class LiveVoiceController(
         val wsUrl =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val netName = EthernetAwareHttpFactory.describeActiveNetwork(context)
+        val openStartMsg =
+            "Opening WS attempt $attemptNumber/$totalAttempts ($liveModel, $modeTag, voice=$voiceName, limit=${attemptTimeoutSec}s) via $netName"
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.NETWORK,
+            stage = "WS_OPEN_START",
+            component = "LiveVoiceController.openSocketAttempt",
+            retryNumber = attemptNumber,
+            message = openStartMsg
+        )
         postToMain {
-            onDiagnosticEvent(
-                "LiveVoiceController opening WS ($liveModel, $modeTag, voice=$voiceName, attempt=$attemptNumber/$totalAttempts, timeout=${attemptTimeoutSec}s) via $netName"
-            )
+            onDiagnosticEvent(openStartMsg)
         }
 
         val attemptFailedFlag = AtomicBoolean(false)
@@ -575,16 +608,28 @@ class LiveVoiceController(
                 return
             }
 
-            JarvisTerminalLog.recordFailure(
-                category = TerminalCategory.NETWORK,
-                stage = failedStage,
-                component = "LiveVoiceController.stop",
-                retryNumber = attemptNumber,
-                httpStatusOrCloseCode = code,
-                throwable = throwable,
-                message = "Live WS stopped at stage=$failedStage",
-                reason = errorReason
-            )
+            val isExpectedNormalClose = failedStage == "WS_CLOSED" && (code == 1000 || code == 1001) && setupCompleted
+            if (isExpectedNormalClose) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.NETWORK,
+                    stage = failedStage,
+                    component = "LiveVoiceController.stop",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = code,
+                    message = "Live WS closed normally ($code): $errorReason"
+                )
+            } else {
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.NETWORK,
+                    stage = failedStage,
+                    component = "LiveVoiceController.stop",
+                    retryNumber = attemptNumber,
+                    httpStatusOrCloseCode = code,
+                    throwable = throwable,
+                    message = "Live WS stopped at stage=$failedStage",
+                    reason = errorReason
+                )
+            }
 
             val wasSetup = setupCompleted
             isRunning = false
@@ -820,6 +865,7 @@ class LiveVoiceController(
             if (json.has("setupComplete")) {
                 if (sessionSeq.get() != sessionId || !isRunning) return
                 setupCompleted = true
+                setupCompletedAtMs = System.currentTimeMillis()
                 JarvisTerminalLog.recordOk(
                     category = TerminalCategory.NETWORK,
                     stage = "SETUP_COMPLETE",
@@ -867,6 +913,7 @@ class LiveVoiceController(
                 ?.optString("text")
                 .orEmpty()
             if (outputTranscript.isNotBlank()) {
+                logFirstTokenIfNeeded("outputTranscription")
                 synchronized(transcriptLock) {
                     pendingOutputTranscript.append(outputTranscript)
                 }
@@ -878,9 +925,12 @@ class LiveVoiceController(
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
                     val partText = part.optString("text")
-                    if (partText.isNotBlank() && outputTranscript.isBlank()) {
-                        synchronized(transcriptLock) {
-                            pendingOutputTranscript.append(partText)
+                    if (partText.isNotBlank()) {
+                        logFirstTokenIfNeeded("modelTurnText")
+                        if (outputTranscript.isBlank()) {
+                            synchronized(transcriptLock) {
+                                pendingOutputTranscript.append(partText)
+                            }
                         }
                     }
                     val inlineData = part.optJSONObject("inlineData")
@@ -888,12 +938,24 @@ class LiveVoiceController(
                     val base64Audio = inlineData?.optString("data").orEmpty()
                     if (mimeType.startsWith("audio/pcm") && base64Audio.isNotEmpty()) {
                         val decoded = Base64.decode(base64Audio, Base64.DEFAULT)
+                        val nowAudio = System.currentTimeMillis()
+                        val setupToAudioMs = if (setupCompletedAtMs > 0L) (nowAudio - setupCompletedAtMs).coerceAtLeast(0L) else -1L
+                        val reqToAudioMs = if (lastRequestSentAtMs > 0L) (nowAudio - lastRequestSentAtMs).coerceAtLeast(0L) else -1L
+                        val speechEndToAudioMs = if (lastSpeechEndAtMs > 0L) (nowAudio - lastSpeechEndAtMs).coerceAtLeast(0L) else -1L
                         if (firstAudioFrameLogged.compareAndSet(false, true)) {
                             JarvisTerminalLog.recordOk(
                                 category = TerminalCategory.NETWORK,
                                 stage = "FIRST_AUDIO",
                                 component = "LiveVoiceController.handleServerMessage",
-                                message = "First audio frame received: mime=$mimeType bytes=${decoded.size}"
+                                message = "First audio frame received: mime=$mimeType bytes=${decoded.size} setupToAudioMs=$setupToAudioMs"
+                            )
+                        }
+                        if (turnFirstAudioLogged.compareAndSet(false, true)) {
+                            JarvisTerminalLog.recordOk(
+                                category = TerminalCategory.LLM,
+                                stage = "FIRST_AUDIO",
+                                component = "LiveVoiceController.handleServerMessage",
+                                message = "First audio frame: speechEndToReqMs=$lastSpeechEndToReqMs reqToFirstAudioMs=$reqToAudioMs speechEndToFirstAudioMs=$speechEndToAudioMs setupToFirstAudioMs=$setupToAudioMs bytes=${decoded.size}"
                             )
                         }
                         enqueuePcmAudio(decoded)
@@ -902,6 +964,9 @@ class LiveVoiceController(
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                turnFirstTokenLogged.set(false)
+                turnFirstAudioLogged.set(false)
+                speechEndLoggedForBurst.set(false)
                 flushRemainingUserTranscript()
                 val reply = synchronized(transcriptLock) {
                     val text = pendingOutputTranscript.toString().trim()
@@ -1248,14 +1313,60 @@ class LiveVoiceController(
         }
     }
 
+    private fun logFirstTokenIfNeeded(source: String) {
+        if (!turnFirstTokenLogged.compareAndSet(false, true)) return
+        val now = System.currentTimeMillis()
+        val reqToTokenMs = if (lastRequestSentAtMs > 0L) (now - lastRequestSentAtMs).coerceAtLeast(0L) else -1L
+        val speechEndToTokenMs = if (lastSpeechEndAtMs > 0L) (now - lastSpeechEndAtMs).coerceAtLeast(0L) else -1L
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.LLM,
+            stage = "FIRST_TOKEN",
+            component = "LiveVoiceController.handleServerMessage",
+            message = "First response token ($source): speechEndToReqMs=$lastSpeechEndToReqMs reqToFirstTokenMs=$reqToTokenMs speechEndToFirstTokenMs=$speechEndToTokenMs"
+        )
+    }
+
     private fun sendAudioChunkToSocket(chunk: ByteArray) {
-        if (!isRunning || chunk.isEmpty()) return
+        if (!isRunning || !setupCompleted || chunk.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
+        if (rms >= SPEECH_CONTINUE_RMS) {
+            userSpeechActive = true
+            lastSpeechDetectedAtMs = now
+            speechEndLoggedForBurst.set(false)
+        } else if (userSpeechActive && lastSpeechDetectedAtMs > 0L && (now - lastSpeechDetectedAtMs) >= 320L) {
+            userSpeechActive = false
+            lastSpeechEndAtMs = lastSpeechDetectedAtMs
+            val speechEndToReqMs = (now - lastSpeechEndAtMs).coerceAtLeast(0L)
+            lastSpeechEndToReqMs = speechEndToReqMs
+            if (speechEndLoggedForBurst.compareAndSet(false, true)) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.LLM,
+                    stage = "SPEECH_END_TO_REQ",
+                    component = "LiveVoiceController.sendAudioChunkToSocket",
+                    message = "Speech end -> request sent: speechEndToReqMs=${speechEndToReqMs}ms chunkBytes=${chunk.size}"
+                )
+            }
+        }
+
         val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-        val socket = synchronized(socketLock) { webSocket }
+        val socket = synchronized(socketLock) { webSocket } ?: return
         try {
-            socket?.send(
+            val sent = socket.send(
                 """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
             )
+            if (sent) {
+                lastRequestSentAtMs = now
+                if (firstChunkSentLogged.compareAndSet(false, true)) {
+                    val setupToChunkMs = if (setupCompletedAtMs > 0L) (now - setupCompletedAtMs).coerceAtLeast(0L) else -1L
+                    JarvisTerminalLog.recordOk(
+                        category = TerminalCategory.LLM,
+                        stage = "FIRST_CHUNK_SENT",
+                        component = "LiveVoiceController.sendAudioChunkToSocket",
+                        message = "First 20ms mic chunk sent (no batching): chunkBytes=${chunk.size} setupToFirstChunkMs=${setupToChunkMs}ms"
+                    )
+                }
+            }
         } catch (_: Exception) {
         }
     }
