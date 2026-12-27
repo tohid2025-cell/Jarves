@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v240VersionManifestMatchesBuildConfig() {
-        assertEquals(51, BuildConfig.VERSION_CODE)
-        assertEquals("2.40", BuildConfig.VERSION_NAME)
+    fun v241VersionManifestMatchesBuildConfig() {
+        assertEquals(52, BuildConfig.VERSION_CODE)
+        assertEquals("2.41", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(51, parsed!!.versionCode)
-        assertEquals("2.40", parsed.versionName)
+        assertEquals(52, parsed!!.versionCode)
+        assertEquals("2.41", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.40"))
-        assertTrue(parsed.changelogBn.contains("v2.40"))
+        assertTrue(parsed.changelogEn.contains("v2.41"))
+        assertTrue(parsed.changelogBn.contains("v2.41"))
     }
 
     @Test
@@ -2726,6 +2726,125 @@ class ExampleUnitTest {
             assertTrue(fullLog.contains("frames=[MediaPlaybackService.startTrack(MediaPlaybackService.kt:120)"))
             assertTrue(fullLog.contains(" | "))
         } finally {
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
+    }
+
+    @Test
+    fun v241BrokenFileFilterOnceOnlySkipAndAutoNextTest() {
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        com.example.music.LocalMusicFileFilter.clearLoggedSkipsForTests()
+        try {
+            // 1. 0-byte audio files are rejected with exact reason
+            assertEquals(
+                "skipped: 0 bytes",
+                com.example.music.LocalMusicFileFilter.skipReason("Jeene laga hoon.mp3", 0L)
+            )
+            // 2. Partial VidMate downloads & non-audio extensions are rejected
+            assertEquals(
+                "skipped: not audio extension",
+                com.example.music.LocalMusicFileFilter.skipReason("Jeene laga hoon.mp3.vm", 1024L)
+            )
+            assertEquals(
+                "skipped: not audio extension",
+                com.example.music.LocalMusicFileFilter.skipReason("Je Deshe.mp3.vm.au", 2048L)
+            )
+            assertEquals(
+                "skipped: not audio extension",
+                com.example.music.LocalMusicFileFilter.skipReason("cover.jpg", 4096L)
+            )
+            assertEquals(
+                "skipped: not audio extension",
+                com.example.music.LocalMusicFileFilter.skipReason("temp.tmp", 512L)
+            )
+            // 3. Supported audio extensions pass (case-insensitive, including unknown size -1L)
+            val validNames = listOf(
+                "Jeene laga hoon.mp3",
+                "Je Deshe.MP3",
+                "track.m4a",
+                "voice.aac",
+                "sample.wav",
+                "audio.ogg",
+                "lossless.flac"
+            )
+            validNames.forEach { name ->
+                org.junit.Assert.assertNull(
+                    "Expected $name to be allowed",
+                    com.example.music.LocalMusicFileFilter.skipReason(name, 1_500_000L)
+                )
+            }
+            org.junit.Assert.assertNull(
+                com.example.music.LocalMusicFileFilter.skipReason("unknown_size.mp3", -1L)
+            )
+
+            // 4. File size formatter
+            org.junit.Assert.assertNull(com.example.music.LocalMusicFileFilter.formatFileSize(0L))
+            org.junit.Assert.assertNull(com.example.music.LocalMusicFileFilter.formatFileSize(-1L))
+            assertEquals("512 B", com.example.music.LocalMusicFileFilter.formatFileSize(512L))
+            assertEquals("850 KB", com.example.music.LocalMusicFileFilter.formatFileSize(850L * 1024L))
+            assertEquals("4.2 MB", com.example.music.LocalMusicFileFilter.formatFileSize((4.2 * 1024.0 * 1024.0).toLong()))
+
+            // 5. Each skipped file logs MUSIC / WARN exactly once
+            assertTrue(
+                com.example.music.LocalMusicFileFilter.logSkippedOnce(
+                    "content://doc/1",
+                    "broken.mp3.vm",
+                    com.example.music.LocalMusicFileFilter.REASON_NOT_AUDIO_EXT
+                )
+            )
+            assertFalse(
+                com.example.music.LocalMusicFileFilter.logSkippedOnce(
+                    "content://doc/1",
+                    "broken.mp3.vm",
+                    com.example.music.LocalMusicFileFilter.REASON_NOT_AUDIO_EXT
+                )
+            )
+            assertTrue(
+                com.example.music.LocalMusicFileFilter.logSkippedOnce(
+                    "content://doc/2",
+                    "empty.mp3",
+                    com.example.music.LocalMusicFileFilter.REASON_ZERO_BYTES
+                )
+            )
+
+            // 6. Auto-next skips failed URIs and returns -1 when queue is exhausted
+            val uris = listOf("u0", "u1", "u2", "u3")
+            assertEquals(1, com.example.music.MediaPlaylistNavigator.findNextValidIndex(0, uris, setOf("u0")))
+            assertEquals(3, com.example.music.MediaPlaylistNavigator.findNextValidIndex(0, uris, setOf("u0", "u1", "u2")))
+            assertEquals(-1, com.example.music.MediaPlaylistNavigator.findNextValidIndex(3, uris, setOf("u3")))
+            assertEquals(-1, com.example.music.MediaPlaylistNavigator.findNextValidIndex(1, uris, setOf("u1", "u2", "u3")))
+            assertEquals(-1, com.example.music.MediaPlaylistNavigator.findNextValidIndex(0, emptyList(), emptySet()))
+
+            // 7. Skip reasons, auto-next, and queue finished appear in Copy Full Log (cap=500)
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_AUTO_NEXT,
+                component = "MediaPlaybackService",
+                message = "auto-next after failed track -> Je Deshe.mp3"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_QUEUE_FINISHED,
+                component = "MediaPlaybackService",
+                message = "queue finished"
+            )
+
+            val skipEvents = com.example.diagnostics.JarvisTerminalLog.events.value.filter {
+                it.category == com.example.diagnostics.TerminalCategory.MUSIC &&
+                    it.status == com.example.diagnostics.TerminalStatus.WARN &&
+                    it.stage == "SCAN_SKIP"
+            }
+            assertEquals(2, skipEvents.size)
+
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            assertTrue(fullLog.contains("cap=500"))
+            assertTrue(fullLog.contains("skipped: not audio extension (broken.mp3.vm)"))
+            assertTrue(fullLog.contains("skipped: 0 bytes (empty.mp3)"))
+            assertTrue(fullLog.contains("AUTO_NEXT"))
+            assertTrue(fullLog.contains("QUEUE_FINISHED"))
+            assertTrue(fullLog.contains("queue finished"))
+        } finally {
+            com.example.music.LocalMusicFileFilter.clearLoggedSkipsForTests()
             com.example.diagnostics.JarvisTerminalLog.clear()
         }
     }

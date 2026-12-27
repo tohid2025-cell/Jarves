@@ -991,7 +991,8 @@ class ExampleRobolectricTest {
             R.string.terminal_filter_crash,
             R.string.terminal_filter_debug,
             R.string.home_terminal_button_desc,
-            R.string.crash_notice_banner
+            R.string.crash_notice_banner,
+            R.string.music_file_unplayable_skipped
         )
         ids.forEach { resId ->
             org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())

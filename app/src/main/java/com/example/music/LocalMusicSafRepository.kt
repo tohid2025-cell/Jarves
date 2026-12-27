@@ -11,14 +11,79 @@ import java.util.Locale
 data class LocalAudioTrack(
     val uriString: String,
     val displayName: String,
-    val title: String
+    val title: String,
+    val sizeBytes: Long = -1L
 )
 
 data class MusicFolderScanResult(
     val tracks: List<LocalAudioTrack>,
     val errorMessage: String? = null,
-    val exceptionClass: String? = null
+    val exceptionClass: String? = null,
+    val skippedCount: Int = 0
 )
+
+/**
+ * Pure filter & once-only skip logger for SAF local music files.
+ * Rejects 0-byte files and partial downloads such as `.mp3.vm` or `.mp3.vm.au`
+ * even if the document provider labels them with an `audio/` MIME type.
+ */
+object LocalMusicFileFilter {
+    const val REASON_ZERO_BYTES = "skipped: 0 bytes"
+    const val REASON_NOT_AUDIO_EXT = "skipped: not audio extension"
+
+    val SUPPORTED_EXTENSIONS: Set<String> = setOf(
+        ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac"
+    )
+
+    private val loggedSkippedKeys: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
+
+    fun hasSupportedAudioExtension(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        return SUPPORTED_EXTENSIONS.any { lower.endsWith(it) }
+    }
+
+    /**
+     * Returns null when the file is eligible, or a skip reason string when it must be ignored.
+     * Size is checked first when known (`sizeBytes >= 0L`); negative values mean unknown size
+     * from the document provider cursor.
+     */
+    fun skipReason(fileName: String, sizeBytes: Long): String? {
+        if (sizeBytes == 0L) return REASON_ZERO_BYTES
+        if (!hasSupportedAudioExtension(fileName)) return REASON_NOT_AUDIO_EXT
+        return null
+    }
+
+    /**
+     * Logs a skipped file once per process under MUSIC / WARN with the exact reason and file name.
+     * Returns true if this call logged a new event, false if it was already logged on a prior scan.
+     */
+    fun logSkippedOnce(fileKey: String, fileName: String, reason: String): Boolean {
+        val dedupeKey = "${fileKey.trim().lowercase(Locale.ROOT)}|$reason"
+        if (!loggedSkippedKeys.add(dedupeKey)) return false
+        JarvisTerminalLog.recordWarn(
+            category = TerminalCategory.MUSIC,
+            stage = "SCAN_SKIP",
+            component = "LocalMusicSafRepository",
+            message = "$reason ($fileName)",
+            reason = reason
+        )
+        return true
+    }
+
+    fun formatFileSize(sizeBytes: Long): String? {
+        if (sizeBytes <= 0L) return null
+        return when {
+            sizeBytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
+            sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
+            else -> "$sizeBytes B"
+        }
+    }
+
+    internal fun clearLoggedSkipsForTests() {
+        loggedSkippedKeys.clear()
+    }
+}
 
 /**
  * Zero-copy local music repository backed by the Android SAF Folder Picker (OpenDocumentTree).
@@ -83,14 +148,18 @@ class LocalMusicSafRepository(private val context: Context) {
         }
 
         val found = mutableListOf<LocalAudioTrack>()
+        var skippedCount = 0
         return try {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            scanDirectory(treeUri, rootDocId, found, depth = 0)
+            skippedCount = scanDirectory(treeUri, rootDocId, found, depth = 0)
             val sorted = found.sortedBy { it.title.lowercase(Locale.ROOT) }
             currentTracks = sorted
             MediaPlaybackBus.setPlaylist(sorted)
-            JarvisTerminalLog.recordOk(TerminalCategory.MUSIC, "Scanned SAF music folder: ${sorted.size} track(s)")
-            MusicFolderScanResult(sorted)
+            JarvisTerminalLog.recordOk(
+                TerminalCategory.MUSIC,
+                "Scanned SAF music folder: ${sorted.size} track(s) (skipped=$skippedCount)"
+            )
+            MusicFolderScanResult(sorted, skippedCount = skippedCount)
         } catch (e: SecurityException) {
             val msg = "SecurityException: Folder read permission revoked. Please pick the Music folder again."
             JarvisTerminalLog.recordFailure(TerminalCategory.MUSIC, "Music folder scan failed", e, msg)
@@ -111,46 +180,71 @@ class LocalMusicSafRepository(private val context: Context) {
         parentDocId: String,
         out: MutableList<LocalAudioTrack>,
         depth: Int
-    ) {
-        if (depth > 2 || out.size >= 500) return
+    ): Int {
+        if (depth > 2 || out.size >= 500) return 0
+        var skipped = 0
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
         )
         context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
             val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
             val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
             while (cursor.moveToNext() && out.size < 500) {
                 val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
                 val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
                 val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    scanDirectory(treeUri, docId, out, depth + 1)
-                } else if (isSupportedAudio(name, mime)) {
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    val title = name.substringBeforeLast('.').replace('_', ' ').trim()
-                    out.add(
-                        LocalAudioTrack(
-                            uriString = docUri.toString(),
-                            displayName = name,
-                            title = title.ifBlank { name }
-                        )
-                    )
+                    skipped += scanDirectory(treeUri, docId, out, depth + 1)
+                    continue
                 }
+                var sizeBytes = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    runCatching { cursor.getLong(sizeIdx) }.getOrDefault(-1L)
+                } else {
+                    -1L
+                }
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                val initialSkip = LocalMusicFileFilter.skipReason(name, sizeBytes)
+                if (initialSkip != null) {
+                    LocalMusicFileFilter.logSkippedOnce(docUri.toString(), name, initialSkip)
+                    skipped++
+                    continue
+                }
+                // Fallback statSize check for SAF providers that omit COLUMN_SIZE
+                if (sizeBytes < 0L) {
+                    sizeBytes = runCatching {
+                        context.contentResolver.openFileDescriptor(docUri, "r")?.use { it.statSize } ?: -1L
+                    }.getOrDefault(-1L)
+                    if (sizeBytes == 0L) {
+                        LocalMusicFileFilter.logSkippedOnce(
+                            docUri.toString(),
+                            name,
+                            LocalMusicFileFilter.REASON_ZERO_BYTES
+                        )
+                        skipped++
+                        continue
+                    }
+                }
+                val title = name.substringBeforeLast('.').replace('_', ' ').trim()
+                out.add(
+                    LocalAudioTrack(
+                        uriString = docUri.toString(),
+                        displayName = name,
+                        title = title.ifBlank { name },
+                        sizeBytes = sizeBytes
+                    )
+                )
             }
         }
+        return skipped
     }
 
-    private fun isSupportedAudio(name: String, mime: String): Boolean {
-        if (mime.startsWith("audio/")) return true
-        val lower = name.lowercase(Locale.ROOT)
-        return lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
-            lower.endsWith(".aac") || lower.endsWith(".wav") ||
-            lower.endsWith(".ogg") || lower.endsWith(".flac")
-    }
+    fun isSupportedAudio(name: String): Boolean = LocalMusicFileFilter.hasSupportedAudioExtension(name)
 
     fun findBestMatch(query: String, tracks: List<LocalAudioTrack> = currentTracks): LocalAudioTrack? {
         val normQuery = query.trim().lowercase(Locale.ROOT)

@@ -331,6 +331,12 @@ fun SettingsMusicPage(
                     )
                 }
                 if (!uiState.localMusicError.isNullOrBlank()) {
+                    val skippedNotice = stringResource(R.string.music_file_unplayable_skipped)
+                    val displayError = if (uiState.localMusicError == skippedNotice) {
+                        skippedNotice
+                    } else {
+                        stringResource(R.string.music_local_error_prefix, uiState.localMusicError)
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = RoseAlert.copy(alpha = 0.14f),
@@ -340,7 +346,7 @@ fun SettingsMusicPage(
                             .testTag("music_local_error_banner")
                     ) {
                         Text(
-                            text = stringResource(R.string.music_local_error_prefix, uiState.localMusicError),
+                            text = displayError,
                             style = MaterialTheme.typography.bodySmall,
                             color = RoseAlert,
                             modifier = Modifier.padding(10.dp)
@@ -519,8 +525,18 @@ fun SettingsMusicPage(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = if (isActiveTrack) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        com.example.music.LocalMusicFileFilter.formatFileSize(track.sizeBytes)?.let { sizeText ->
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = sizeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

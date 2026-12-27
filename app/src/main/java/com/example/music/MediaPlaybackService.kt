@@ -60,6 +60,26 @@ object MediaPlaylistNavigator {
         if (size <= 0) return -1
         return if (currentIndex in 0 until size) (currentIndex - 1 + size) % size else size - 1
     }
+
+    /**
+     * Finds the next track strictly after [currentIndex] whose URI is not in [failedUris].
+     * Returns -1 when the end of the queue is reached or no valid track remains.
+     */
+    fun findNextValidIndex(
+        currentIndex: Int,
+        playlistUris: List<String>,
+        failedUris: Set<String>
+    ): Int {
+        if (playlistUris.isEmpty()) return -1
+        val start = if (currentIndex >= 0) currentIndex + 1 else 0
+        for (i in start until playlistUris.size) {
+            val uri = playlistUris[i]
+            if (uri.isNotBlank() && uri !in failedUris) {
+                return i
+            }
+        }
+        return -1
+    }
 }
 
 /**
@@ -251,8 +271,9 @@ object MediaPlaybackBus {
                 component = "MediaPlaybackBus",
                 message = "SKIP_${direction.uppercase()} title=${targetTrack.title} uri=${targetTrack.uriString.take(160)}"
             )
+            svc.clearFailedTrackHistory()
             svc.promoteForegroundOrLog(title = targetTrack.title, isPlaying = true)
-            svc.handlePlayTrack(targetTrack)
+            svc.handlePlayTrack(targetTrack, isAutoAdvance = false)
         } else {
             playTrack(context, targetTrack)
         }
@@ -337,6 +358,8 @@ object MediaPlaybackBus {
     const val STAGE_FGS_START = "FGS_START"
     const val STAGE_PREPARE = "PREPARE"
     const val STAGE_PLAY_START = "PLAY_START"
+    const val STAGE_AUTO_NEXT = "AUTO_NEXT"
+    const val STAGE_QUEUE_FINISHED = "QUEUE_FINISHED"
 }
 
 /**
@@ -356,6 +379,13 @@ class MediaPlaybackService : Service() {
     private var hasAudioFocus = false
     private var pausedByTransientFocusLoss = false
     private var isForegroundStarted = false
+    private val failedUrisInSession = mutableSetOf<String>()
+    private var attemptToken = 0L
+    private var lastHandledFailureToken = -1L
+
+    internal fun clearFailedTrackHistory() {
+        failedUrisInSession.clear()
+    }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -443,11 +473,13 @@ class MediaPlaybackService : Service() {
                             title = title.ifBlank { getString(R.string.music_notif_idle_title) },
                             isPlaying = false
                         )
-                        reportError(
+                        reportPrepareFailureAndAdvance(
+                            trackUri = "",
                             trackTitle = title.ifBlank { "unknown" },
                             throwable = IllegalArgumentException("Empty track URI"),
-                            reason = "Cannot play track because its URI is empty",
-                            stage = MediaPlaybackBus.STAGE_PREPARE
+                            reason = "step=empty_uri Cannot play track because its URI is empty",
+                            stepName = "empty_uri",
+                            token = ++attemptToken
                         )
                     } else {
                         val track = LocalAudioTrack(
@@ -455,9 +487,11 @@ class MediaPlaybackService : Service() {
                             displayName = displayName.ifBlank { title.ifBlank { "track" } },
                             title = title.ifBlank { displayName.ifBlank { "Track" } }
                         )
+                        // Manual play starts a fresh failure-skip set.
+                        clearFailedTrackHistory()
                         // Activate single MediaSession and promote to foreground immediately (within 5s window).
                         promoteForegroundOrLog(title = track.title, isPlaying = true, sessionState = PlaybackState.STATE_BUFFERING)
-                        handlePlayTrack(track)
+                        handlePlayTrack(track, isAutoAdvance = false)
                     }
                 } catch (t: Throwable) {
                     JarvisTerminalLog.recordFailure(
@@ -633,12 +667,13 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    internal fun handlePlayTrack(track: LocalAudioTrack) {
+    internal fun handlePlayTrack(track: LocalAudioTrack, isAutoAdvance: Boolean = false) {
+        val currentToken = ++attemptToken
         JarvisTerminalLog.recordDebug(
             component = "MediaPlaybackService",
             function = "handlePlayTrack",
             stage = MediaPlaybackBus.STAGE_PREPARE,
-            message = "enter title=${track.title}"
+            message = "enter title=${track.title} autoAdvance=$isAutoAdvance token=$currentToken"
         )
         try {
             releasePlayer()
@@ -663,7 +698,7 @@ class MediaPlaybackService : Service() {
                 isPreparing = true,
                 currentTrackUri = track.uriString,
                 currentTrackTitle = track.title,
-                lastError = null,
+                lastError = if (isAutoAdvance) it.lastError else null,
                 currentIndex = if (idx >= 0) idx else it.currentIndex
             )
         }
@@ -678,7 +713,14 @@ class MediaPlaybackService : Service() {
         val parsedUri = try {
             Uri.parse(track.uriString)
         } catch (e: Exception) {
-            reportError(track.title, e, "PLAY: parse SAF URI failed - Invalid file URI syntax", stage = MediaPlaybackBus.STAGE_PREPARE)
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "PLAY: parse SAF URI failed - Invalid file URI syntax",
+                stepName = "parse_uri",
+                token = currentToken
+            )
             return
         }
 
@@ -707,50 +749,73 @@ class MediaPlaybackService : Service() {
         val pfd = try {
             contentResolver.openFileDescriptor(parsedUri, "r")
         } catch (e: SecurityException) {
-            reportError(
-                track.title,
-                e,
-                "errorCode=SECURITY_EXCEPTION Folder permission lost or denied (${e.message ?: "no detail"}). Please re-pick your Music folder in Settings.",
-                stage = MediaPlaybackBus.STAGE_PREPARE,
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "errorCode=SECURITY_EXCEPTION Folder permission lost or denied (${e.message ?: "no detail"}). Please re-pick your Music folder in Settings.",
+                stepName = "open_fd_security",
+                token = currentToken,
                 errorCode = -1001
             )
             return
         } catch (e: FileNotFoundException) {
-            reportError(
-                track.title,
-                e,
-                "errorCode=FILE_NOT_FOUND Audio file not found (moved or deleted): ${track.displayName}",
-                stage = MediaPlaybackBus.STAGE_PREPARE,
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "errorCode=FILE_NOT_FOUND Audio file not found (moved or deleted): ${track.displayName}",
+                stepName = "open_fd_not_found",
+                token = currentToken,
                 errorCode = -1002
             )
             return
         } catch (e: IllegalArgumentException) {
-            reportError(
-                track.title,
-                e,
-                "errorCode=INVALID_URI Invalid SAF document URI: ${e.message ?: track.displayName}",
-                stage = MediaPlaybackBus.STAGE_PREPARE,
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "errorCode=INVALID_URI Invalid SAF document URI: ${e.message ?: track.displayName}",
+                stepName = "open_fd_invalid_uri",
+                token = currentToken,
                 errorCode = -1003
             )
             return
         } catch (e: Exception) {
-            reportError(
-                track.title,
-                e,
-                "errorCode=OPEN_FD_ERROR Could not open audio file descriptor: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
-                stage = MediaPlaybackBus.STAGE_PREPARE,
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "errorCode=OPEN_FD_ERROR Could not open audio file descriptor: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
+                stepName = "open_fd",
+                token = currentToken,
                 errorCode = -1004
             )
             return
         }
 
         if (pfd == null) {
-            reportError(
-                track.title,
-                IOException("openFileDescriptor returned null"),
-                "errorCode=NULL_PFD System returned null ParcelFileDescriptor for ${track.displayName}",
-                stage = MediaPlaybackBus.STAGE_PREPARE,
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = IOException("openFileDescriptor returned null"),
+                reason = "errorCode=NULL_PFD System returned null ParcelFileDescriptor for ${track.displayName}",
+                stepName = "open_fd_null",
+                token = currentToken,
                 errorCode = -1005
+            )
+            return
+        }
+        if (runCatching { pfd.statSize }.getOrDefault(-1L) == 0L) {
+            runCatching { pfd.close() }
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = IOException("0-byte audio file"),
+                reason = "skipped: 0 bytes (${track.displayName})",
+                stepName = "zero_bytes_check",
+                token = currentToken,
+                errorCode = -1006
             )
             return
         }
@@ -778,7 +843,7 @@ class MediaPlaybackService : Service() {
                 // Keep ParcelFileDescriptor alive until prepared/error/release (fixes API 29 SAF IO races).
                 setDataSource(pfd.fileDescriptor)
                 setOnPreparedListener { preparedPlayer ->
-                    if (mediaPlayer !== preparedPlayer) return@setOnPreparedListener
+                    if (mediaPlayer !== preparedPlayer || attemptToken != currentToken) return@setOnPreparedListener
                     releaseActivePfd()
                     JarvisTerminalLog.recordOk(
                         category = TerminalCategory.MUSIC,
@@ -824,7 +889,7 @@ class MediaPlaybackService : Service() {
                     }
                 }
                 setOnCompletionListener { completedPlayer ->
-                    if (mediaPlayer !== completedPlayer) return@setOnCompletionListener
+                    if (mediaPlayer !== completedPlayer || attemptToken != currentToken) return@setOnCompletionListener
                     JarvisTerminalLog.recordOk(
                         category = TerminalCategory.MUSIC,
                         component = "MediaPlaybackService",
@@ -842,14 +907,16 @@ class MediaPlaybackService : Service() {
                     }
                 }
                 setOnErrorListener { erroredPlayer, what, extra ->
-                    if (mediaPlayer !== erroredPlayer) return@setOnErrorListener true
+                    if (mediaPlayer !== erroredPlayer || attemptToken != currentToken) return@setOnErrorListener true
                     val reason = describeMediaPlayerError(what, extra)
                     releasePlayer()
-                    reportError(
-                        track.title,
-                        IllegalStateException("MediaPlayer($what/$extra)"),
-                        reason,
-                        stage = MediaPlaybackBus.STAGE_PREPARE,
+                    reportPrepareFailureAndAdvance(
+                        trackUri = track.uriString,
+                        trackTitle = track.title,
+                        throwable = IllegalStateException("MediaPlayer($what/$extra)"),
+                        reason = reason,
+                        stepName = "media_player_error",
+                        token = currentToken,
                         errorCode = extra
                     )
                     true
@@ -871,11 +938,13 @@ class MediaPlaybackService : Service() {
             )
         } catch (e: Exception) {
             releasePlayer()
-            reportError(
-                track.title,
-                e,
-                "PLAY: Failed to prepare audio file: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
-                stage = MediaPlaybackBus.STAGE_PREPARE
+            reportPrepareFailureAndAdvance(
+                trackUri = track.uriString,
+                trackTitle = track.title,
+                throwable = e,
+                reason = "PLAY: Failed to prepare audio file: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
+                stepName = "set_data_source_or_prepare",
+                token = currentToken
             )
         }
     }
@@ -965,6 +1034,7 @@ class MediaPlaybackService : Service() {
 
     internal fun handleStop() {
         pausedByTransientFocusLoss = false
+        clearFailedTrackHistory()
         releasePlayer()
         abandonAudioFocus()
         MediaPlaybackBus.updateState {
@@ -985,6 +1055,90 @@ class MediaPlaybackService : Service() {
             message = "Local music stopped"
         )
         stopForegroundAndSelf()
+    }
+
+    private fun reportPrepareFailureAndAdvance(
+        trackUri: String,
+        trackTitle: String,
+        throwable: Throwable,
+        reason: String,
+        stepName: String,
+        token: Long,
+        errorCode: Int? = null
+    ) {
+        // Ensure auto-next is called at most once per failed prepare attempt.
+        if (lastHandledFailureToken == token) return
+        lastHandledFailureToken = token
+
+        if (trackUri.isNotBlank()) {
+            failedUrisInSession.add(trackUri)
+        }
+        val skippedUiMessage = getString(R.string.music_file_unplayable_skipped)
+        MediaPlaybackBus.updateState {
+            it.copy(
+                isPlaying = false,
+                isPaused = false,
+                isPreparing = false,
+                lastError = skippedUiMessage
+            )
+        }
+        JarvisTerminalLog.recordFailure(
+            category = TerminalCategory.MUSIC,
+            stage = MediaPlaybackBus.STAGE_PREPARE,
+            component = "MediaPlaybackService",
+            message = "PREPARE failed step=$stepName ($trackTitle): ${throwable.javaClass.simpleName} ${throwable.message.orEmpty()}".trim(),
+            throwable = throwable,
+            reason = reason,
+            httpStatusOrCloseCode = errorCode
+        )
+
+        val curState = MediaPlaybackBus.state.value
+        val playlist = curState.playlist
+        val nextValidIdx = MediaPlaylistNavigator.findNextValidIndex(
+            currentIndex = curState.currentIndex,
+            playlistUris = playlist.map { it.uriString },
+            failedUris = failedUrisInSession
+        )
+        if (nextValidIdx in playlist.indices) {
+            val nextTrack = playlist[nextValidIdx]
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_AUTO_NEXT,
+                component = "MediaPlaybackService",
+                message = "AUTO_NEXT skipping failed track ($trackTitle) -> ${nextTrack.title} (idx=$nextValidIdx)"
+            )
+            MediaPlaybackBus.updateState { it.copy(currentIndex = nextValidIdx) }
+            promoteForegroundOrLog(
+                title = nextTrack.title,
+                isPlaying = true,
+                sessionState = PlaybackState.STATE_BUFFERING
+            )
+            handlePlayTrack(nextTrack, isAutoAdvance = true)
+        } else {
+            pausedByTransientFocusLoss = false
+            releasePlayer()
+            abandonAudioFocus()
+            MediaPlaybackBus.updateState {
+                it.copy(
+                    isPlaying = false,
+                    isPaused = false,
+                    isPreparing = false,
+                    currentTrackUri = null,
+                    currentTrackTitle = null,
+                    currentIndex = -1,
+                    lastError = skippedUiMessage
+                )
+            }
+            updateMediaSessionState(title = null, isPlaying = false, isPaused = false, keepActive = false)
+            releaseMediaSession(reason = "queue_finished")
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_QUEUE_FINISHED,
+                component = "MediaPlaybackService",
+                message = "queue finished"
+            )
+            stopForegroundAndSelf()
+        }
     }
 
     private fun reportError(

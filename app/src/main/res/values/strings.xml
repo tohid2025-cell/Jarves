@@ -906,6 +906,9 @@
     <string name="terminal_filter_debug">Debug</string>
     <string name="home_terminal_button_desc">Open Terminal live log</string>
     <string name="crash_notice_banner">A crash was recorded last time, open Terminal to copy it.</string>
+
+    <!-- v2.41 Broken Local Download Filtering & Auto-Next -->
+    <string name="music_file_unplayable_skipped">This file cannot be played, skipped</string>
 </resources>
 
 

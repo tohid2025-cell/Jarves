@@ -519,8 +519,14 @@ fun MemoryScreen(
                                 color = CyanPulse
                             )
                             if (!uiState.localMusicError.isNullOrBlank()) {
+                                val skippedNotice = stringResource(R.string.music_file_unplayable_skipped)
+                                val displayError = if (uiState.localMusicError == skippedNotice) {
+                                    skippedNotice
+                                } else {
+                                    stringResource(R.string.music_local_error_prefix, uiState.localMusicError)
+                                }
                                 Text(
-                                    text = stringResource(R.string.music_local_error_prefix, uiState.localMusicError),
+                                    text = displayError,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = RoseAlert
                                 )
@@ -661,8 +667,18 @@ fun MemoryScreen(
                                             fontWeight = if (isActiveTrack) FontWeight.SemiBold else FontWeight.Normal,
                                             color = TextPrimary,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        com.example.music.LocalMusicFileFilter.formatFileSize(track.sizeBytes)?.let { sizeText ->
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = sizeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }

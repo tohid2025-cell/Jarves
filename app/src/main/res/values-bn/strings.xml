@@ -906,6 +906,9 @@
     <string name="terminal_filter_debug">ডিবাগ</string>
     <string name="home_terminal_button_desc">টার্মিনাল লাইভ লগ খুলুন</string>
     <string name="crash_notice_banner">আগেরবার একটি ক্র্যাশ রেকর্ড হয়েছে, কপি করতে টার্মিনাল খুলুন।</string>
+
+    <!-- v2.41 Broken Local Download Filtering & Auto-Next -->
+    <string name="music_file_unplayable_skipped">এই ফাইলটি চালানো যায়নি, বাদ দেওয়া হয়েছে</string>
 </resources>
 
 
