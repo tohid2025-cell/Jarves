@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import com.example.ui.theme.JarvisIcons
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -70,6 +72,7 @@ fun GuideScreen(
     uiState: JarvisUiState,
     onOpenSettings: () -> Unit,
     onOpenTalk: () -> Unit,
+    onBack: () -> Unit = onOpenTalk,
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
@@ -110,11 +113,27 @@ fun GuideScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Text(
-                text = strings.guideTitle,
-                style = MaterialTheme.typography.headlineMedium,
-                color = TextPrimary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("guide_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = androidx.compose.ui.res.stringResource(R.string.memory_hub_back_home),
+                        tint = TextPrimary
+                    )
+                }
+                Text(
+                    text = strings.guideTitle,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = strings.guideSubtitle,

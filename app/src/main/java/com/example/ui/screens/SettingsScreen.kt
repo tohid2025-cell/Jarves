@@ -236,6 +236,10 @@ fun SettingsScreen(
     onAddMusicSavedUrl: (String, String) -> Boolean = { _, _ -> false },
     onRemoveMusicSavedUrl: (String) -> Unit = {},
     onOpenMusicSavedUrl: (com.example.music.MusicWebLink) -> Unit = {},
+    onSelectAppIcon: (com.example.model.AppIconChoice) -> Unit = {},
+    onUpdateMayaBubbleSize: (Float) -> Unit = {},
+    onOpenMemoryHub: () -> Unit = {},
+    onBack: () -> Unit = {},
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -405,18 +409,280 @@ fun SettingsScreen(
                 ) {
                     item {
                         Column {
-                            Text(
-                                text = strings.settingsTitle,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = TextPrimary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("settings_hub_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.settings_back_to_home),
+                                        tint = TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = strings.settingsTitle,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = androidx.compose.ui.res.stringResource(com.example.R.string.settings_hub_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                modifier = Modifier.padding(start = 12.dp)
                             )
                             Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    // v2.37 Quick Controls: Language, App Icon, Maya Bubble Size, and Memory Hub
+                    item(key = "settings_quick_appearance_card") {
+                        SettingsSectionCard(
+                            title = androidx.compose.ui.res.stringResource(
+                                com.example.R.string.settings_quick_appearance_title
+                            )
+                        ) {
+                            // 1. Language switch (moved from Home top-right)
+                            Text(
+                                text = strings.languageSection,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CyanPulse
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_quick_lang_switch"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppLanguage.entries.forEach { lang ->
+                                    val selected = lang == uiState.language
+                                    val shortLabel = if (lang == AppLanguage.BENGALI) {
+                                        strings.langSwitchBn
+                                    } else {
+                                        strings.langSwitchEn
+                                    }
+                                    Surface(
+                                        onClick = { onSelectLanguage(lang) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) CyanPulse.copy(alpha = 0.20f) else SurfaceElevated,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) CyanPulse else BorderSubtle
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_quick_lang_${lang.code}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "$shortLabel • ${lang.displayName}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (selected) CyanPulse else TextPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            // 2. App Icon Choice (4 styles reflected immediately on Home header)
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(
+                                    com.example.R.string.app_icon_section_title
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CyanPulse
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_app_icon_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val iconMeta = listOf(
+                                    com.example.model.AppIconChoice.CLASSIC to com.example.R.string.app_icon_classic,
+                                    com.example.model.AppIconChoice.HOLOGRAM to com.example.R.string.app_icon_hologram,
+                                    com.example.model.AppIconChoice.ORBIT to com.example.R.string.app_icon_orbit,
+                                    com.example.model.AppIconChoice.MINIMAL to com.example.R.string.app_icon_minimal
+                                )
+                                iconMeta.forEach { (choice, labelRes) ->
+                                    val selected = uiState.appIconChoice == choice
+                                    Surface(
+                                        onClick = { onSelectAppIcon(choice) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) CyanPulse.copy(alpha = 0.16f) else SurfaceElevated,
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) CyanPulse else BorderSubtle
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("app_icon_choice_${choice.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            com.example.ui.components.JarvisAppIconBadge(
+                                                choice = choice,
+                                                contentDescription = androidx.compose.ui.res.stringResource(labelRes),
+                                                size = 36.dp
+                                            )
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(labelRes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) CyanPulse else TextPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            // 3. Maya Avatar Bubble Size (2 quick presets + slider)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        com.example.R.string.maya_bubble_size_title
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = CyanPulse
+                                )
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        com.example.R.string.maya_bubble_size_value_fmt,
+                                        uiState.mayaBubbleSizeDp.roundToInt()
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("maya_bubble_size_value")
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    com.example.model.MayaBubbleDefaults.SMALL_SIZE_DP to com.example.R.string.maya_bubble_size_small,
+                                    com.example.model.MayaBubbleDefaults.LARGE_SIZE_DP to com.example.R.string.maya_bubble_size_large
+                                ).forEach { (presetDp, labelRes) ->
+                                    val isNear = kotlin.math.abs(uiState.mayaBubbleSizeDp - presetDp) <= 8f
+                                    OutlinedButton(
+                                        onClick = { onUpdateMayaBubbleSize(presetDp) },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isNear) CyanPulse else BorderSubtle
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("maya_bubble_preset_${presetDp.roundToInt()}")
+                                    ) {
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(labelRes),
+                                            color = if (isNear) CyanPulse else TextPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            Slider(
+                                value = uiState.mayaBubbleSizeDp.coerceIn(
+                                    com.example.model.MayaBubbleDefaults.MIN_SIZE_DP,
+                                    com.example.model.MayaBubbleDefaults.MAX_SIZE_DP
+                                ),
+                                onValueChange = onUpdateMayaBubbleSize,
+                                valueRange = com.example.model.MayaBubbleDefaults.MIN_SIZE_DP..com.example.model.MayaBubbleDefaults.MAX_SIZE_DP,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = CyanPulse,
+                                    activeTrackColor = CyanPulse,
+                                    inactiveTrackColor = BorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("maya_bubble_size_slider")
+                            )
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(
+                                    com.example.R.string.maya_bubble_drag_hint
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            // 4. Memory Hub option (moved from old Home top bar)
+                            Surface(
+                                onClick = onOpenMemoryHub,
+                                shape = RoundedCornerShape(14.dp),
+                                color = SurfaceElevated,
+                                border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_memory_hub_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = JarvisIcons.Psychology,
+                                        contentDescription = null,
+                                        tint = CyanPulse,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(
+                                                com.example.R.string.settings_open_memory_hub
+                                            ),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = androidx.compose.ui.res.stringResource(
+                                                com.example.R.string.settings_open_memory_hub_desc
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = CyanPulse.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "${uiState.memoryNotes.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyanPulse,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     items(SettingsCategory.entries, key = { it.name }) { category ->

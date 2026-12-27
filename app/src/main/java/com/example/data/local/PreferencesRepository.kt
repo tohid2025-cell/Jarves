@@ -78,7 +78,9 @@ data class JarvisPreferencesSnapshot(
     val musicFolderUri: String = "",
     val musicSavedUrlsJson: String = "",
     val musicPauseSeconds: Int = com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
-    val musicMuteMicDuringAds: Boolean = false
+    val musicMuteMicDuringAds: Boolean = false,
+    val appIconChoice: com.example.model.AppIconChoice = com.example.model.AppIconChoice.CLASSIC,
+    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -148,6 +150,8 @@ class PreferencesRepository(private val context: Context) {
     private val musicSavedUrlsJsonKey = stringPreferencesKey("music_saved_urls_json")
     private val musicPauseSecondsKey = intPreferencesKey("music_pause_seconds")
     private val musicMuteMicDuringAdsKey = booleanPreferencesKey("music_mute_mic_during_ads")
+    private val appIconChoiceKey = stringPreferencesKey("app_icon_choice")
+    private val mayaBubbleSizeDpKey = floatPreferencesKey("maya_bubble_size_dp")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -280,7 +284,11 @@ class PreferencesRepository(private val context: Context) {
                 musicPauseSeconds = com.example.music.MusicUrlPolicy.sanitizePauseSeconds(
                     prefs[musicPauseSecondsKey] ?: com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS
                 ),
-                musicMuteMicDuringAds = prefs[musicMuteMicDuringAdsKey] ?: false
+                musicMuteMicDuringAds = prefs[musicMuteMicDuringAdsKey] ?: false,
+                appIconChoice = com.example.model.AppIconChoice.fromId(prefs[appIconChoiceKey]),
+                mayaBubbleSizeDp = com.example.model.MayaBubbleDefaults.sanitizeSizeDp(
+                    prefs[mayaBubbleSizeDpKey] ?: com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
+                )
             )
         }
 
@@ -589,5 +597,15 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMusicMuteMicDuringAds(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[musicMuteMicDuringAdsKey] = enabled }
+    }
+
+    suspend fun setAppIconChoice(choice: com.example.model.AppIconChoice) {
+        context.jarvisPrefsDataStore.edit { it[appIconChoiceKey] = choice.id }
+    }
+
+    suspend fun setMayaBubbleSizeDp(sizeDp: Float) {
+        context.jarvisPrefsDataStore.edit {
+            it[mayaBubbleSizeDpKey] = com.example.model.MayaBubbleDefaults.sanitizeSizeDp(sizeDp)
+        }
     }
 }

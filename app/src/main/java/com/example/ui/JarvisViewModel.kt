@@ -238,7 +238,9 @@ data class JarvisUiState(
     val isAdDetectedInWeb: Boolean = false,
     val isMicMutedForAd: Boolean = false,
     val miniWebControlReady: Boolean = false,
-    val miniWebResetReason: com.example.music.MusicControlResetReason? = null
+    val miniWebResetReason: com.example.music.MusicControlResetReason? = null,
+    val appIconChoice: com.example.model.AppIconChoice = com.example.model.AppIconChoice.CLASSIC,
+    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -548,6 +550,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             bargeInEnabled = prefs.bargeInEnabled,
             floatingOrbEnabled = prefs.floatingOrbEnabled,
             floatingOrbSizeDp = prefs.floatingOrbSizeDp,
+            appIconChoice = prefs.appIconChoice,
+            mayaBubbleSizeDp = prefs.mayaBubbleSizeDp,
             floatingOrbXFraction = prefs.floatingOrbXFraction,
             floatingOrbYOffsetDp = prefs.floatingOrbYOffsetDp,
             lastEnrolledVersionCode = prefs.lastEnrolledVersionCode,
@@ -3672,6 +3676,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         FloatingOrbBus.updateState { it.copy(sizeDp = clamped) }
         viewModelScope.launch {
             prefsRepo.setFloatingOrbSizeDp(clamped)
+        }
+    }
+
+    fun setAppIconChoice(choice: com.example.model.AppIconChoice) {
+        viewModelScope.launch {
+            prefsRepo.setAppIconChoice(choice)
+        }
+    }
+
+    fun setMayaBubbleSizeDp(sizeDp: Float) {
+        val clamped = com.example.model.MayaBubbleDefaults.sanitizeSizeDp(sizeDp)
+        viewModelScope.launch {
+            prefsRepo.setMayaBubbleSizeDp(clamped)
         }
     }
 

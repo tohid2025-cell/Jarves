@@ -1,6 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +29,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import com.example.ui.theme.JarvisIcons
+import com.example.vision.ScreenFrameBus
+import com.example.vision.encodeImageUriToJpegBase64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,10 +109,25 @@ fun MemoryScreen(
     onClearChatHistory: () -> Unit,
     onOpenPersonalList: (PersonalMemoryListType) -> Unit = {},
     onDeleteRecurringRequest: (String) -> Unit = {},
+    onBack: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenEnrollment: () -> Unit = {},
+    onOpenResourceManager: () -> Unit = {},
+    onOpenPhoneControl: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
+    onToggleCamera: (Boolean) -> Unit = {},
+    onCameraPermissionDenied: () -> Unit = {},
+    onScreenShareStarted: () -> Unit = {},
+    onSendPhotoBase64: (String) -> Unit = {},
+    onOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val strings = AppStrings.forLanguage(uiState.language)
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Notes, 1 = Chat History
+    var showTerminal by rememberSaveable { mutableStateOf(true) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     var editingNote by remember { mutableStateOf<MemoryNoteEntity?>(null) }
@@ -97,6 +136,40 @@ fun MemoryScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var noteDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onToggleCamera(true) else onCameraPermissionDenied()
+    }
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            ScreenFrameBus.startSharing(context, result.resultCode, result.data!!)
+            onScreenShareStarted()
+        }
+    }
+    val notificationThenScreenLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val b64 = withContext(Dispatchers.IO) {
+                    encodeImageUriToJpegBase64(context, uri)
+                }
+                if (b64 != null) {
+                    onSendPhotoBase64(b64)
+                }
+            }
+        }
+    }
 
     val visibleNotes = remember(uiState.memoryNotes, uiState.activePersona, uiState.sharedMemoryEnabled) {
         uiState.memoryNotes.filter {
@@ -141,74 +214,223 @@ fun MemoryScreen(
             .background(BgObsidian),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
+        LazyColumn(
+            contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 700.dp)
                 .padding(horizontal = 16.dp)
+                .testTag("memory_hub_list")
         ) {
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.memoryPageTitle,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = EmeraldOk.copy(alpha = 0.16f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
-                    modifier = Modifier.testTag("memory_json_count_badge")
+            item(key = "hub_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = AppStrings.get(
-                            uiState.language,
-                            R.string.str_memory_file_count_badge,
-                            uiState.memoryJsonCount
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldOk,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("memory_hub_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.memory_hub_back_home),
+                                tint = TextPrimary
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.memory_hub_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = EmeraldOk.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("memory_json_count_badge")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                R.string.str_memory_file_count_badge,
+                                uiState.memoryJsonCount
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldOk,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
+
             if (!uiState.sharedMemoryEnabled) {
-                Spacer(Modifier.height(6.dp))
-                val scopeLabelRes = if (uiState.activePersona == com.example.model.AssistantPersona.MAYA) {
-                    R.string.str_memory_scope_maya_badge
-                } else {
-                    R.string.str_memory_scope_jarvis_badge
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = AmberWarn.copy(alpha = 0.16f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
-                    modifier = Modifier.testTag("memory_scope_badge")
-                ) {
-                    Text(
-                        text = "${AppStrings.get(uiState.language, R.string.str_memory_share_title)}: ${AppStrings.get(uiState.language, scopeLabelRes)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AmberWarn,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                item(key = "scope_badge") {
+                    val scopeLabelRes = if (uiState.activePersona == com.example.model.AssistantPersona.MAYA) {
+                        R.string.str_memory_scope_maya_badge
+                    } else {
+                        R.string.str_memory_scope_jarvis_badge
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = AmberWarn.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("memory_scope_badge")
+                    ) {
+                        Text(
+                            text = "${AppStrings.get(uiState.language, R.string.str_memory_share_title)}: ${AppStrings.get(uiState.language, scopeLabelRes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
 
-            // Live activity & error log Terminal (first section inside Memory page)
-            TerminalPanel(
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Unified Menu & Tools list (all old menu bar & bottom tab features in one place)
+            item(key = "hub_quick_menu") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceCard,
+                    border = BorderStroke(1.dp, JarvisGlass.BorderLight),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.memory_hub_quick_menu),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CyanPulse,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.Psychology,
+                            label = stringResource(R.string.memory_hub_memory_item),
+                            badge = "${visibleNotes.size}",
+                            testTag = "hub_item_memory",
+                            onClick = { selectedSubTab = 0 }
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.HelpOutline,
+                            label = stringResource(R.string.memory_hub_guide_item),
+                            testTag = "hub_item_guide",
+                            onClick = onOpenGuide
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.Keyboard,
+                            label = stringResource(R.string.memory_hub_terminal_item),
+                            badge = stringResource(
+                                if (showTerminal) R.string.memory_hub_terminal_hide
+                                else R.string.memory_hub_terminal_show
+                            ),
+                            testTag = "hub_item_terminal",
+                            onClick = { showTerminal = !showTerminal }
+                        )
+                        MemoryHubMenuRow(
+                            icon = if (uiState.isCameraLiveActive) JarvisIcons.VideocamOff else JarvisIcons.Videocam,
+                            label = stringResource(R.string.memory_hub_camera_item),
+                            testTag = "hub_item_camera",
+                            onClick = {
+                                if (uiState.isCameraLiveActive) {
+                                    onToggleCamera(false)
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) onToggleCamera(true)
+                                    else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                        )
+                        MemoryHubMenuRow(
+                            icon = if (uiState.isScreenSharing) JarvisIcons.StopScreenShare else JarvisIcons.ScreenShare,
+                            label = stringResource(R.string.memory_hub_screen_item),
+                            testTag = "hub_item_screen",
+                            onClick = {
+                                if (uiState.isScreenSharing) {
+                                    ScreenFrameBus.stopSharing(context)
+                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationThenScreenLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                                        as MediaProjectionManager
+                                    screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                                }
+                            }
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.AddPhotoAlternate,
+                            label = stringResource(R.string.memory_hub_photo_item),
+                            testTag = "hub_item_photo",
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.Forum,
+                            label = stringResource(R.string.memory_hub_keyboard_item),
+                            testTag = "hub_item_keyboard",
+                            onClick = onOpenTextInput
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.Mic,
+                            label = stringResource(R.string.memory_hub_enrollment_item),
+                            testTag = "hub_item_enrollment",
+                            onClick = onOpenEnrollment
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.CloudDownload,
+                            label = stringResource(R.string.memory_hub_resources_item),
+                            testTag = "hub_item_resources",
+                            onClick = onOpenResourceManager
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.Sync,
+                            label = stringResource(R.string.memory_hub_phone_ctrl_item),
+                            testTag = "hub_item_phone_control",
+                            onClick = onOpenPhoneControl
+                        )
+                        MemoryHubMenuRow(
+                            icon = JarvisIcons.AutoAwesome,
+                            label = stringResource(R.string.memory_hub_diagnostics_item),
+                            testTag = "hub_item_diagnostics",
+                            onClick = onOpenDiagnostics
+                        )
+                        MemoryHubMenuRow(
+                            icon = Icons.Filled.Settings,
+                            label = stringResource(R.string.memory_hub_settings_item),
+                            testTag = "hub_item_settings",
+                            onClick = onOpenSettings
+                        )
+                    }
+                }
+            }
 
-            Spacer(Modifier.height(10.dp))
+            if (showTerminal) {
+                item(key = "hub_terminal") {
+                    TerminalPanel(modifier = Modifier.fillMaxWidth())
+                }
+            }
 
-            // Cross-provider continuity banner
+            item(key = "hub_carryover_banner") {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = VioletAccent.copy(alpha = 0.12f),
@@ -233,8 +455,10 @@ fun MemoryScreen(
                     )
                 }
             }
+            }
 
-            Spacer(Modifier.height(10.dp))
+            item(key = "hub_personal_lists") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 
             // v2.22 Personal Memory Lists quick launcher cards
             val likesCount = remember(visiblePersonalItems) {
@@ -294,241 +518,233 @@ fun MemoryScreen(
                     }
                 }
             }
+            }
+            }
 
-            Spacer(Modifier.height(12.dp))
-
-            // Sub-tab segmented row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    onClick = { selectedSubTab = 0 },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selectedSubTab == 0) CyanPulse else SurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (selectedSubTab == 0) CyanPulse else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("tab_saved_notes")
+            item(key = "hub_subtabs") {
+                // Sub-tab segmented row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "${strings.savedNotesTab} (${visibleNotes.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selectedSubTab == 0) BgObsidian else TextPrimary
-                        )
+                    Surface(
+                        onClick = { selectedSubTab = 0 },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedSubTab == 0) CyanPulse else SurfaceCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedSubTab == 0) CyanPulse else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("tab_saved_notes")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${strings.savedNotesTab} (${visibleNotes.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selectedSubTab == 0) BgObsidian else TextPrimary
+                            )
+                        }
                     }
-                }
 
-                Surface(
-                    onClick = { selectedSubTab = 1 },
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selectedSubTab == 1) CyanPulse else SurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (selectedSubTab == 1) CyanPulse else BorderSubtle
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("tab_chat_history")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "${strings.chatHistoryTab} (${uiState.chatMessages.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selectedSubTab == 1) BgObsidian else TextPrimary
-                        )
+                    Surface(
+                        onClick = { selectedSubTab = 1 },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selectedSubTab == 1) CyanPulse else SurfaceCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedSubTab == 1) CyanPulse else BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("tab_chat_history")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${strings.chatHistoryTab} (${uiState.chatMessages.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selectedSubTab == 1) BgObsidian else TextPrimary
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
             if (selectedSubTab == 0) {
-                // Search + Add Note row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text(strings.searchNotesHint) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                                tint = TextSecondary
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanPulse,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedContainerColor = SurfaceCard,
-                            unfocusedContainerColor = SurfaceCard,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("search_notes_input")
-                    )
-
-                    Button(
-                        onClick = {
-                            noteDraft = ""
-                            showCreateDialog = true
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanPulse,
-                            contentColor = BgObsidian
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("add_note_button")
+                item(key = "hub_search_add") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = strings.addNote
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text(strings.searchNotesHint) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = TextSecondary
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanPulse,
+                                unfocusedBorderColor = BorderSubtle,
+                                focusedContainerColor = SurfaceCard,
+                                unfocusedContainerColor = SurfaceCard,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("search_notes_input")
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.addNote)
+
+                        Button(
+                            onClick = {
+                                noteDraft = ""
+                                showCreateDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("add_note_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = strings.addNote
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.addNote)
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-
                 if (filteredNotes.isEmpty()) {
-                    EmptyPlaceholderCard(
-                        icon = JarvisIcons.Psychology,
-                        title = strings.emptyNotesTitle,
-                        subtitle = strings.emptyNotesSubtitle,
-                        modifier = Modifier.weight(1f)
-                    )
+                    item(key = "hub_empty_notes") {
+                        EmptyPlaceholderCard(
+                            icon = JarvisIcons.Psychology,
+                            title = strings.emptyNotesTitle,
+                            subtitle = strings.emptyNotesSubtitle,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(filteredNotes, key = { it.id }) { note ->
-                            MemoryNoteCard(
-                                note = note,
-                                editDescription = strings.editNote,
-                                deleteDescription = strings.delete,
-                                onEdit = {
-                                    editingNote = note
-                                    noteDraft = note.content
-                                },
-                                onDelete = { noteToDelete = note }
-                            )
-                        }
-                        if (visibleRecurring.isNotEmpty()) {
-                            item(key = "recurring_header") {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = AppStrings.get(uiState.language, R.string.str_memory_recurring_section),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = AmberWarn
-                                )
-                            }
-                            items(visibleRecurring, key = { "rec_${it.id}" }) { req ->
-                                Surface(
+                    items(filteredNotes, key = { it.id }) { note ->
+                        MemoryNoteCard(
+                            note = note,
+                            editDescription = strings.editNote,
+                            deleteDescription = strings.delete,
+                            onEdit = {
+                                editingNote = note
+                                noteDraft = note.content
+                            },
+                            onDelete = { noteToDelete = note }
+                        )
+                    }
+                }
+                if (visibleRecurring.isNotEmpty()) {
+                    item(key = "recurring_header") {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = AppStrings.get(uiState.language, R.string.str_memory_recurring_section),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AmberWarn
+                        )
+                    }
+                    items(visibleRecurring, key = { "rec_${it.id}" }) { req ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassPanel(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color.Transparent,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .glassPanel(
-                                            shape = RoundedCornerShape(14.dp),
-                                            borderColor = AmberWarn.copy(alpha = 0.42f),
-                                            tint = AmberWarn.copy(alpha = 0.08f),
-                                            elevation = 4.dp
+                                    borderColor = AmberWarn.copy(alpha = 0.42f),
+                                    tint = AmberWarn.copy(alpha = 0.08f),
+                                    elevation = 4.dp
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = req.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary
+                                    )
+                                    if (req.scheduleHint.isNotBlank()) {
+                                        Text(
+                                            text = req.scheduleHint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AmberWarn
                                         )
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = req.text,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = TextPrimary
-                                            )
-                                            if (req.scheduleHint.isNotBlank()) {
-                                                Text(
-                                                    text = req.scheduleHint,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = AmberWarn
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { recurringToDelete = req },
-                                            modifier = Modifier.testTag("delete_recurring_${req.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Delete,
-                                                contentDescription = strings.delete,
-                                                tint = RoseAlert
-                                            )
-                                        }
                                     }
+                                }
+                                IconButton(
+                                    onClick = { recurringToDelete = req },
+                                    modifier = Modifier.testTag("delete_recurring_${req.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = strings.delete,
+                                        tint = RoseAlert
+                                    )
                                 }
                             }
                         }
                     }
                 }
             } else {
-                // Full Chat History Sub-Tab
                 if (uiState.chatMessages.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(
-                            onClick = { showClearConfirm = true },
-                            modifier = Modifier.testTag("clear_history_button")
+                    item(key = "hub_clear_history") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Icon(
-                                imageVector = JarvisIcons.DeleteSweep,
-                                contentDescription = null,
-                                tint = RoseAlert
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.clearHistory, color = RoseAlert)
+                            TextButton(
+                                onClick = { showClearConfirm = true },
+                                modifier = Modifier.testTag("clear_history_button")
+                            ) {
+                                Icon(
+                                    imageVector = JarvisIcons.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = RoseAlert
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.clearHistory, color = RoseAlert)
+                            }
                         }
                     }
                 }
 
                 if (uiState.chatMessages.isEmpty()) {
-                    EmptyPlaceholderCard(
-                        icon = JarvisIcons.Forum,
-                        title = strings.emptyHistoryTitle,
-                        subtitle = strings.emptyHistorySubtitle,
-                        modifier = Modifier.weight(1f)
-                    )
+                    item(key = "hub_empty_history") {
+                        EmptyPlaceholderCard(
+                            icon = JarvisIcons.Forum,
+                            title = strings.emptyHistoryTitle,
+                            subtitle = strings.emptyHistorySubtitle,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(uiState.chatMessages.reversed(), key = { it.id }) { msg ->
-                            HistoryMessageCard(message = msg)
-                        }
+                    items(uiState.chatMessages.reversed(), key = { "msg_${it.id}" }) { msg ->
+                        HistoryMessageCard(message = msg)
                     }
                 }
             }
@@ -845,6 +1061,66 @@ private fun EmptyPlaceholderCard(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemoryHubMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    badge: String? = null,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceElevated.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = CyanPulse,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (!badge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = CyanPulse.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanPulse,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp)
             )
         }
     }

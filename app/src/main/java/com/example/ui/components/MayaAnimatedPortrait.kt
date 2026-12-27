@@ -64,7 +64,8 @@ fun MayaAnimatedPortrait(
     isStrangerRejected: Boolean = false,
     size: Dp = 188.dp,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enableInternalClick: Boolean = true
 ) {
     // Decode custom user image off the main thread with safe downsampling to avoid jank/ANRs
     val customBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
@@ -140,7 +141,7 @@ fun MayaAnimatedPortrait(
             .size(size)
             .semantics { contentDescription = contentDescriptionText }
             .testTag("maya_portrait_button")
-            .clickable(onClick = onClick),
+            .let { base -> if (enableInternalClick) base.clickable(onClick = onClick) else base },
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

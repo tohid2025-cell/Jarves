@@ -849,6 +849,43 @@
     <string name="terminal_full_log_copied">সম্পূর্ণ টার্মিনাল লগ কপি হয়েছে</string>
     <string name="terminal_logs_cleared">টার্মিনাল লগ মুছে ফেলা হয়েছে</string>
     <string name="terminal_empty">এই ফিল্টারে এখনো কোনো ইভেন্ট নেই।</string>
+
+    <!-- v2.37 Minimal Home, Maya Floating Bubble, Settings Quick Controls & Memory Hub -->
+    <string name="app_icon_section_title">অ্যাপ আইকন</string>
+    <string name="app_icon_classic">ক্লাসিক</string>
+    <string name="app_icon_hologram">হলোগ্রাম</string>
+    <string name="app_icon_orbit">অরবিট</string>
+    <string name="app_icon_minimal">মিনিমাল</string>
+    <string name="maya_bubble_size_title">মায়া বাবল সাইজ</string>
+    <string name="maya_bubble_size_small">ছোট</string>
+    <string name="maya_bubble_size_large">বড়</string>
+    <string name="maya_bubble_size_value_fmt">%1$d dp</string>
+    <string name="maya_bubble_drag_hint">মায়াকে যেকোনো প্রান্তে টেনে নিন (ছেড়ে দিলে আগের জায়গায় ফিরবে)। দুই আঙুলে ছোট/বড় করুন।</string>
+    <string name="settings_quick_appearance_title">অ্যাপিয়ারেন্স, ভাষা ও মেমোরি</string>
+    <string name="settings_open_memory_hub">মেমোরি হাব খুলুন</string>
+    <string name="settings_open_memory_hub_desc">নোট, গাইড, ৫০০-ইভেন্ট টার্মিনাল ও দ্রুত টুলস</string>
+    <string name="settings_back_to_home">হোমে ফিরুন</string>
+    <string name="home_bottom_memory_button">মেমোরি</string>
+    <string name="home_gemini_chip_label">Gemini</string>
+    <string name="persona_swipe_switch_desc">জার্ভিস ও মায়ার মধ্যে বদলাতে ডানে বা বামে সোয়াইপ করুন</string>
+    <string name="maya_bubble_content_desc">মায়া অ্যাভাটার বাবল — কথা বলতে ট্যাপ করুন, টেনে প্রান্তে নিন, দুই আঙুলে ছোট/বড় করুন</string>
+    <string name="memory_hub_title">মেমোরি হাব</string>
+    <string name="memory_hub_quick_menu">মেনু ও টুলস</string>
+    <string name="memory_hub_memory_item">মেমোরি</string>
+    <string name="memory_hub_guide_item">গাইড</string>
+    <string name="memory_hub_terminal_item">টার্মিনাল (লাইভ লগ)</string>
+    <string name="memory_hub_camera_item">লাইভ ক্যামেরা</string>
+    <string name="memory_hub_screen_item">স্ক্রিন শেয়ার</string>
+    <string name="memory_hub_photo_item">ছবি পাঠান</string>
+    <string name="memory_hub_keyboard_item">মেসেজ লিখুন</string>
+    <string name="memory_hub_enrollment_item">ভয়েস সেটআপ (ঐচ্ছিক)</string>
+    <string name="memory_hub_resources_item">রিসোর্স ম্যানেজার</string>
+    <string name="memory_hub_phone_ctrl_item">ফোন কন্ট্রোল</string>
+    <string name="memory_hub_diagnostics_item">ডায়াগনস্টিকস</string>
+    <string name="memory_hub_settings_item">সেটিংস</string>
+    <string name="memory_hub_back_home">হোমে ফিরুন</string>
+    <string name="memory_hub_terminal_show">দেখুন</string>
+    <string name="memory_hub_terminal_hide">লুকান</string>
 </resources>
 
 

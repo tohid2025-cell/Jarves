@@ -849,6 +849,43 @@
     <string name="terminal_full_log_copied">Full terminal log copied</string>
     <string name="terminal_logs_cleared">Terminal logs cleared</string>
     <string name="terminal_empty">No events in this filter yet.</string>
+
+    <!-- v2.37 Minimal Home, Maya Floating Bubble, Settings Quick Controls & Memory Hub -->
+    <string name="app_icon_section_title">App Icon</string>
+    <string name="app_icon_classic">Classic</string>
+    <string name="app_icon_hologram">Hologram</string>
+    <string name="app_icon_orbit">Orbit</string>
+    <string name="app_icon_minimal">Minimal</string>
+    <string name="maya_bubble_size_title">Maya Bubble Size</string>
+    <string name="maya_bubble_size_small">Small</string>
+    <string name="maya_bubble_size_large">Large</string>
+    <string name="maya_bubble_size_value_fmt">%1$d dp</string>
+    <string name="maya_bubble_drag_hint">Drag Maya to any edge (springs back on release). Pinch to resize.</string>
+    <string name="settings_quick_appearance_title">Appearance, Language &amp; Memory</string>
+    <string name="settings_open_memory_hub">Open Memory Hub</string>
+    <string name="settings_open_memory_hub_desc">Notes, Guide, 500-event Terminal, and quick tools</string>
+    <string name="settings_back_to_home">Back to Home</string>
+    <string name="home_bottom_memory_button">Memory</string>
+    <string name="home_gemini_chip_label">Gemini</string>
+    <string name="persona_swipe_switch_desc">Swipe left or right to switch between Jarvis and Maya</string>
+    <string name="maya_bubble_content_desc">Maya avatar bubble — tap to talk, drag to any edge, pinch to resize</string>
+    <string name="memory_hub_title">Memory Hub</string>
+    <string name="memory_hub_quick_menu">Menu &amp; Tools</string>
+    <string name="memory_hub_memory_item">Memory</string>
+    <string name="memory_hub_guide_item">Guide</string>
+    <string name="memory_hub_terminal_item">Terminal (Live Log)</string>
+    <string name="memory_hub_camera_item">Live Camera</string>
+    <string name="memory_hub_screen_item">Screen Share</string>
+    <string name="memory_hub_photo_item">Send Photo</string>
+    <string name="memory_hub_keyboard_item">Type Message</string>
+    <string name="memory_hub_enrollment_item">Voice Setup (Optional)</string>
+    <string name="memory_hub_resources_item">Resource Manager</string>
+    <string name="memory_hub_phone_ctrl_item">Phone Control</string>
+    <string name="memory_hub_diagnostics_item">Diagnostics</string>
+    <string name="memory_hub_settings_item">Settings</string>
+    <string name="memory_hub_back_home">Back to Home</string>
+    <string name="memory_hub_terminal_show">Show</string>
+    <string name="memory_hub_terminal_hide">Hide</string>
 </resources>
 
 

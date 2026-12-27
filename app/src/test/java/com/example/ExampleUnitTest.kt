@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v236VersionManifestMatchesBuildConfig() {
-        assertEquals(47, BuildConfig.VERSION_CODE)
-        assertEquals("2.36", BuildConfig.VERSION_NAME)
+    fun v237VersionManifestMatchesBuildConfig() {
+        assertEquals(48, BuildConfig.VERSION_CODE)
+        assertEquals("2.37", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(47, parsed!!.versionCode)
-        assertEquals("2.36", parsed.versionName)
+        assertEquals(48, parsed!!.versionCode)
+        assertEquals("2.37", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.36"))
-        assertTrue(parsed.changelogBn.contains("v2.36"))
+        assertTrue(parsed.changelogEn.contains("v2.37"))
+        assertTrue(parsed.changelogBn.contains("v2.37"))
     }
 
     @Test
@@ -2524,6 +2524,36 @@ class ExampleUnitTest {
         } finally {
             mgr.resetForTests()
         }
+    }
+
+    @Test
+    fun v237HomeAppearanceDefaultsAndBounds() {
+        assertEquals(com.example.model.AppIconChoice.CLASSIC, com.example.model.AppIconChoice.fromId(null))
+        assertEquals(com.example.model.AppIconChoice.CLASSIC, com.example.model.AppIconChoice.fromId("unknown"))
+        assertEquals(com.example.model.AppIconChoice.HOLOGRAM, com.example.model.AppIconChoice.fromId("hologram"))
+        assertEquals(com.example.model.AppIconChoice.ORBIT, com.example.model.AppIconChoice.fromId("ORBIT"))
+        assertEquals(com.example.model.AppIconChoice.MINIMAL, com.example.model.AppIconChoice.fromId("minimal"))
+
+        assertEquals(
+            com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP,
+            com.example.model.MayaBubbleDefaults.sanitizeSizeDp(Float.NaN),
+            0.01f
+        )
+        assertEquals(
+            com.example.model.MayaBubbleDefaults.MIN_SIZE_DP,
+            com.example.model.MayaBubbleDefaults.sanitizeSizeDp(10f),
+            0.01f
+        )
+        assertEquals(
+            com.example.model.MayaBubbleDefaults.MAX_SIZE_DP,
+            com.example.model.MayaBubbleDefaults.sanitizeSizeDp(999f),
+            0.01f
+        )
+        assertEquals(
+            165f,
+            com.example.model.MayaBubbleDefaults.sanitizeSizeDp(165f),
+            0.01f
+        )
     }
 }
 
