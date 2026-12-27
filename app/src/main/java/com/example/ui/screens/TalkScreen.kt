@@ -80,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.diagnostics.JarvisTerminalLog
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.model.AssistantPersona
@@ -126,6 +127,9 @@ fun TalkScreen(
     onResumeEnsureWakeWord: () -> Unit,
     onDismissError: () -> Unit,
     onStopSpeechOnly: () -> Unit = {},
+    onOpenTerminal: () -> Unit = {},
+    hasLastCrashNotice: Boolean = false,
+    onDismissCrashNotice: () -> Unit = {},
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -315,18 +319,76 @@ fun TalkScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("home_settings_gear_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = strings.navSettings,
-                            tint = CyanPulse,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        IconButton(
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "SETTINGS_OPEN",
+                                    screen = "Home",
+                                    source = "Home > Top-right Settings Gear"
+                                )
+                                onOpenSettings()
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_settings_gear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = strings.navSettings,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        // Reserve space for the always-visible pinned Terminal button overlay
+                        Spacer(Modifier.width(48.dp))
+                    }
+                }
+
+                // One-line crash recovery notice (survives restart via last_crash.json)
+                if (hasLastCrashNotice) {
+                    Surface(
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "TERMINAL_OPEN",
+                                screen = "Home",
+                                source = "Home > Crash Notice Banner"
+                            )
+                            onDismissCrashNotice()
+                            onOpenTerminal()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = RoseAlert.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_crash_notice_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = JarvisIcons.Terminal,
+                                contentDescription = null,
+                                tint = RoseAlert,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.crash_notice_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -336,7 +398,15 @@ fun TalkScreen(
                     jarvisLabel = AppStrings.get(uiState.language, R.string.str_persona_jarvis),
                     mayaLabel = AppStrings.get(uiState.language, R.string.str_persona_maya),
                     accessibilityDesc = stringResource(R.string.persona_swipe_switch_desc),
-                    onSelectPersona = onSelectPersona,
+                    onSelectPersona = { persona ->
+                        JarvisTerminalLog.recordUiTap(
+                            action = "PERSONA_SWITCH",
+                            screen = "Home",
+                            source = "Home > Persona Switch",
+                            detail = "target=${persona.id}"
+                        )
+                        onSelectPersona(persona)
+                    },
                     modifier = Modifier
                         .fillMaxWidth(0.84f)
                         .widthIn(max = 340.dp)
@@ -346,7 +416,14 @@ fun TalkScreen(
 
                 // 5. Single "Gemini" provider chip directly under the Jarvis / Maya switch
                 Surface(
-                    onClick = { onSelectProvider(AiProvider.GEMINI) },
+                    onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "PROVIDER_CHIP_TAP",
+                            screen = "Home",
+                            source = "Home > Gemini Provider Chip"
+                        )
+                        onSelectProvider(AiProvider.GEMINI)
+                    },
                     shape = RoundedCornerShape(50),
                     color = CyanPulse.copy(alpha = 0.16f),
                     border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.72f)),
@@ -405,7 +482,14 @@ fun TalkScreen(
                         .fillMaxWidth(0.86f)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenEnrollment)
+                        .clickable {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "ENROLLMENT_BAR_TAP",
+                                screen = "Home",
+                                source = "Home > Enrollment Progress Bar"
+                            )
+                            onOpenEnrollment()
+                        }
                         .padding(vertical = 10.dp)
                         .testTag("home_enrollment_progress_bar_touch"),
                     contentAlignment = Alignment.Center
@@ -426,7 +510,16 @@ fun TalkScreen(
 
                 // 7. Single "একা কথা বলছি" (Talking alone) button
                 Surface(
-                    onClick = { onToggleSpeakingAlone(!uiState.speakingAloneEnabled) },
+                    onClick = {
+                        val next = !uiState.speakingAloneEnabled
+                        JarvisTerminalLog.recordUiTap(
+                            action = "SPEAKING_ALONE_TOGGLE",
+                            screen = "Home",
+                            source = "Home > Talking Alone Chip",
+                            detail = "next=$next"
+                        )
+                        onToggleSpeakingAlone(next)
+                    },
                     shape = RoundedCornerShape(50),
                     color = if (uiState.speakingAloneEnabled) {
                         EmeraldOk.copy(alpha = 0.20f)
@@ -496,14 +589,28 @@ fun TalkScreen(
                                     .padding(6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                IconButton(onClick = onFlipCamera) {
+                                IconButton(onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "CAMERA_FLIP_TAP",
+                                        screen = "Home",
+                                        source = "Home > Live Camera Preview"
+                                    )
+                                    onFlipCamera()
+                                }) {
                                     Icon(
                                         imageVector = JarvisIcons.Cameraswitch,
                                         contentDescription = "Flip camera",
                                         tint = TextPrimary
                                     )
                                 }
-                                IconButton(onClick = { onToggleCamera(false) }) {
+                                IconButton(onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "CAMERA_CLOSE_TAP",
+                                        screen = "Home",
+                                        source = "Home > Live Camera Preview"
+                                    )
+                                    onToggleCamera(false)
+                                }) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = strings.stopSharing,
@@ -550,9 +657,21 @@ fun TalkScreen(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(
                                 onSend = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "SEND_TEXT_TAP",
+                                        screen = "Home",
+                                        source = "Home > Text Input IME Send"
+                                    )
                                     if (draftText.isNotBlank()) {
                                         onSendText(draftText, null)
                                         draftText = ""
+                                    } else {
+                                        JarvisTerminalLog.recordUiBlocked(
+                                            action = "SEND_TEXT_TAP",
+                                            screen = "Home",
+                                            source = "Home > Text Input IME Send",
+                                            condition = "draft_text_blank"
+                                        )
                                     }
                                 }
                             ),
@@ -563,9 +682,21 @@ fun TalkScreen(
                         )
                         Surface(
                             onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "SEND_TEXT_TAP",
+                                    screen = "Home",
+                                    source = "Home > Text Send Button"
+                                )
                                 if (draftText.isNotBlank()) {
                                     onSendText(draftText, null)
                                     draftText = ""
+                                } else {
+                                    JarvisTerminalLog.recordUiBlocked(
+                                        action = "SEND_TEXT_TAP",
+                                        screen = "Home",
+                                        source = "Home > Text Send Button",
+                                        condition = "draft_text_blank"
+                                    )
                                 }
                             },
                             shape = CircleShape,
@@ -597,7 +728,14 @@ fun TalkScreen(
 
                 // 9. Bottom: single "মেমোরি" (Memory) button opening the Memory Hub
                 Button(
-                    onClick = onOpenMemory,
+                    onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "MEMORY_HUB_OPEN",
+                            screen = "Home",
+                            source = "Home > Bottom Memory Button"
+                        )
+                        onOpenMemory()
+                    },
                     shape = RoundedCornerShape(28.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.Transparent,
@@ -666,6 +804,12 @@ fun TalkScreen(
             contentDescriptionText = avatarContentDesc,
             isStrangerRejected = uiState.isStrangerRejected,
             onTap = {
+                JarvisTerminalLog.recordUiTap(
+                    action = "AVATAR_TAP",
+                    screen = "Home",
+                    source = if (isLiveSessionActive) "Home > Live Avatar Bubble" else "Home > Idle Avatar Bubble",
+                    detail = "live=$isLiveSessionActive persona=${uiState.activePersona.id}"
+                )
                 if (isLiveSessionActive) {
                     showLiveOptionsPanel = !showLiveOptionsPanel
                 } else {
@@ -767,7 +911,14 @@ fun TalkScreen(
                             )
                         }
                         IconButton(
-                            onClick = { showLiveOptionsPanel = false },
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "LIVE_OPTIONS_CLOSE",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel"
+                                )
+                                showLiveOptionsPanel = false
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("live_close_options_button")
@@ -785,7 +936,14 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onStopSpeechOnly,
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "STOP_SPEECH_TAP",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel"
+                                )
+                                onStopSpeechOnly()
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -799,6 +957,11 @@ fun TalkScreen(
                         }
                         Button(
                             onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "END_VOICE_TAP",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel"
+                                )
                                 showLiveOptionsPanel = false
                                 mayaTapAction()
                             },
@@ -825,6 +988,11 @@ fun TalkScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "MEMORY_HUB_OPEN",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel"
+                                )
                                 showLiveOptionsPanel = false
                                 onOpenMemory()
                             },
@@ -841,6 +1009,11 @@ fun TalkScreen(
                         }
                         OutlinedButton(
                             onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "SETTINGS_OPEN",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel"
+                                )
                                 showLiveOptionsPanel = false
                                 onOpenSettings()
                             },
@@ -857,6 +1030,43 @@ fun TalkScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Always-visible Terminal button in top-right corner (PART 3: visible even during live voice).
+        Surface(
+            shape = CircleShape,
+            color = SurfaceCard.copy(alpha = if (isLiveSessionActive) 0.78f else 0.56f),
+            border = BorderStroke(
+                1.dp,
+                if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.85f) else CyanPulse.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 14.dp, end = 20.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("home_terminal_button_container")
+        ) {
+            IconButton(
+                onClick = {
+                    JarvisTerminalLog.recordUiTap(
+                        action = "TERMINAL_OPEN",
+                        screen = "Home",
+                        source = if (isLiveSessionActive) "Home > Pinned Terminal Button (Live)" else "Home > Pinned Terminal Button"
+                    )
+                    onDismissCrashNotice()
+                    onOpenTerminal()
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("home_terminal_button")
+            ) {
+                Icon(
+                    imageVector = JarvisIcons.Terminal,
+                    contentDescription = stringResource(R.string.home_terminal_button_desc),
+                    tint = if (hasLastCrashNotice) RoseAlert else CyanPulse,
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
     }

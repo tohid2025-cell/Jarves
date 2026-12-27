@@ -899,6 +899,13 @@
     <!-- v2.39 Memory Hub Offline Music -->
     <string name="memory_hub_music_title">অফলাইন মিউজিক</string>
     <string name="memory_hub_music_empty">এখনো কোনো অফলাইন গান নেই। Settings &gt; Music থেকে মিউজিক ফোল্ডার বাছাই করুন।</string>
+
+    <!-- v2.40 Full Action Tracing, Crash Notice & Pinned Terminal Button -->
+    <string name="terminal_filter_ui">ইউআই</string>
+    <string name="terminal_filter_crash">ক্র্যাশ</string>
+    <string name="terminal_filter_debug">ডিবাগ</string>
+    <string name="home_terminal_button_desc">টার্মিনাল লাইভ লগ খুলুন</string>
+    <string name="crash_notice_banner">আগেরবার একটি ক্র্যাশ রেকর্ড হয়েছে, কপি করতে টার্মিনাল খুলুন।</string>
 </resources>
 
 

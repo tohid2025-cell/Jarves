@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.MemoryNoteEntity
+import com.example.diagnostics.JarvisTerminalLog
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
 import com.example.ui.JarvisUiState
@@ -144,6 +146,17 @@ fun MemoryScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var noteDraft by remember { mutableStateOf("") }
     var showClearConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showMusicPanel, uiState.localMusicTracks.size) {
+        JarvisTerminalLog.recordDebug(
+            component = "MemoryScreen",
+            function = "wiring",
+            message = "PlayButton wired: MemoryHub.OfflineMusic panelOpen=$showMusicPanel tracks=${uiState.localMusicTracks.size}",
+            stage = "WIRING",
+            screen = "MemoryHub",
+            source = "Memory Hub"
+        )
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -242,7 +255,14 @@ fun MemoryScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         IconButton(
-                            onClick = onBack,
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "MEMORY_BACK",
+                                    screen = "MemoryHub",
+                                    source = "Memory Hub > Header"
+                                )
+                                onBack()
+                            },
                             modifier = Modifier.testTag("memory_hub_back_button")
                         ) {
                             Icon(
@@ -326,13 +346,19 @@ fun MemoryScreen(
                             label = stringResource(R.string.memory_hub_memory_item),
                             badge = "${visibleNotes.size}",
                             testTag = "hub_item_memory",
-                            onClick = { selectedSubTab = 0 }
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("MEMORY_TAB_NOTES", "MemoryHub", "Memory Hub > Quick Menu")
+                                selectedSubTab = 0
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.HelpOutline,
                             label = stringResource(R.string.memory_hub_guide_item),
                             testTag = "hub_item_guide",
-                            onClick = onOpenGuide
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("GUIDE_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenGuide()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Keyboard,
@@ -342,20 +368,27 @@ fun MemoryScreen(
                                 else R.string.memory_hub_terminal_show
                             ),
                             testTag = "hub_item_terminal",
-                            onClick = { showTerminal = !showTerminal }
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("TERMINAL_TOGGLE", "MemoryHub", "Memory Hub > Quick Menu", "next=${!showTerminal}")
+                                showTerminal = !showTerminal
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = Icons.Filled.PlayArrow,
                             label = stringResource(R.string.memory_hub_music_title),
                             badge = if (uiState.localMusicTracks.isNotEmpty()) "${uiState.localMusicTracks.size}" else null,
                             testTag = "hub_item_music",
-                            onClick = { showMusicPanel = !showMusicPanel }
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("MUSIC_PANEL_TOGGLE", "MemoryHub", "Memory Hub > Quick Menu", "next=${!showMusicPanel}")
+                                showMusicPanel = !showMusicPanel
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = if (uiState.isCameraLiveActive) JarvisIcons.VideocamOff else JarvisIcons.Videocam,
                             label = stringResource(R.string.memory_hub_camera_item),
                             testTag = "hub_item_camera",
                             onClick = {
+                                JarvisTerminalLog.recordUiTap("CAMERA_TOGGLE_TAP", "MemoryHub", "Memory Hub > Quick Menu", "active=${uiState.isCameraLiveActive}")
                                 if (uiState.isCameraLiveActive) {
                                     onToggleCamera(false)
                                 } else {
@@ -373,6 +406,7 @@ fun MemoryScreen(
                             label = stringResource(R.string.memory_hub_screen_item),
                             testTag = "hub_item_screen",
                             onClick = {
+                                JarvisTerminalLog.recordUiTap("SCREEN_SHARE_TAP", "MemoryHub", "Memory Hub > Quick Menu", "active=${uiState.isScreenSharing}")
                                 if (uiState.isScreenSharing) {
                                     ScreenFrameBus.stopSharing(context)
                                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -394,6 +428,7 @@ fun MemoryScreen(
                             label = stringResource(R.string.memory_hub_photo_item),
                             testTag = "hub_item_photo",
                             onClick = {
+                                JarvisTerminalLog.recordUiTap("PHOTO_PICK_TAP", "MemoryHub", "Memory Hub > Quick Menu")
                                 photoPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
@@ -403,37 +438,55 @@ fun MemoryScreen(
                             icon = JarvisIcons.Forum,
                             label = stringResource(R.string.memory_hub_keyboard_item),
                             testTag = "hub_item_keyboard",
-                            onClick = onOpenTextInput
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("TEXT_INPUT_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenTextInput()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Mic,
                             label = stringResource(R.string.memory_hub_enrollment_item),
                             testTag = "hub_item_enrollment",
-                            onClick = onOpenEnrollment
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("ENROLLMENT_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenEnrollment()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.CloudDownload,
                             label = stringResource(R.string.memory_hub_resources_item),
                             testTag = "hub_item_resources",
-                            onClick = onOpenResourceManager
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("RESOURCES_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenResourceManager()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Sync,
                             label = stringResource(R.string.memory_hub_phone_ctrl_item),
                             testTag = "hub_item_phone_control",
-                            onClick = onOpenPhoneControl
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("PHONE_CONTROL_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenPhoneControl()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = JarvisIcons.AutoAwesome,
                             label = stringResource(R.string.memory_hub_diagnostics_item),
                             testTag = "hub_item_diagnostics",
-                            onClick = onOpenDiagnostics
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("DIAGNOSTICS_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenDiagnostics()
+                            }
                         )
                         MemoryHubMenuRow(
                             icon = Icons.Filled.Settings,
                             label = stringResource(R.string.memory_hub_settings_item),
                             testTag = "hub_item_settings",
-                            onClick = onOpenSettings
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap("SETTINGS_OPEN", "MemoryHub", "Memory Hub > Quick Menu")
+                                onOpenSettings()
+                            }
                         )
                     }
                 }
@@ -485,7 +538,10 @@ fun MemoryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { com.example.music.MediaPlaybackBus.playPrevious(context) },
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap("PREV_TAP", "MemoryHub", "Memory Hub > Offline Music")
+                                            com.example.music.MediaPlaybackBus.playPrevious(context)
+                                        },
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
@@ -496,8 +552,10 @@ fun MemoryScreen(
                                     OutlinedButton(
                                         onClick = {
                                             if (uiState.isLocalMusicPlaying) {
+                                                JarvisTerminalLog.recordUiTap("PAUSE_TAP", "MemoryHub", "Memory Hub > Offline Music")
                                                 com.example.music.MediaPlaybackBus.pause(context)
                                             } else {
+                                                JarvisTerminalLog.recordUiTap("RESUME_TAP", "MemoryHub", "Memory Hub > Offline Music")
                                                 com.example.music.MediaPlaybackBus.resume(context)
                                             }
                                         },
@@ -521,7 +579,10 @@ fun MemoryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { com.example.music.MediaPlaybackBus.playNext(context) },
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap("NEXT_TAP", "MemoryHub", "Memory Hub > Offline Music")
+                                            com.example.music.MediaPlaybackBus.playNext(context)
+                                        },
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
@@ -530,7 +591,10 @@ fun MemoryScreen(
                                         Text(stringResource(R.string.music_local_next_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     OutlinedButton(
-                                        onClick = onStopAllMusic,
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap("STOP_TAP", "MemoryHub", "Memory Hub > Offline Music")
+                                            onStopAllMusic()
+                                        },
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
@@ -560,6 +624,12 @@ fun MemoryScreen(
                                                 else Color.Transparent
                                             )
                                             .clickable {
+                                                JarvisTerminalLog.recordUiTap(
+                                                    action = "PLAY_TAP",
+                                                    screen = "MemoryHub",
+                                                    source = "Memory Hub > Offline Music",
+                                                    detail = "idx=$idx title=${track.title}"
+                                                )
                                                 val isLiveActive = uiState.voiceState != com.example.model.VoiceSessionState.IDLE || uiState.isLiveSpeaking
                                                 val isSpeaking = uiState.voiceState == com.example.model.VoiceSessionState.SPEAKING || uiState.isLiveSpeaking
                                                 val isListLoading = uiState.musicFolderUri.isNotBlank() &&
@@ -657,7 +727,10 @@ fun MemoryScreen(
                     Triple(PersonalMemoryListType.LEARN_MODE, R.string.str_list_learn_mode, learnCount to AmberWarn)
                 ).forEach { (type, titleRes, countColor) ->
                     Surface(
-                        onClick = { onOpenPersonalList(type) },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap("PERSONAL_LIST_OPEN", "MemoryHub", "Memory Hub > Personal Lists", "list=${type.storageKey}")
+                            onOpenPersonalList(type)
+                        },
                         shape = RoundedCornerShape(14.dp),
                         color = Color.Transparent,
                         modifier = Modifier
@@ -699,7 +772,10 @@ fun MemoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
-                        onClick = { selectedSubTab = 0 },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap("MEMORY_TAB_NOTES", "MemoryHub", "Memory Hub > Sub-tabs")
+                            selectedSubTab = 0
+                        },
                         shape = RoundedCornerShape(14.dp),
                         color = if (selectedSubTab == 0) CyanPulse else SurfaceCard,
                         border = BorderStroke(
@@ -721,7 +797,10 @@ fun MemoryScreen(
                     }
 
                     Surface(
-                        onClick = { selectedSubTab = 1 },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap("MEMORY_TAB_HISTORY", "MemoryHub", "Memory Hub > Sub-tabs")
+                            selectedSubTab = 1
+                        },
                         shape = RoundedCornerShape(14.dp),
                         color = if (selectedSubTab == 1) CyanPulse else SurfaceCard,
                         border = BorderStroke(
@@ -779,6 +858,7 @@ fun MemoryScreen(
 
                         Button(
                             onClick = {
+                                JarvisTerminalLog.recordUiTap("MEMORY_ADD_NOTE_OPEN", "MemoryHub", "Memory Hub > Notes")
                                 noteDraft = ""
                                 showCreateDialog = true
                             },
@@ -889,7 +969,10 @@ fun MemoryScreen(
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
-                                onClick = { showClearConfirm = true },
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap("MEMORY_CLEAR_HISTORY_OPEN", "MemoryHub", "Memory Hub > Chat History")
+                                    showClearConfirm = true
+                                },
                                 modifier = Modifier.testTag("clear_history_button")
                             ) {
                                 Icon(

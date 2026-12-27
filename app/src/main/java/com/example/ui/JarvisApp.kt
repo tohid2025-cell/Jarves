@@ -48,6 +48,7 @@ import com.example.R
 import com.example.data.local.PersonalMemoryListType
 import com.example.diagnostics.ActiveFeatureTracker
 import com.example.diagnostics.DiagnosticsStore
+import com.example.diagnostics.JarvisTerminalLog
 import com.example.i18n.AppStrings
 import com.example.model.VoiceSessionState
 import com.example.music.MiniAudioWebViewOverlay
@@ -59,6 +60,7 @@ import com.example.ui.screens.PhoneControlScreen
 import com.example.ui.screens.ResourceManagerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
+import com.example.ui.screens.TerminalScreen
 import com.example.ui.screens.VoiceEnrollmentScreen
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
@@ -81,6 +83,7 @@ object JarvisRoutes {
     const val RESOURCE_MANAGER = "resource_manager"
     const val PHONE_CONTROL = "phone_control"
     const val DIAGNOSTICS = "diagnostics"
+    const val TERMINAL = "terminal"
     const val PERSONAL_LIST = "personal_list/{listType}"
     fun personalListRoute(listType: PersonalMemoryListType): String =
         "personal_list/${listType.storageKey}"
@@ -110,8 +113,11 @@ fun JarvisApp(
     var openTextInputTrigger by remember { mutableIntStateOf(0) }
     var crashAnrEventCount by remember { mutableIntStateOf(0) }
 
+    val hasLastCrashNotice by JarvisTerminalLog.lastCrashNoticePending.collectAsStateWithLifecycle()
+
     LaunchedEffect(currentRoute, uiState.activePersona, uiState.voiceState) {
         val feature = when {
+            currentRoute == JarvisRoutes.TERMINAL -> "Terminal"
             currentRoute == JarvisRoutes.DIAGNOSTICS -> "Diagnostics"
             currentRoute == JarvisRoutes.SETTINGS -> "Settings"
             currentRoute == JarvisRoutes.MEMORY -> "Memory"
@@ -308,6 +314,9 @@ fun JarvisApp(
                         onFlipCamera = viewModel::toggleFrontCamera,
                         onSendLiveVisionFrame = viewModel::sendLiveVisionFrame,
                         onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
+                        onOpenTerminal = { navController.navigate(JarvisRoutes.TERMINAL) },
+                        hasLastCrashNotice = hasLastCrashNotice,
+                        onDismissCrashNotice = JarvisTerminalLog::dismissLastCrashNotice,
                         onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
                         onOpenEnrollment = {
                             viewModel.pauseVoiceForEnrollment()
@@ -572,6 +581,11 @@ fun JarvisApp(
                         onRunConnectionDiagnostics = viewModel::runDiagnostics,
                         onShowMessage = viewModel::showBannerMessage,
                         onLogsChanged = { crashAnrEventCount = it },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(JarvisRoutes.TERMINAL) {
+                    TerminalScreen(
                         onBack = { navController.popBackStack() }
                     )
                 }

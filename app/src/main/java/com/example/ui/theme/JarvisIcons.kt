@@ -1101,6 +1101,43 @@ object JarvisIcons {
         }
     }
 
+    val Terminal: ImageVector by lazy {
+        materialIcon("Terminal") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(20f, 4f)
+                horizontalLineTo(4f)
+                curveToRelative(-1.11f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineToRelative(12f)
+                curveToRelative(0f, 1.1f, 0.89f, 2f, 2f, 2f)
+                horizontalLineToRelative(16f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                verticalLineTo(6f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+                moveTo(20f, 18f)
+                horizontalLineTo(4f)
+                verticalLineTo(8f)
+                horizontalLineToRelative(16f)
+                verticalLineToRelative(10f)
+                close()
+                moveTo(7.5f, 17f)
+                lineToRelative(-1.41f, -1.41f)
+                lineTo(8.67f, 13f)
+                lineToRelative(-2.59f, -2.59f)
+                lineTo(7.5f, 9f)
+                lineToRelative(4f, 4f)
+                lineToRelative(-4f, 4f)
+                close()
+                moveTo(12f, 17f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(6f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(-6f)
+                close()
+            }
+        }
+    }
+
     private fun materialIcon(
         name: String,
         autoMirror: Boolean = false,

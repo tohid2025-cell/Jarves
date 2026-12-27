@@ -6132,26 +6132,75 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack, logTap: Boolean = true) {
-        val cur = runtimeState.value
-        val isLiveActive = cur.voiceState != VoiceSessionState.IDLE || cur.isLiveSpeaking
-        val isSpeaking = cur.voiceState == VoiceSessionState.SPEAKING || cur.isLiveSpeaking
-        val isLoading = latestPrefsSnapshot.musicFolderUri.isNotBlank() &&
-            cur.localMusicTracks.isEmpty() &&
-            cur.localMusicError.isNullOrBlank()
-        if (logTap) {
-            com.example.music.MediaPlaybackBus.logPlayTap(
-                track = track,
-                source = "JarvisViewModel.playLocalMusicTrack",
-                isLiveVoiceActive = isLiveActive,
-                isVoiceSpeaking = isSpeaking,
-                isMusicListLoading = isLoading
+        com.example.diagnostics.JarvisTerminalLog.recordDebug(
+            component = "JarvisViewModel",
+            function = "playLocalMusicTrack",
+            stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_TAP,
+            message = "enter title=${track.title} logTap=$logTap"
+        )
+        try {
+            val cur = runtimeState.value
+            val isLiveActive = cur.voiceState != VoiceSessionState.IDLE || cur.isLiveSpeaking
+            val isSpeaking = cur.voiceState == VoiceSessionState.SPEAKING || cur.isLiveSpeaking
+            val isLoading = latestPrefsSnapshot.musicFolderUri.isNotBlank() &&
+                cur.localMusicTracks.isEmpty() &&
+                cur.localMusicError.isNullOrBlank()
+            if (logTap) {
+                com.example.music.MediaPlaybackBus.logPlayTap(
+                    track = track,
+                    source = "JarvisViewModel.playLocalMusicTrack",
+                    isLiveVoiceActive = isLiveActive,
+                    isVoiceSpeaking = isSpeaking,
+                    isMusicListLoading = isLoading
+                )
+            }
+            try {
+                closeMiniWebOverlay()
+            } catch (t: Throwable) {
+                com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                    category = com.example.diagnostics.TerminalCategory.MUSIC,
+                    stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_TAP,
+                    component = "JarvisViewModel",
+                    message = "PLAY: closeMiniWebOverlay failed",
+                    throwable = t
+                )
+            }
+            try {
+                com.example.music.MediaPlaybackBus.clearError()
+                musicStateMachine.onUserManualPlay()
+                runtimeState.update { it.copy(localMusicError = null) }
+            } catch (t: Throwable) {
+                com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                    category = com.example.diagnostics.TerminalCategory.MUSIC,
+                    stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_TAP,
+                    component = "JarvisViewModel",
+                    message = "PLAY: clearError/state update failed",
+                    throwable = t
+                )
+            }
+            com.example.diagnostics.JarvisTerminalLog.recordDebug(
+                component = "JarvisViewModel",
+                function = "playLocalMusicTrack",
+                stage = com.example.music.MediaPlaybackBus.STAGE_SERVICE_START,
+                message = "PLAY: before localMusicRepo.playTrack title=${track.title}"
+            )
+            localMusicRepo.playTrack(track, logTap = false)
+        } catch (t: Throwable) {
+            com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = com.example.music.MediaPlaybackBus.STAGE_SERVICE_START,
+                component = "JarvisViewModel",
+                message = "PLAY: JarvisViewModel.playLocalMusicTrack failed",
+                throwable = t
+            )
+        } finally {
+            com.example.diagnostics.JarvisTerminalLog.recordDebug(
+                component = "JarvisViewModel",
+                function = "playLocalMusicTrack",
+                stage = com.example.music.MediaPlaybackBus.STAGE_SERVICE_START,
+                message = "exit title=${track.title}"
             )
         }
-        closeMiniWebOverlay()
-        com.example.music.MediaPlaybackBus.clearError()
-        musicStateMachine.onUserManualPlay()
-        runtimeState.update { it.copy(localMusicError = null) }
-        localMusicRepo.playTrack(track, logTap = false)
     }
 
     fun pauseLocalMusic() {

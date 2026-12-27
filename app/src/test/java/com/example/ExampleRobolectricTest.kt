@@ -986,7 +986,12 @@ class ExampleRobolectricTest {
             R.string.memory_hub_settings_item,
             R.string.memory_hub_back_home,
             R.string.memory_hub_terminal_show,
-            R.string.memory_hub_terminal_hide
+            R.string.memory_hub_terminal_hide,
+            R.string.terminal_filter_ui,
+            R.string.terminal_filter_crash,
+            R.string.terminal_filter_debug,
+            R.string.home_terminal_button_desc,
+            R.string.crash_notice_banner
         )
         ids.forEach { resId ->
             org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())
@@ -1004,6 +1009,38 @@ class ExampleRobolectricTest {
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
             svcInfo.foregroundServiceType and android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         )
+    }
+
+    @Test
+    fun v240LastCrashPersistenceRoundTripTest() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        com.example.diagnostics.CrashAndAnrMonitor.clearLastCrashFile(context)
+        try {
+            val err = RuntimeException("simulated playback crash").apply {
+                stackTrace = arrayOf(
+                    StackTraceElement("com.example.music.MediaPlaybackService", "startTrack", "MediaPlaybackService.kt", 142)
+                )
+            }
+            com.example.diagnostics.CrashAndAnrMonitor.saveLastCrashFile(
+                context = context,
+                threadName = "main",
+                activeFeature = "Settings",
+                throwable = err,
+                fullStackTrace = "RuntimeException: simulated playback crash\n    at com.example.music.MediaPlaybackService.startTrack(MediaPlaybackService.kt:142)"
+            )
+            val loaded = com.example.diagnostics.CrashAndAnrMonitor.loadLastCrashIntoTerminalIfPresent(context)
+            org.junit.Assert.assertTrue(loaded)
+            org.junit.Assert.assertTrue(com.example.diagnostics.JarvisTerminalLog.lastCrashNoticePending.value)
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            org.junit.Assert.assertTrue(fullLog.contains("[CRASH] [FAIL] stage=LAST_CRASH"))
+            org.junit.Assert.assertTrue(fullLog.contains("simulated playback crash"))
+            com.example.diagnostics.JarvisTerminalLog.dismissLastCrashNotice()
+            assertFalse(com.example.diagnostics.JarvisTerminalLog.lastCrashNoticePending.value)
+        } finally {
+            com.example.diagnostics.CrashAndAnrMonitor.clearLastCrashFile(context)
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
     }
 }
 

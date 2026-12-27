@@ -25,21 +25,28 @@ enum class TerminalCategory(val label: String) {
     PERMISSION("PERMISSION"),
     SERVICE("SERVICE"),
     NETWORK("NETWORK"),
-    ANR("ANR")
+    ANR("ANR"),
+    UI("UI"),
+    CRASH("CRASH"),
+    DEBUG("DEBUG")
 }
 
 enum class TerminalStatus(val label: String) {
     OK("OK"),
     WARN("WARN"),
-    FAIL("FAIL")
+    FAIL("FAIL"),
+    DEBUG("DEBUG")
 }
 
 enum class TerminalFilter {
     ALL,
     FAILURES,
+    UI,
     MUSIC,
     VOICE,
-    NETWORK
+    NETWORK,
+    CRASH,
+    DEBUG
 }
 
 data class TerminalEvent(
@@ -51,11 +58,15 @@ data class TerminalEvent(
     val stage: String = "",
     val status: TerminalStatus,
     val component: String = "",
+    val screen: String = "",
+    val source: String = "",
     val networkType: String = "unknown",
     val networkValidated: Boolean = false,
     val message: String,
     val exceptionClass: String = "",
     val reason: String = "",
+    val appFrames: String = "",
+    val fullStackTrace: String = "",
     val httpStatusOrCloseCode: Int? = null,
     val retryNumber: Int? = null
 ) {
@@ -70,6 +81,8 @@ object TerminalLogFormatter {
     const val MAX_EVENTS = 500
     const val MAX_MESSAGE_CHARS = 240
     const val MAX_REASON_CHARS = 240
+    const val MAX_STACK_TRACE_LINE_CHARS = 4_000
+    const val APP_PACKAGE_PREFIX = "com.example"
 
     private val apiKeyQueryRegex = Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
     private val bearerRegex = Regex("(Bearer\\s+)[A-Za-z0-9._\\-]+", RegexOption.IGNORE_CASE)
@@ -81,7 +94,10 @@ object TerminalLogFormatter {
     fun filterEvents(events: List<TerminalEvent>, filter: TerminalFilter): List<TerminalEvent> {
         return when (filter) {
             TerminalFilter.ALL -> events
-            TerminalFilter.FAILURES -> events.filter { it.status == TerminalStatus.FAIL }
+            TerminalFilter.FAILURES -> events.filter {
+                it.status == TerminalStatus.FAIL || it.category == TerminalCategory.CRASH
+            }
+            TerminalFilter.UI -> events.filter { it.category == TerminalCategory.UI }
             TerminalFilter.MUSIC -> events.filter {
                 it.category == TerminalCategory.MUSIC || it.category == TerminalCategory.MEDIA_SESSION
             }
@@ -93,7 +109,44 @@ object TerminalLogFormatter {
                     it.category == TerminalCategory.TTS
             }
             TerminalFilter.NETWORK -> events.filter { it.category == TerminalCategory.NETWORK }
+            TerminalFilter.CRASH -> events.filter { it.category == TerminalCategory.CRASH }
+            TerminalFilter.DEBUG -> events.filter {
+                it.category == TerminalCategory.DEBUG || it.status == TerminalStatus.DEBUG
+            }
         }
+    }
+
+    /**
+     * Extracts up to [limit] stack frames belonging to the app package (`com.example.*`),
+     * skipping Android framework and JVM frames.
+     */
+    fun extractAppStackFrames(throwable: Throwable?, limit: Int = 3): List<String> {
+        if (throwable == null || limit <= 0) return emptyList()
+        val frames = mutableListOf<String>()
+        var current: Throwable? = throwable
+        var depthGuard = 0
+        while (current != null && frames.size < limit && depthGuard < 5) {
+            for (el in current.stackTrace) {
+                if (el.className.startsWith(APP_PACKAGE_PREFIX)) {
+                    val simpleClass = el.className.substringAfterLast('.')
+                    val fileLoc = if (!el.fileName.isNullOrBlank() && el.lineNumber > 0) {
+                        "${el.fileName}:${el.lineNumber}"
+                    } else if (el.lineNumber > 0) {
+                        "line ${el.lineNumber}"
+                    } else {
+                        "unknown"
+                    }
+                    val frame = "$simpleClass.${el.methodName}($fileLoc)"
+                    if (frame !in frames) {
+                        frames.add(frame)
+                    }
+                    if (frames.size >= limit) break
+                }
+            }
+            current = current.cause
+            depthGuard++
+        }
+        return frames
     }
 
     fun formatTime(timestampMillis: Long): String {
@@ -122,15 +175,30 @@ object TerminalLogFormatter {
             .ifBlank { "(empty)" }
     }
 
+    fun flattenStackTrace(raw: String, maxChars: Int = MAX_STACK_TRACE_LINE_CHARS): String {
+        return redactSecrets(raw)
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" | ")
+            .take(maxChars)
+    }
+
     fun formatLine(event: TerminalEvent): String {
         val ts = formatFullTimestamp(event.timestampMillis)
         val stagePart = if (event.stage.isNotBlank()) " stage=${event.stage}" else ""
+        val screenPart = if (event.screen.isNotBlank()) " screen=${event.screen}" else ""
         val compPart = if (event.component.isNotBlank()) " comp=${event.component}" else ""
+        val sourcePart = if (event.source.isNotBlank()) " src=\"${sanitizeMessage(event.source, 64)}\"" else ""
         val netPart = " net=${event.networkType}(validated=${event.networkValidated})"
         val verPart = " v${event.appVersionName}(${event.appVersionCode})"
         val retryPart = event.retryNumber?.let { " retry=$it" }.orEmpty()
         val codePart = event.httpStatusOrCloseCode?.let { " code=$it" }.orEmpty()
-        val excPart = if (event.status == TerminalStatus.FAIL && event.exceptionClass.isNotBlank()) {
+        val excPart = if ((event.status == TerminalStatus.FAIL || event.category == TerminalCategory.CRASH) &&
+            event.exceptionClass.isNotBlank()
+        ) {
             " exc=${event.exceptionClass}"
         } else ""
         val reasonPart = if (event.reason.isNotBlank() &&
@@ -138,8 +206,14 @@ object TerminalLogFormatter {
         ) {
             " reason=${sanitizeMessage(event.reason, MAX_REASON_CHARS)}"
         } else ""
+        val framesPart = if (event.appFrames.isNotBlank()) {
+            " frames=[${sanitizeMessage(event.appFrames, 300)}]"
+        } else ""
+        val stackPart = if (event.fullStackTrace.isNotBlank()) {
+            " stack=[${flattenStackTrace(event.fullStackTrace)}]"
+        } else ""
         val safeMsg = redactSecrets(event.message)
-        return "[$ts]$verPart [${event.category.label}] [${event.status.label}]$stagePart$compPart$netPart$retryPart$codePart$excPart msg=$safeMsg$reasonPart"
+        return "[$ts]$verPart [${event.category.label}] [${event.status.label}]$stagePart$screenPart$compPart$sourcePart$netPart$retryPart$codePart$excPart msg=$safeMsg$reasonPart$framesPart$stackPart"
     }
 
     /**
@@ -160,7 +234,7 @@ object TerminalLogFormatter {
         val sorted = events.sortedBy { it.timestampMillis }
         sorted.forEach { ev ->
             countsByCategory[ev.category] = (countsByCategory[ev.category] ?: 0) + 1
-            if (ev.status == TerminalStatus.FAIL) {
+            if (ev.status == TerminalStatus.FAIL || ev.category == TerminalCategory.CRASH) {
                 lastFailureByCategory[ev.category] = ev
             }
         }
@@ -175,13 +249,16 @@ object TerminalLogFormatter {
             val countsLine = countsByCategory.entries.joinToString(", ") { "${it.key.label}=${it.value}" }
             sb.appendLine("Counts by category: $countsLine")
         }
-        val totalFailures = sorted.count { it.status == TerminalStatus.FAIL }
+        val totalFailures = sorted.count { it.status == TerminalStatus.FAIL || it.category == TerminalCategory.CRASH }
         sb.appendLine("Failures: $totalFailures")
         lastFailureByCategory.forEach { (category, latest) ->
-            val failCount = sorted.count { it.category == category && it.status == TerminalStatus.FAIL }
+            val failCount = sorted.count {
+                it.category == category && (it.status == TerminalStatus.FAIL || it.category == TerminalCategory.CRASH)
+            }
             val stageStr = if (latest.stage.isNotBlank()) " [stage=${latest.stage}]" else ""
             val codeStr = latest.httpStatusOrCloseCode?.let { " [code=$it]" }.orEmpty()
             val retryStr = latest.retryNumber?.let { " [retry=$it]" }.orEmpty()
+            val frameStr = if (latest.appFrames.isNotBlank()) " [frames=${latest.appFrames}]" else ""
             val reasonPart = when {
                 latest.exceptionClass.isNotBlank() && latest.reason.isNotBlank() ->
                     "${latest.exceptionClass}: ${latest.reason}"
@@ -189,7 +266,7 @@ object TerminalLogFormatter {
                 latest.exceptionClass.isNotBlank() -> "${latest.exceptionClass}: ${latest.message}"
                 else -> latest.message
             }.let { sanitizeMessage(it, MAX_REASON_CHARS) }
-            sb.appendLine("- ${category.label}: $failCount$stageStr$codeStr$retryStr (latest: $reasonPart)")
+            sb.appendLine("- ${category.label}: $failCount$stageStr$codeStr$retryStr$frameStr (latest: $reasonPart)")
         }
         return sb.toString().trim()
     }
@@ -276,8 +353,22 @@ object JarvisTerminalLog {
     private val _currentState = MutableStateFlow("Idle")
     val currentState: StateFlow<String> = _currentState.asStateFlow()
 
+    private val _lastCrashNoticePending = MutableStateFlow(false)
+    val lastCrashNoticePending: StateFlow<Boolean> = _lastCrashNoticePending.asStateFlow()
+
     @Volatile
     var networkSnapshotProvider: (() -> Pair<String, Boolean>)? = null
+
+    @Volatile
+    var onClearCallback: (() -> Unit)? = null
+
+    fun setLastCrashNoticePending(pending: Boolean) {
+        _lastCrashNoticePending.value = pending
+    }
+
+    fun dismissLastCrashNotice() {
+        _lastCrashNoticePending.value = false
+    }
 
     fun setState(stateLabel: String) {
         val clean = stateLabel.trim().take(80).ifBlank { "Idle" }
@@ -313,6 +404,10 @@ object JarvisTerminalLog {
         reason: String = "",
         stage: String = "",
         component: String = "",
+        screen: String = "",
+        source: String = "",
+        appFrames: String = "",
+        fullStackTrace: String = "",
         httpStatusOrCloseCode: Int? = null,
         retryNumber: Int? = null,
         networkTypeOverride: String? = null,
@@ -332,18 +427,106 @@ object JarvisTerminalLog {
             category = category,
             stage = stage.trim().take(48),
             status = status,
-            component = component.trim().take(64),
+            component = component.trim().take(80),
+            screen = screen.trim().take(48),
+            source = source.trim().take(80),
             networkType = netType.trim().ifBlank { "unknown" }.take(32),
             networkValidated = netValidated,
             message = TerminalLogFormatter.sanitizeMessage(message),
             exceptionClass = exceptionClass.trim().take(80),
             reason = if (reason.isBlank()) "" else TerminalLogFormatter.sanitizeMessage(reason, TerminalLogFormatter.MAX_REASON_CHARS),
+            appFrames = appFrames.trim().take(320),
+            fullStackTrace = if (fullStackTrace.isBlank()) "" else TerminalLogFormatter.flattenStackTrace(fullStackTrace),
             httpStatusOrCloseCode = httpStatusOrCloseCode,
             retryNumber = retryNumber
         )
         _events.update { prev ->
             TerminalLogFormatter.capEvents(prev + event)
         }
+    }
+
+    fun recordUiTap(
+        action: String,
+        screen: String,
+        source: String,
+        detail: String = ""
+    ) {
+        val msg = if (detail.isBlank()) {
+            "$action screen=$screen src=\"$source\""
+        } else {
+            "$action screen=$screen src=\"$source\" $detail"
+        }
+        record(
+            category = TerminalCategory.UI,
+            status = TerminalStatus.OK,
+            stage = action,
+            component = screen,
+            screen = screen,
+            source = source,
+            message = msg
+        )
+    }
+
+    fun recordUiBlocked(
+        action: String,
+        screen: String,
+        source: String,
+        condition: String
+    ) {
+        record(
+            category = TerminalCategory.UI,
+            status = TerminalStatus.WARN,
+            stage = action,
+            component = screen,
+            screen = screen,
+            source = source,
+            reason = condition,
+            message = "BLOCKED $action: $condition"
+        )
+    }
+
+    fun recordDebug(
+        component: String,
+        function: String,
+        message: String,
+        stage: String = "",
+        screen: String = "",
+        source: String = ""
+    ) {
+        record(
+            category = TerminalCategory.DEBUG,
+            status = TerminalStatus.DEBUG,
+            stage = stage,
+            component = if (function.isBlank()) component else "$component.$function",
+            screen = screen,
+            source = source,
+            message = message
+        )
+    }
+
+    fun recordCrash(
+        threadName: String,
+        throwable: Throwable,
+        activeFeature: String,
+        fullStackTrace: String,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        val frames = TerminalLogFormatter.extractAppStackFrames(throwable, limit = 3).joinToString(" -> ")
+        val excClass = throwable.javaClass.simpleName.ifBlank { throwable.javaClass.name }
+        val reason = throwable.message?.takeIf { it.isNotBlank() } ?: excClass
+        record(
+            category = TerminalCategory.CRASH,
+            status = TerminalStatus.FAIL,
+            stage = "UNCAUGHT",
+            component = activeFeature.ifBlank { "App" },
+            screen = activeFeature.ifBlank { "App" },
+            message = "CRASH thread=$threadName $excClass: $reason",
+            exceptionClass = excClass,
+            reason = reason,
+            appFrames = frames,
+            fullStackTrace = fullStackTrace,
+            timestampMillis = timestampMillis
+        )
     }
 
     fun recordOk(
@@ -400,12 +583,14 @@ object JarvisTerminalLog {
         val resolvedReason = reason.ifBlank {
             throwable?.message?.takeIf { it.isNotBlank() } ?: throwable?.javaClass?.simpleName.orEmpty()
         }
+        val frames = TerminalLogFormatter.extractAppStackFrames(throwable, limit = 3).joinToString(" -> ")
         record(
             category = category,
             status = TerminalStatus.FAIL,
             message = message,
             exceptionClass = excClass,
             reason = resolvedReason,
+            appFrames = frames,
             stage = stage,
             component = component,
             httpStatusOrCloseCode = httpStatusOrCloseCode,
@@ -425,6 +610,11 @@ object JarvisTerminalLog {
 
     fun clear() {
         _events.value = emptyList()
+        _lastCrashNoticePending.value = false
+        try {
+            onClearCallback?.invoke()
+        } catch (_: Throwable) {
+        }
     }
 
     fun buildSummary(): String {

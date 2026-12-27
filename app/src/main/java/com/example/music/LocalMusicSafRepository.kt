@@ -169,11 +169,51 @@ class LocalMusicSafRepository(private val context: Context) {
     }
 
     fun playTrack(track: LocalAudioTrack, logTap: Boolean = true): Boolean {
-        if (currentTracks.isNotEmpty() && MediaPlaybackBus.state.value.playlist.isEmpty()) {
-            MediaPlaybackBus.setPlaylist(currentTracks)
+        JarvisTerminalLog.recordDebug(
+            component = "LocalMusicSafRepository",
+            function = "playTrack",
+            stage = MediaPlaybackBus.STAGE_PLAY_TAP,
+            message = "enter title=${track.title} cachedTracks=${currentTracks.size}"
+        )
+        return try {
+            try {
+                if (currentTracks.isNotEmpty() && MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                    MediaPlaybackBus.setPlaylist(currentTracks)
+                }
+            } catch (t: Throwable) {
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.MUSIC,
+                    stage = MediaPlaybackBus.STAGE_PLAY_TAP,
+                    component = "LocalMusicSafRepository",
+                    message = "PLAY: sync playlist failed",
+                    throwable = t
+                )
+            }
+            JarvisTerminalLog.recordDebug(
+                component = "LocalMusicSafRepository",
+                function = "playTrack",
+                stage = MediaPlaybackBus.STAGE_SERVICE_START,
+                message = "PLAY: before MediaPlaybackBus.playTrack title=${track.title}"
+            )
+            MediaPlaybackBus.playTrack(context, track, logTap = logTap)
+            true
+        } catch (t: Throwable) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_SERVICE_START,
+                component = "LocalMusicSafRepository",
+                message = "PLAY: LocalMusicSafRepository.playTrack failed",
+                throwable = t
+            )
+            false
+        } finally {
+            JarvisTerminalLog.recordDebug(
+                component = "LocalMusicSafRepository",
+                function = "playTrack",
+                stage = MediaPlaybackBus.STAGE_SERVICE_START,
+                message = "exit title=${track.title}"
+            )
         }
-        MediaPlaybackBus.playTrack(context, track, logTap = logTap)
-        return true
     }
 
     fun pause(): Boolean = MediaPlaybackBus.pause(context)

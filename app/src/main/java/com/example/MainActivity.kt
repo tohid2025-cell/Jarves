@@ -14,6 +14,12 @@ import com.example.voice.LiveVoiceServiceBus
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.example.diagnostics.JarvisTerminalLog.recordDebug(
+            component = "MainActivity",
+            function = "onCreate",
+            stage = "LIFECYCLE",
+            message = "enter"
+        )
         super.onCreate(savedInstanceState)
         AppStrings.init(applicationContext)
         enableEdgeToEdge(
@@ -25,6 +31,12 @@ class MainActivity : ComponentActivity() {
                 JarvisApp()
             }
         }
+        com.example.diagnostics.JarvisTerminalLog.recordDebug(
+            component = "MainActivity",
+            function = "onCreate",
+            stage = "LIFECYCLE",
+            message = "exit"
+        )
     }
 
     override fun onStart() {

@@ -26,5 +26,11 @@ class JarvisApplication : Application() {
             )
         }
         MicOwnershipManager.clearStaleOnStartup()
+        JarvisTerminalLog.recordDebug(
+            component = "JarvisApplication",
+            function = "onCreate",
+            stage = "STARTUP",
+            message = "Startup complete v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) sdk=${android.os.Build.VERSION.SDK_INT}; PlayButton targets: Settings.LocalMusic, MemoryHub.OfflineMusic"
+        )
     }
 }

@@ -431,6 +431,7 @@ class DiagnosticsStore(private val context: Context) {
 object CrashAndAnrMonitor {
     private const val ANR_CHECK_INTERVAL_MS = 5_000L
     private const val ANR_TIMEOUT_MS = 5_000L
+    const val LAST_CRASH_FILE_NAME = "last_crash.json"
 
     private val installed = AtomicBoolean(false)
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
@@ -439,30 +440,112 @@ object CrashAndAnrMonitor {
         Thread(r, "jarvis-diag-writer").apply { isDaemon = true }
     }
 
+    fun saveLastCrashFile(context: Context, threadName: String, activeFeature: String, throwable: Throwable, fullStackTrace: String, timestampMillis: Long = System.currentTimeMillis()) {
+        try {
+            val frames = TerminalLogFormatter.extractAppStackFrames(throwable, limit = 3).joinToString(" -> ")
+            val obj = JSONObject()
+                .put("timestampMillis", timestampMillis)
+                .put("threadName", threadName)
+                .put("activeFeature", activeFeature)
+                .put("exceptionClass", throwable.javaClass.simpleName.ifBlank { throwable.javaClass.name })
+                .put("reason", throwable.message?.takeIf { it.isNotBlank() } ?: throwable.javaClass.simpleName)
+                .put("appFrames", frames)
+                .put("fullStackTrace", DiagnosticsCodec.truncateStackTrace(fullStackTrace))
+            val file = File(context.filesDir, LAST_CRASH_FILE_NAME)
+            val tmp = File(context.filesDir, "$LAST_CRASH_FILE_NAME.tmp")
+            tmp.writeText(obj.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun loadLastCrashIntoTerminalIfPresent(context: Context): Boolean {
+        val file = File(context.filesDir, LAST_CRASH_FILE_NAME)
+        if (!file.exists()) return false
+        return try {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val ts = obj.optLong("timestampMillis", System.currentTimeMillis())
+            val threadName = obj.optString("threadName", "unknown")
+            val activeFeature = obj.optString("activeFeature", "App")
+            val excClass = obj.optString("exceptionClass", "Exception")
+            val reason = obj.optString("reason", excClass)
+            val appFrames = obj.optString("appFrames", "")
+            val fullStack = obj.optString("fullStackTrace", "")
+            JarvisTerminalLog.record(
+                category = TerminalCategory.CRASH,
+                status = TerminalStatus.FAIL,
+                stage = "LAST_CRASH",
+                component = activeFeature,
+                screen = activeFeature,
+                message = "CRASH thread=$threadName $excClass: $reason",
+                exceptionClass = excClass,
+                reason = reason,
+                appFrames = appFrames,
+                fullStackTrace = fullStack,
+                timestampMillis = ts
+            )
+            JarvisTerminalLog.setLastCrashNoticePending(true)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun clearLastCrashFile(context: Context) {
+        try {
+            val file = File(context.filesDir, LAST_CRASH_FILE_NAME)
+            if (file.exists()) file.delete()
+        } catch (_: Throwable) {
+        }
+    }
+
     fun install(context: Context) {
         if (!installed.compareAndSet(false, true)) return
         val appContext = context.applicationContext
         val store = DiagnosticsStore(appContext)
         storeRef = store
 
-        // 1. Uncaught crash handler (persists synchronously before delegating to system handler)
+        JarvisTerminalLog.onClearCallback = { clearLastCrashFile(appContext) }
+        loadLastCrashIntoTerminalIfPresent(appContext)
+
+        // 1. Uncaught crash handler (persists synchronously to Terminal + small file before delegating)
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
                 val sw = StringWriter()
                 throwable.printStackTrace(PrintWriter(sw))
+                val fullStack = sw.toString()
                 val summary = "${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()}".trim()
                 val now = System.currentTimeMillis()
+                val activeFeature = ActiveFeatureTracker.current()
+                JarvisTerminalLog.recordCrash(
+                    threadName = thread.name,
+                    throwable = throwable,
+                    activeFeature = activeFeature,
+                    fullStackTrace = fullStack,
+                    timestampMillis = now
+                )
+                saveLastCrashFile(
+                    context = appContext,
+                    threadName = thread.name,
+                    activeFeature = activeFeature,
+                    throwable = throwable,
+                    fullStackTrace = fullStack,
+                    timestampMillis = now
+                )
                 val event = DiagnosticEvent(
                     type = DiagnosticEventType.CRASH,
                     timestampMillis = now,
                     lastOccurrenceMillis = now,
                     repeatCount = 1,
                     threadName = thread.name,
-                    activeFeature = ActiveFeatureTracker.current(),
-                    topFrame = DiagnosticsCodec.extractTopFrame(summary, sw.toString()),
+                    activeFeature = activeFeature,
+                    topFrame = DiagnosticsCodec.extractTopFrame(summary, fullStack),
                     summary = summary.take(240),
-                    stackTrace = DiagnosticsCodec.truncateStackTrace(sw.toString())
+                    stackTrace = DiagnosticsCodec.truncateStackTrace(fullStack)
                 )
                 store.appendEventSync(event)
             } catch (_: Exception) {

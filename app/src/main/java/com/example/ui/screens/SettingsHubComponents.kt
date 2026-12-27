@@ -48,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.diagnostics.JarvisTerminalLog
 import com.example.domain.CapabilityItem
 import com.example.domain.CapabilityStatus
 import com.example.music.LocalAudioTrack
@@ -216,6 +218,25 @@ fun SettingsMusicPage(
     var labelInput by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf(false) }
 
+    LaunchedEffect(uiState.localMusicTracks.size) {
+        JarvisTerminalLog.recordDebug(
+            component = "SettingsMusicPage",
+            function = "wiring",
+            message = "PlayButton wired: Settings.LocalMusic tracks=${uiState.localMusicTracks.size}",
+            stage = "WIRING",
+            screen = "Settings",
+            source = "Settings > Local music list"
+        )
+    }
+    LaunchedEffect(Unit) {
+        JarvisTerminalLog.recordUiBlocked(
+            action = "MUTE_ADS_SWITCH",
+            screen = "Settings",
+            source = "Settings > Mute mic during ads",
+            condition = "zero_dom_policy_disabled"
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1. YouTube Policy Notice (EN/BN)
         Surface(
@@ -268,7 +289,14 @@ fun SettingsMusicPage(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = onPickMusicFolder,
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_PICK_FOLDER_TAP",
+                                screen = "Settings",
+                                source = "Settings > Local music folder"
+                            )
+                            onPickMusicFolder()
+                        },
                         modifier = Modifier.testTag("music_pick_folder_button")
                     ) {
                         Text(
@@ -279,19 +307,28 @@ fun SettingsMusicPage(
                         )
                     }
                     if (uiState.musicFolderUri.isNotBlank()) {
-                        OutlinedButton(onClick = onClearMusicFolder) {
+                        OutlinedButton(onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_CLEAR_FOLDER_TAP",
+                                screen = "Settings",
+                                source = "Settings > Local music folder"
+                            )
+                            onClearMusicFolder()
+                        }) {
                             Text(stringResource(R.string.music_local_clear_folder))
                         }
                     }
                 }
                 val localContext = LocalContext.current
-                var pendingTrackToPlay by remember { mutableStateOf<LocalAudioTrack?>(null) }
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
-                ) { _ ->
-                    // Proceed with playback even if notification permission is denied (Terminal logs WARN).
-                    pendingTrackToPlay?.let { onPlayLocalTrack(it) }
-                    pendingTrackToPlay = null
+                ) { granted ->
+                    JarvisTerminalLog.recordDebug(
+                        component = "SettingsMusicPage",
+                        function = "notifPermissionResult",
+                        message = "POST_NOTIFICATIONS granted=$granted",
+                        screen = "Settings"
+                    )
                 }
                 if (!uiState.localMusicError.isNullOrBlank()) {
                     Surface(
@@ -326,7 +363,14 @@ fun SettingsMusicPage(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { com.example.music.MediaPlaybackBus.playPrevious(localContext) },
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "PREV_TAP",
+                                        screen = "Settings",
+                                        source = "Settings > Local music controls"
+                                    )
+                                    com.example.music.MediaPlaybackBus.playPrevious(localContext)
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -341,8 +385,18 @@ fun SettingsMusicPage(
                             OutlinedButton(
                                 onClick = {
                                     if (uiState.isLocalMusicPlaying) {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "PAUSE_TAP",
+                                            screen = "Settings",
+                                            source = "Settings > Local music controls"
+                                        )
                                         com.example.music.MediaPlaybackBus.pause(localContext)
                                     } else {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "RESUME_TAP",
+                                            screen = "Settings",
+                                            source = "Settings > Local music controls"
+                                        )
                                         com.example.music.MediaPlaybackBus.resume(localContext)
                                     }
                                 },
@@ -366,7 +420,14 @@ fun SettingsMusicPage(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { com.example.music.MediaPlaybackBus.playNext(localContext) },
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "NEXT_TAP",
+                                        screen = "Settings",
+                                        source = "Settings > Local music controls"
+                                    )
+                                    com.example.music.MediaPlaybackBus.playNext(localContext)
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -379,7 +440,14 @@ fun SettingsMusicPage(
                                 )
                             }
                             OutlinedButton(
-                                onClick = onStopAllMusic,
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "STOP_TAP",
+                                        screen = "Settings",
+                                        source = "Settings > Local music controls"
+                                    )
+                                    onStopAllMusic()
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -407,6 +475,12 @@ fun SettingsMusicPage(
                                 else Color.Transparent
                             )
                             .clickable {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "PLAY_TAP",
+                                    screen = "Settings",
+                                    source = "Settings > Local music list",
+                                    detail = "idx=$idx title=${track.title}"
+                                )
                                 val isLiveActive = uiState.voiceState != com.example.model.VoiceSessionState.IDLE || uiState.isLiveSpeaking
                                 val isSpeaking = uiState.voiceState == com.example.model.VoiceSessionState.SPEAKING || uiState.isLiveSpeaking
                                 val isListLoading = uiState.musicFolderUri.isNotBlank() &&
@@ -426,7 +500,6 @@ fun SettingsMusicPage(
                                         Manifest.permission.POST_NOTIFICATIONS
                                     ) != PackageManager.PERMISSION_GRANTED
                                 ) {
-                                    pendingTrackToPlay = null
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             }
@@ -475,12 +548,26 @@ fun SettingsMusicPage(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = onOpenNotificationAccess,
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_NOTIF_SETTINGS_OPEN",
+                                screen = "Settings",
+                                source = "Settings > Notification Access"
+                            )
+                            onOpenNotificationAccess()
+                        },
                         modifier = Modifier.testTag("music_open_notif_settings_button")
                     ) {
                         Text(stringResource(R.string.music_notif_open_settings))
                     }
-                    TextButton(onClick = onRefreshNotificationAccess) {
+                    TextButton(onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "MUSIC_NOTIF_REFRESH",
+                            screen = "Settings",
+                            source = "Settings > Notification Access"
+                        )
+                        onRefreshNotificationAccess()
+                    }) {
                         Text(stringResource(R.string.cap_refresh_button))
                     }
                 }
@@ -507,13 +594,29 @@ fun SettingsMusicPage(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = uiState.musicPauseSeconds == MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
-                        onClick = { onPauseSecondsChange(MusicUrlPolicy.DEFAULT_PAUSE_SECONDS) },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_PAUSE_TIMER_CHIP",
+                                screen = "Settings",
+                                source = "Settings > Pause timer",
+                                detail = "sec=5"
+                            )
+                            onPauseSecondsChange(MusicUrlPolicy.DEFAULT_PAUSE_SECONDS)
+                        },
                         label = { Text("5s") },
                         modifier = Modifier.testTag("music_pause_5s_chip")
                     )
                     FilterChip(
                         selected = uiState.musicPauseSeconds == MusicUrlPolicy.ALT_PAUSE_SECONDS,
-                        onClick = { onPauseSecondsChange(MusicUrlPolicy.ALT_PAUSE_SECONDS) },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_PAUSE_TIMER_CHIP",
+                                screen = "Settings",
+                                source = "Settings > Pause timer",
+                                detail = "sec=10"
+                            )
+                            onPauseSecondsChange(MusicUrlPolicy.ALT_PAUSE_SECONDS)
+                        },
                         label = { Text("10s") },
                         modifier = Modifier.testTag("music_pause_10s_chip")
                     )
@@ -590,6 +693,11 @@ fun SettingsMusicPage(
                 )
                 Button(
                     onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "MUSIC_URL_ADD_TAP",
+                            screen = "Settings",
+                            source = "Settings > Saved music URLs"
+                        )
                         val ok = onAddMusicUrl(urlInput, labelInput)
                         if (ok) {
                             urlInput = ""
@@ -597,6 +705,12 @@ fun SettingsMusicPage(
                             urlError = false
                         } else {
                             urlError = true
+                            JarvisTerminalLog.recordUiBlocked(
+                                action = "MUSIC_URL_ADD_TAP",
+                                screen = "Settings",
+                                source = "Settings > Saved music URLs",
+                                condition = "invalid_url"
+                            )
                         }
                     },
                     modifier = Modifier.testTag("music_url_save_button")
@@ -649,12 +763,28 @@ fun SettingsMusicPage(
                             )
                         }
                         TextButton(
-                            onClick = { onOpenMusicUrl(link) },
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "MUSIC_URL_OPEN_TAP",
+                                    screen = "Settings",
+                                    source = "Settings > Saved music URLs",
+                                    detail = "id=${link.id}"
+                                )
+                                onOpenMusicUrl(link)
+                            },
                             modifier = Modifier.testTag("music_url_open_${link.id}")
                         ) {
                             Text(stringResource(R.string.music_url_open_button))
                         }
-                        IconButton(onClick = { onRemoveMusicUrl(link.id) }) {
+                        IconButton(onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MUSIC_URL_REMOVE_TAP",
+                                screen = "Settings",
+                                source = "Settings > Saved music URLs",
+                                detail = "id=${link.id}"
+                            )
+                            onRemoveMusicUrl(link.id)
+                        }) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.music_url_remove_desc),

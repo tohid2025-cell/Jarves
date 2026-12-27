@@ -124,28 +124,74 @@ object MediaPlaybackBus {
     }
 
     fun playTrack(context: Context, track: LocalAudioTrack, logTap: Boolean = true) {
-        val appCtx = context.applicationContext
-        if (logTap) {
-            logPlayTap(track = track, source = "MediaPlaybackBus")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            JarvisTerminalLog.recordWarn(
-                category = TerminalCategory.PERMISSION,
+        JarvisTerminalLog.recordDebug(
+            component = "MediaPlaybackBus",
+            function = "playTrack",
+            stage = STAGE_PLAY_TAP,
+            message = "enter title=${track.title}"
+        )
+        try {
+            val appCtx = context.applicationContext
+            if (logTap) {
+                logPlayTap(track = track, source = "MediaPlaybackBus")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.PERMISSION,
+                    stage = STAGE_SERVICE_START,
+                    component = "MediaPlaybackBus",
+                    message = "POST_NOTIFICATIONS not granted; media notification may be hidden",
+                    reason = "Enable notifications for media controls"
+                )
+            }
+            val intent = try {
+                Intent(appCtx, MediaPlaybackService::class.java).apply {
+                    action = MediaPlaybackService.ACTION_PLAY_TRACK
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_URI, track.uriString)
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_TITLE, track.title)
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_DISPLAY_NAME, track.displayName)
+                }
+            } catch (t: Throwable) {
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.MUSIC,
+                    stage = STAGE_SERVICE_START,
+                    component = "MediaPlaybackBus",
+                    message = "PLAY: build intent failed",
+                    throwable = t
+                )
+                return
+            }
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackBus",
+                function = "playTrack",
+                stage = STAGE_SERVICE_START,
+                message = "PLAY: before service start title=${track.title}"
+            )
+            startOrDeliver(appCtx, intent, allowStartForeground = true, actionLabel = "ACTION_PLAY_TRACK")
+        } catch (t: Throwable) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.MUSIC,
                 stage = STAGE_SERVICE_START,
                 component = "MediaPlaybackBus",
-                message = "POST_NOTIFICATIONS not granted; media notification may be hidden",
-                reason = "Enable notifications for media controls"
+                message = "PLAY: unexpected error in MediaPlaybackBus.playTrack",
+                throwable = t
+            )
+            _state.value = _state.value.copy(
+                isPlaying = false,
+                isPaused = false,
+                isPreparing = false,
+                lastError = "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            )
+        } finally {
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackBus",
+                function = "playTrack",
+                stage = STAGE_SERVICE_START,
+                message = "exit title=${track.title}"
             )
         }
-        val intent = Intent(appCtx, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_PLAY_TRACK
-            putExtra(MediaPlaybackService.EXTRA_TRACK_URI, track.uriString)
-            putExtra(MediaPlaybackService.EXTRA_TRACK_TITLE, track.title)
-            putExtra(MediaPlaybackService.EXTRA_TRACK_DISPLAY_NAME, track.displayName)
-        }
-        startOrDeliver(appCtx, intent, allowStartForeground = true, actionLabel = "ACTION_PLAY_TRACK")
     }
 
     fun pause(context: Context): Boolean {
@@ -361,8 +407,24 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        JarvisTerminalLog.recordDebug(
+            component = "MediaPlaybackService",
+            function = "onStartCommand",
+            stage = MediaPlaybackBus.STAGE_SERVICE_START,
+            message = "enter action=${intent?.action ?: "null"} startId=$startId sdk=${Build.VERSION.SDK_INT}"
+        )
         MediaPlaybackBus.activeService = this
-        ensureNotificationChannel()
+        try {
+            ensureNotificationChannel()
+        } catch (t: Throwable) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.SERVICE,
+                stage = MediaPlaybackBus.STAGE_FGS_START,
+                component = "MediaPlaybackService",
+                message = "PLAY: ensureNotificationChannel failed",
+                throwable = t
+            )
+        }
         val action = intent?.action.orEmpty()
         JarvisTerminalLog.recordOk(
             category = TerminalCategory.SERVICE,
@@ -372,39 +434,46 @@ class MediaPlaybackService : Service() {
         )
         when (action) {
             ACTION_PLAY_TRACK -> {
-                val uri = intent?.getStringExtra(EXTRA_TRACK_URI).orEmpty()
-                val title = intent?.getStringExtra(EXTRA_TRACK_TITLE).orEmpty()
-                val displayName = intent?.getStringExtra(EXTRA_TRACK_DISPLAY_NAME).orEmpty()
-                if (uri.isBlank()) {
-                    promoteForegroundOrLog(
-                        title = title.ifBlank { getString(R.string.music_notif_idle_title) },
-                        isPlaying = false
+                try {
+                    val uri = intent?.getStringExtra(EXTRA_TRACK_URI).orEmpty()
+                    val title = intent?.getStringExtra(EXTRA_TRACK_TITLE).orEmpty()
+                    val displayName = intent?.getStringExtra(EXTRA_TRACK_DISPLAY_NAME).orEmpty()
+                    if (uri.isBlank()) {
+                        promoteForegroundOrLog(
+                            title = title.ifBlank { getString(R.string.music_notif_idle_title) },
+                            isPlaying = false
+                        )
+                        reportError(
+                            trackTitle = title.ifBlank { "unknown" },
+                            throwable = IllegalArgumentException("Empty track URI"),
+                            reason = "Cannot play track because its URI is empty",
+                            stage = MediaPlaybackBus.STAGE_PREPARE
+                        )
+                    } else {
+                        val track = LocalAudioTrack(
+                            uriString = uri,
+                            displayName = displayName.ifBlank { title.ifBlank { "track" } },
+                            title = title.ifBlank { displayName.ifBlank { "Track" } }
+                        )
+                        // Activate single MediaSession and promote to foreground immediately (within 5s window).
+                        promoteForegroundOrLog(title = track.title, isPlaying = true, sessionState = PlaybackState.STATE_BUFFERING)
+                        handlePlayTrack(track)
+                    }
+                } catch (t: Throwable) {
+                    JarvisTerminalLog.recordFailure(
+                        category = TerminalCategory.MUSIC,
+                        stage = MediaPlaybackBus.STAGE_FGS_START,
+                        component = "MediaPlaybackService",
+                        message = "PLAY: onStartCommand ACTION_PLAY_TRACK failed",
+                        throwable = t
                     )
-                    reportError(
-                        trackTitle = title.ifBlank { "unknown" },
-                        throwable = IllegalArgumentException("Empty track URI"),
-                        reason = "Cannot play track because its URI is empty",
-                        stage = MediaPlaybackBus.STAGE_PREPARE
-                    )
-                } else {
-                    val track = LocalAudioTrack(
-                        uriString = uri,
-                        displayName = displayName.ifBlank { title.ifBlank { "track" } },
-                        title = title.ifBlank { displayName.ifBlank { "Track" } }
-                    )
-                    // Activate MediaSession and promote to foreground immediately (within 5s window).
-                    ensureMediaSessionActive()
-                    updateMediaSessionState(title = track.title, isPlaying = false, isPaused = false, keepActive = true)
-                    promoteForegroundOrLog(title = track.title, isPlaying = true)
-                    handlePlayTrack(track)
                 }
             }
             ACTION_PAUSE -> handlePause()
             ACTION_RESUME -> {
                 val curTitle = MediaPlaybackBus.state.value.currentTrackTitle
                     ?: getString(R.string.music_notif_idle_title)
-                ensureMediaSessionActive()
-                promoteForegroundOrLog(title = curTitle, isPlaying = true)
+                promoteForegroundOrLog(title = curTitle, isPlaying = true, sessionState = PlaybackState.STATE_BUFFERING)
                 handleResume()
             }
             ACTION_NEXT -> {
@@ -427,6 +496,12 @@ class MediaPlaybackService : Service() {
                 }
             }
         }
+        JarvisTerminalLog.recordDebug(
+            component = "MediaPlaybackService",
+            function = "onStartCommand",
+            stage = MediaPlaybackBus.STAGE_SERVICE_START,
+            message = "exit action=${action.ifBlank { "null" }}"
+        )
         return START_NOT_STICKY
     }
 
@@ -559,7 +634,23 @@ class MediaPlaybackService : Service() {
     }
 
     internal fun handlePlayTrack(track: LocalAudioTrack) {
-        releasePlayer()
+        JarvisTerminalLog.recordDebug(
+            component = "MediaPlaybackService",
+            function = "handlePlayTrack",
+            stage = MediaPlaybackBus.STAGE_PREPARE,
+            message = "enter title=${track.title}"
+        )
+        try {
+            releasePlayer()
+        } catch (t: Throwable) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_PREPARE,
+                component = "MediaPlaybackService",
+                message = "PLAY: releasePlayer before prepare failed",
+                throwable = t
+            )
+        }
         pausedByTransientFocusLoss = false
 
         val playlist = MediaPlaybackBus.state.value.playlist
@@ -587,18 +678,30 @@ class MediaPlaybackService : Service() {
         val parsedUri = try {
             Uri.parse(track.uriString)
         } catch (e: Exception) {
-            reportError(track.title, e, "Invalid file URI syntax", stage = MediaPlaybackBus.STAGE_PREPARE)
+            reportError(track.title, e, "PLAY: parse SAF URI failed - Invalid file URI syntax", stage = MediaPlaybackBus.STAGE_PREPARE)
             return
         }
 
-        val hasPersistedGrant = runCatching {
-            contentResolver.persistedUriPermissions.any { it.isReadPermission && parsedUri.toString().startsWith(it.uri.toString().substringBeforeLast("/document/")) }
-        }.getOrDefault(false)
+        val hasPersistedGrant = try {
+            contentResolver.persistedUriPermissions.any {
+                it.isReadPermission && parsedUri.toString().startsWith(it.uri.toString().substringBeforeLast("/document/"))
+            }
+        } catch (t: Throwable) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.PERMISSION,
+                stage = MediaPlaybackBus.STAGE_PREPARE,
+                component = "MediaPlaybackService",
+                message = "PLAY: check persistedUriPermissions failed",
+                throwable = t
+            )
+            false
+        }
+        val persistedCount = runCatching { contentResolver.persistedUriPermissions.size }.getOrDefault(-1)
         JarvisTerminalLog.recordOk(
             category = TerminalCategory.MUSIC,
             stage = MediaPlaybackBus.STAGE_PREPARE,
             component = "MediaPlaybackService",
-            message = "PREPARE opening SAF fd persistedGrant=$hasPersistedGrant title=${track.title}"
+            message = "PREPARE opening SAF fd persistedGrant=$hasPersistedGrant persistedCount=$persistedCount title=${track.title}"
         )
 
         val pfd = try {
@@ -683,6 +786,12 @@ class MediaPlaybackService : Service() {
                         component = "MediaPlaybackService",
                         message = "PREPARE succeeded title=${track.title} durationMs=${runCatching { preparedPlayer.duration }.getOrDefault(-1)}"
                     )
+                    JarvisTerminalLog.recordDebug(
+                        component = "MediaPlaybackService",
+                        function = "onPrepared",
+                        stage = MediaPlaybackBus.STAGE_PLAY_START,
+                        message = "enter title=${track.title}"
+                    )
                     try {
                         preparedPlayer.setVolume(1.0f, 1.0f)
                         preparedPlayer.start()
@@ -704,7 +813,14 @@ class MediaPlaybackService : Service() {
                             message = "PLAY_START audible playback started title=${track.title}"
                         )
                     } catch (e: Exception) {
-                        reportError(track.title, e, "Failed to start MediaPlayer", stage = MediaPlaybackBus.STAGE_PLAY_START)
+                        reportError(track.title, e, "PLAY: Failed to start MediaPlayer", stage = MediaPlaybackBus.STAGE_PLAY_START)
+                    } finally {
+                        JarvisTerminalLog.recordDebug(
+                            component = "MediaPlaybackService",
+                            function = "onPrepared",
+                            stage = MediaPlaybackBus.STAGE_PLAY_START,
+                            message = "exit title=${track.title}"
+                        )
                     }
                 }
                 setOnCompletionListener { completedPlayer ->
@@ -738,15 +854,27 @@ class MediaPlaybackService : Service() {
                     )
                     true
                 }
+                JarvisTerminalLog.recordDebug(
+                    component = "MediaPlaybackService",
+                    function = "handlePlayTrack",
+                    stage = MediaPlaybackBus.STAGE_PREPARE,
+                    message = "PLAY: before prepareAsync title=${track.title}"
+                )
                 prepareAsync()
             }
             mediaPlayer = mp
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackService",
+                function = "handlePlayTrack",
+                stage = MediaPlaybackBus.STAGE_PREPARE,
+                message = "exit (prepareAsync dispatched) title=${track.title}"
+            )
         } catch (e: Exception) {
             releasePlayer()
             reportError(
                 track.title,
                 e,
-                "Failed to prepare audio file: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
+                "PLAY: Failed to prepare audio file: ${e.javaClass.simpleName}: ${e.message ?: track.displayName}",
                 stage = MediaPlaybackBus.STAGE_PREPARE
             )
         }
@@ -1015,17 +1143,42 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    internal fun promoteForegroundOrLog(title: String, isPlaying: Boolean) {
+    internal fun promoteForegroundOrLog(
+        title: String,
+        isPlaying: Boolean,
+        sessionState: Int? = null
+    ) {
+        JarvisTerminalLog.recordDebug(
+            component = "MediaPlaybackService",
+            function = "promoteForegroundOrLog",
+            stage = MediaPlaybackBus.STAGE_FGS_START,
+            message = "enter title=$title isPlaying=$isPlaying isForegroundStarted=$isForegroundStarted"
+        )
         ensureNotificationChannel()
         ensureMediaSessionActive()
-        updateMediaSessionState(
-            title = title,
-            isPlaying = isPlaying,
-            isPaused = !isPlaying && MediaPlaybackBus.state.value.isPaused,
-            keepActive = true
-        )
+        if (sessionState != null) {
+            updateMediaSessionState(
+                title = title,
+                isPlaying = sessionState == PlaybackState.STATE_PLAYING,
+                isPaused = sessionState == PlaybackState.STATE_PAUSED,
+                keepActive = sessionState != PlaybackState.STATE_STOPPED
+            )
+        } else if (mediaSession?.isActive != true) {
+            updateMediaSessionState(
+                title = title,
+                isPlaying = isPlaying,
+                isPaused = !isPlaying && MediaPlaybackBus.state.value.isPaused,
+                keepActive = true
+            )
+        }
         if (isForegroundStarted) {
             refreshNotification(title, isPlaying)
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackService",
+                function = "promoteForegroundOrLog",
+                stage = MediaPlaybackBus.STAGE_FGS_START,
+                message = "exit (refreshed existing foreground notification)"
+            )
             return
         }
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1034,6 +1187,12 @@ class MediaPlaybackService : Service() {
             0
         }
         try {
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackService",
+                function = "promoteForegroundOrLog",
+                stage = MediaPlaybackBus.STAGE_FGS_START,
+                message = "PLAY: before startForeground fgType=$fgType"
+            )
             val notification = buildNotification(title, isPlaying)
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
             isForegroundStarted = true
@@ -1055,7 +1214,7 @@ class MediaPlaybackService : Service() {
                 category = TerminalCategory.MUSIC,
                 stage = MediaPlaybackBus.STAGE_FGS_START,
                 component = "MediaPlaybackService",
-                message = "FGS_START failed: $reason",
+                message = "PLAY: FGS_START failed: $reason",
                 throwable = t,
                 reason = reason
             )
@@ -1066,6 +1225,13 @@ class MediaPlaybackService : Service() {
                 message = "Could not promote MediaPlaybackService to foreground",
                 throwable = t,
                 reason = reason
+            )
+        } finally {
+            JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackService",
+                function = "promoteForegroundOrLog",
+                stage = MediaPlaybackBus.STAGE_FGS_START,
+                message = "exit isForegroundStarted=$isForegroundStarted"
             )
         }
     }

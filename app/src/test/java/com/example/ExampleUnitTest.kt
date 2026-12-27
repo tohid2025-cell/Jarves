@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v239VersionManifestMatchesBuildConfig() {
-        assertEquals(50, BuildConfig.VERSION_CODE)
-        assertEquals("2.39", BuildConfig.VERSION_NAME)
+    fun v240VersionManifestMatchesBuildConfig() {
+        assertEquals(51, BuildConfig.VERSION_CODE)
+        assertEquals("2.40", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(50, parsed!!.versionCode)
-        assertEquals("2.39", parsed.versionName)
+        assertEquals(51, parsed!!.versionCode)
+        assertEquals("2.40", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.39"))
-        assertTrue(parsed.changelogBn.contains("v2.39"))
+        assertTrue(parsed.changelogEn.contains("v2.40"))
+        assertTrue(parsed.changelogBn.contains("v2.40"))
     }
 
     @Test
@@ -2648,6 +2648,83 @@ class ExampleUnitTest {
             assertTrue(fullLog.contains("[MEDIA_SESSION] [OK] stage=SESSION_CREATE"))
             assertTrue(fullLog.contains("[MEDIA_SESSION] [OK] stage=SESSION_STATE"))
             assertTrue(fullLog.contains("cap=500"))
+        } finally {
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
+    }
+
+    @Test
+    fun v240TracingFiltersAndAppFramesTest() {
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        try {
+            com.example.diagnostics.JarvisTerminalLog.recordUiTap(
+                action = "PLAY_TAP",
+                screen = "Settings",
+                source = "Settings > Local music list",
+                detail = "idx=0 title=TestTrack"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordUiBlocked(
+                action = "MUTE_ADS_SWITCH",
+                screen = "Settings",
+                source = "Settings > Mute mic during ads",
+                condition = "zero_dom_policy_disabled"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordDebug(
+                component = "MediaPlaybackService",
+                function = "onStartCommand",
+                message = "enter action=ACTION_PLAY_TRACK",
+                stage = "ENTER"
+            )
+            val syntheticError = IllegalStateException("boom").apply {
+                stackTrace = arrayOf(
+                    StackTraceElement("android.os.Handler", "dispatchMessage", "Handler.java", 107),
+                    StackTraceElement("com.example.music.MediaPlaybackService", "startTrack", "MediaPlaybackService.kt", 120),
+                    StackTraceElement("com.example.music.LocalMusicSafRepository", "playTrack", "LocalMusicSafRepository.kt", 88),
+                    StackTraceElement("com.example.ui.JarvisViewModel", "playLocalMusicTrack", "JarvisViewModel.kt", 5900),
+                    StackTraceElement("com.example.ui.screens.SettingsHubComponentsKt", "invoke", "SettingsHubComponents.kt", 412)
+                )
+            }
+            val frames = com.example.diagnostics.TerminalLogFormatter.extractAppStackFrames(syntheticError, limit = 3)
+            assertEquals(
+                listOf(
+                    "MediaPlaybackService.startTrack(MediaPlaybackService.kt:120)",
+                    "LocalMusicSafRepository.playTrack(LocalMusicSafRepository.kt:88)",
+                    "JarvisViewModel.playLocalMusicTrack(JarvisViewModel.kt:5900)"
+                ),
+                frames
+            )
+            assertFalse(frames.any { it.contains("Handler") })
+
+            com.example.diagnostics.JarvisTerminalLog.recordCrash(
+                threadName = "main",
+                throwable = syntheticError,
+                activeFeature = "Settings",
+                fullStackTrace = "IllegalStateException: boom\n    at com.example.music.MediaPlaybackService.startTrack(MediaPlaybackService.kt:120)"
+            )
+
+            val allEvents = com.example.diagnostics.JarvisTerminalLog.events.value
+            val uiEvents = com.example.diagnostics.TerminalLogFormatter.filterEvents(allEvents, com.example.diagnostics.TerminalFilter.UI)
+            val crashEvents = com.example.diagnostics.TerminalLogFormatter.filterEvents(allEvents, com.example.diagnostics.TerminalFilter.CRASH)
+            val debugEvents = com.example.diagnostics.TerminalLogFormatter.filterEvents(allEvents, com.example.diagnostics.TerminalFilter.DEBUG)
+            val failEvents = com.example.diagnostics.TerminalLogFormatter.filterEvents(allEvents, com.example.diagnostics.TerminalFilter.FAILURES)
+
+            assertEquals(2, uiEvents.size)
+            assertEquals(1, crashEvents.size)
+            assertEquals(1, debugEvents.size)
+            assertEquals(1, failEvents.size)
+
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            assertTrue(fullLog.contains("Device:"))
+            assertTrue(fullLog.contains("Android:"))
+            assertTrue(fullLog.contains("App:"))
+            assertTrue(fullLog.contains("Network:"))
+            assertTrue(fullLog.contains("[UI] [OK]"))
+            assertTrue(fullLog.contains("[UI] [WARN]"))
+            assertTrue(fullLog.contains("BLOCKED MUTE_ADS_SWITCH"))
+            assertTrue(fullLog.contains("[DEBUG] [DEBUG]"))
+            assertTrue(fullLog.contains("[CRASH] [FAIL]"))
+            assertTrue(fullLog.contains("frames=[MediaPlaybackService.startTrack(MediaPlaybackService.kt:120)"))
+            assertTrue(fullLog.contains(" | "))
         } finally {
             com.example.diagnostics.JarvisTerminalLog.clear()
         }

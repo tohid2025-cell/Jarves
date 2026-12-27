@@ -135,6 +135,7 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 import androidx.activity.result.PickVisualMediaRequest
 import com.example.diagnostics.BatteryOptimizationHelper
+import com.example.diagnostics.JarvisTerminalLog
 import com.example.model.MayaConfig
 import com.example.model.MayaMoodPreset
 import com.example.model.MayaStylePreset
@@ -414,7 +415,14 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 IconButton(
-                                    onClick = onBack,
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "SETTINGS_BACK",
+                                            screen = "Settings",
+                                            source = "Settings > Hub Header"
+                                        )
+                                        onBack()
+                                    },
                                     modifier = Modifier.testTag("settings_hub_back_button")
                                 ) {
                                     Icon(
@@ -468,7 +476,15 @@ fun SettingsScreen(
                                         strings.langSwitchEn
                                     }
                                     Surface(
-                                        onClick = { onSelectLanguage(lang) },
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap(
+                                                action = "LANGUAGE_SWITCH",
+                                                screen = "Settings",
+                                                source = "Settings > Quick Appearance",
+                                                detail = "lang=${lang.code}"
+                                            )
+                                            onSelectLanguage(lang)
+                                        },
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (selected) CyanPulse.copy(alpha = 0.20f) else SurfaceElevated,
                                         border = BorderStroke(
@@ -518,7 +534,15 @@ fun SettingsScreen(
                                 iconMeta.forEach { (choice, labelRes) ->
                                     val selected = uiState.appIconChoice == choice
                                     Surface(
-                                        onClick = { onSelectAppIcon(choice) },
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap(
+                                                action = "APP_ICON_SELECT",
+                                                screen = "Settings",
+                                                source = "Settings > Quick Appearance",
+                                                detail = "icon=${choice.id}"
+                                            )
+                                            onSelectAppIcon(choice)
+                                        },
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (selected) CyanPulse.copy(alpha = 0.16f) else SurfaceElevated,
                                         border = BorderStroke(
@@ -587,7 +611,15 @@ fun SettingsScreen(
                                 ).forEach { (presetDp, labelRes) ->
                                     val isNear = kotlin.math.abs(uiState.mayaBubbleSizeDp - presetDp) <= 8f
                                     OutlinedButton(
-                                        onClick = { onUpdateMayaBubbleSize(presetDp) },
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap(
+                                                action = "BUBBLE_SIZE_PRESET",
+                                                screen = "Settings",
+                                                source = "Settings > Quick Appearance",
+                                                detail = "dp=${presetDp.roundToInt()}"
+                                            )
+                                            onUpdateMayaBubbleSize(presetDp)
+                                        },
                                         border = BorderStroke(
                                             1.dp,
                                             if (isNear) CyanPulse else BorderSubtle
@@ -633,7 +665,14 @@ fun SettingsScreen(
 
                             // 4. Memory Hub option (moved from old Home top bar)
                             Surface(
-                                onClick = onOpenMemoryHub,
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "MEMORY_HUB_OPEN",
+                                        screen = "Settings",
+                                        source = "Settings > Quick Appearance"
+                                    )
+                                    onOpenMemoryHub()
+                                },
                                 shape = RoundedCornerShape(14.dp),
                                 color = SurfaceElevated,
                                 border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
@@ -695,7 +734,15 @@ fun SettingsScreen(
                         SettingsCategoryCard(
                             category = category,
                             badgeText = badge,
-                            onClick = { selectedCategory = category }
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "SETTINGS_CATEGORY_OPEN",
+                                    screen = "Settings",
+                                    source = "Settings > Hub",
+                                    detail = "cat=${category.name}"
+                                )
+                                selectedCategory = category
+                            }
                         )
                     }
                     item { Spacer(Modifier.height(16.dp)) }
@@ -713,7 +760,14 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         IconButton(
-                            onClick = { selectedCategory = null },
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "SETTINGS_CATEGORY_BACK",
+                                    screen = "Settings",
+                                    source = "Settings > ${activeCategory.name}"
+                                )
+                                selectedCategory = null
+                            },
                             modifier = Modifier.testTag("settings_back_to_hub_button")
                         ) {
                             Icon(

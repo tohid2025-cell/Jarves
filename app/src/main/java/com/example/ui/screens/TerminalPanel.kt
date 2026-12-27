@@ -62,7 +62,9 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun TerminalPanel(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    screenName: String = "MemoryHub",
+    fullScreen: Boolean = false
 ) {
     val context = LocalContext.current
     val events by JarvisTerminalLog.events.collectAsStateWithLifecycle()
@@ -73,7 +75,9 @@ fun TerminalPanel(
         TerminalLogFormatter.filterEvents(events, selectedFilter).asReversed()
     }
     val lastFailure = remember(events) {
-        events.lastOrNull { it.status == TerminalStatus.FAIL }
+        events.lastOrNull {
+            it.status == TerminalStatus.FAIL || it.category == com.example.diagnostics.TerminalCategory.CRASH
+        }
     }
 
     val summaryCopiedMsg = stringResource(R.string.terminal_summary_copied)
@@ -142,7 +146,7 @@ fun TerminalPanel(
                 )
             }
 
-            // Filter chips: All, Failures only, Music, Voice, Network
+            // Filter chips: All, Failures only, UI, Music, Voice, Network, Crash, Debug
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -152,15 +156,26 @@ fun TerminalPanel(
                 val chips = listOf(
                     TerminalFilter.ALL to stringResource(R.string.terminal_filter_all),
                     TerminalFilter.FAILURES to stringResource(R.string.terminal_filter_failures),
+                    TerminalFilter.UI to stringResource(R.string.terminal_filter_ui),
                     TerminalFilter.MUSIC to stringResource(R.string.terminal_filter_music),
                     TerminalFilter.VOICE to stringResource(R.string.terminal_filter_voice),
-                    TerminalFilter.NETWORK to stringResource(R.string.terminal_filter_network)
+                    TerminalFilter.NETWORK to stringResource(R.string.terminal_filter_network),
+                    TerminalFilter.CRASH to stringResource(R.string.terminal_filter_crash),
+                    TerminalFilter.DEBUG to stringResource(R.string.terminal_filter_debug)
                 )
                 chips.forEach { (filter, label) ->
                     val selected = selectedFilter == filter
                     FilterChip(
                         selected = selected,
-                        onClick = { selectedFilter = filter },
+                        onClick = {
+                            JarvisTerminalLog.recordUiTap(
+                                action = "TERMINAL_FILTER_TAP",
+                                screen = screenName,
+                                source = "$screenName > Filter ${filter.name}",
+                                detail = "filter=${filter.name}"
+                            )
+                            selectedFilter = filter
+                        },
                         label = { Text(label, maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = CyanPulse,
@@ -172,13 +187,21 @@ fun TerminalPanel(
             }
 
             // Live scrollable log viewport
+            val viewportMod = if (fullScreen) {
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .heightIn(min = 160.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp, max = 200.dp)
+            }
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = BgObsidian,
                 border = BorderStroke(1.dp, BorderSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 96.dp, max = 160.dp)
+                modifier = viewportMod
             ) {
                 if (filteredEvents.isEmpty()) {
                     Text(
@@ -210,28 +233,49 @@ fun TerminalPanel(
             ) {
                 OutlinedButton(
                     onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "TERMINAL_COPY_SUMMARY",
+                            screen = screenName,
+                            source = "$screenName > Copy Summary"
+                        )
                         copyText(context, "Jarvis Terminal Summary", JarvisTerminalLog.buildSummary())
                         Toast.makeText(context, summaryCopiedMsg, Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.testTag("terminal_copy_summary_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("terminal_copy_summary_button")
                 ) {
                     Text(stringResource(R.string.terminal_copy_summary), maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "TERMINAL_COPY_FULL",
+                            screen = screenName,
+                            source = "$screenName > Copy Full Log"
+                        )
                         copyText(context, "Jarvis Terminal Log", JarvisTerminalLog.buildFullLog())
                         Toast.makeText(context, fullLogCopiedMsg, Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.testTag("terminal_copy_full_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("terminal_copy_full_button")
                 ) {
                     Text(stringResource(R.string.terminal_copy_full), maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {
                         JarvisTerminalLog.clear()
+                        JarvisTerminalLog.recordUiTap(
+                            action = "TERMINAL_CLEAR_LOGS",
+                            screen = screenName,
+                            source = "$screenName > Clear Logs"
+                        )
                         Toast.makeText(context, clearedMsg, Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.testTag("terminal_clear_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("terminal_clear_button")
                 ) {
                     Text(stringResource(R.string.terminal_clear_logs), maxLines = 1, color = RoseAlert)
                 }
@@ -246,6 +290,7 @@ private fun TerminalLogRow(event: TerminalEvent) {
         TerminalStatus.OK -> EmeraldOk
         TerminalStatus.WARN -> AmberWarn
         TerminalStatus.FAIL -> RoseAlert
+        TerminalStatus.DEBUG -> TextSecondary
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -288,12 +333,18 @@ private fun TerminalLogRow(event: TerminalEvent) {
         }
         val body = buildString {
             append(event.message)
+            if (event.screen.isNotBlank() && !event.message.contains(event.screen)) {
+                append(" [${event.screen}]")
+            }
             event.retryNumber?.let { append(" [retry=$it]") }
             event.httpStatusOrCloseCode?.let { append(" [code=$it]") }
             if (event.status == TerminalStatus.FAIL) {
                 if (event.exceptionClass.isNotBlank()) append(" (${event.exceptionClass})")
                 if (event.reason.isNotBlank() && !event.message.contains(event.reason, ignoreCase = true)) {
                     append(": ${event.reason}")
+                }
+                if (event.appFrames.isNotBlank()) {
+                    append(" @ ${event.appFrames}")
                 }
             }
         }
@@ -302,8 +353,12 @@ private fun TerminalLogRow(event: TerminalEvent) {
             fontSize = 11.sp,
             lineHeight = 14.sp,
             fontFamily = FontFamily.Monospace,
-            color = if (event.status == TerminalStatus.FAIL) RoseAlert else TextPrimary,
-            maxLines = 3,
+            color = when {
+                event.status == TerminalStatus.FAIL -> RoseAlert
+                event.status == TerminalStatus.DEBUG -> TextSecondary
+                else -> TextPrimary
+            },
+            maxLines = 4,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(2.dp))

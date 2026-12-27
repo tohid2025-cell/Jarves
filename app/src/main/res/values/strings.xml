@@ -899,6 +899,13 @@
     <!-- v2.39 Memory Hub Offline Music -->
     <string name="memory_hub_music_title">Offline Music</string>
     <string name="memory_hub_music_empty">No offline tracks yet. Pick a Music folder in Settings &gt; Music.</string>
+
+    <!-- v2.40 Full Action Tracing, Crash Notice & Pinned Terminal Button -->
+    <string name="terminal_filter_ui">UI</string>
+    <string name="terminal_filter_crash">Crash</string>
+    <string name="terminal_filter_debug">Debug</string>
+    <string name="home_terminal_button_desc">Open Terminal live log</string>
+    <string name="crash_notice_banner">A crash was recorded last time, open Terminal to copy it.</string>
 </resources>
 
 
