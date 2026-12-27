@@ -5961,7 +5961,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         action: com.example.music.MediaTransportAction
     ): com.example.music.MusicTransportResult {
         val cur = runtimeState.value
-        val hasLocalContext = cur.isLocalMusicPlaying || !cur.activeTrackTitle.isNullOrBlank()
+        val mediaState = com.example.music.MediaPlaybackBus.state.value
+        val hasLocalContext = cur.isLocalMusicPlaying ||
+            cur.isLocalMusicPaused ||
+            mediaState.hasActiveTrack ||
+            !cur.activeTrackTitle.isNullOrBlank()
         if (hasLocalContext) {
             return when (action) {
                 com.example.music.MediaTransportAction.PLAY -> {
@@ -6006,7 +6010,32 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-        return tryDispatchMediaSession(action)
+        val externalResult = tryDispatchMediaSession(action)
+        if (externalResult is com.example.music.MusicTransportResult.UnavailableNoSession &&
+            cur.localMusicTracks.isNotEmpty()
+        ) {
+            return when (action) {
+                com.example.music.MediaTransportAction.PLAY,
+                com.example.music.MediaTransportAction.NEXT -> {
+                    val next = localMusicRepo.playNext()
+                    if (next != null) {
+                        com.example.music.MusicTransportResult.HandledLocal
+                    } else {
+                        externalResult
+                    }
+                }
+                com.example.music.MediaTransportAction.PREVIOUS -> {
+                    val prev = localMusicRepo.playPrevious()
+                    if (prev != null) {
+                        com.example.music.MusicTransportResult.HandledLocal
+                    } else {
+                        externalResult
+                    }
+                }
+                else -> externalResult
+            }
+        }
+        return externalResult
     }
 
     private fun tryDispatchMediaSession(
@@ -6102,12 +6131,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack) {
+    fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack, logTap: Boolean = true) {
+        val cur = runtimeState.value
+        val isLiveActive = cur.voiceState != VoiceSessionState.IDLE || cur.isLiveSpeaking
+        val isSpeaking = cur.voiceState == VoiceSessionState.SPEAKING || cur.isLiveSpeaking
+        val isLoading = latestPrefsSnapshot.musicFolderUri.isNotBlank() &&
+            cur.localMusicTracks.isEmpty() &&
+            cur.localMusicError.isNullOrBlank()
+        if (logTap) {
+            com.example.music.MediaPlaybackBus.logPlayTap(
+                track = track,
+                source = "JarvisViewModel.playLocalMusicTrack",
+                isLiveVoiceActive = isLiveActive,
+                isVoiceSpeaking = isSpeaking,
+                isMusicListLoading = isLoading
+            )
+        }
         closeMiniWebOverlay()
         com.example.music.MediaPlaybackBus.clearError()
         musicStateMachine.onUserManualPlay()
         runtimeState.update { it.copy(localMusicError = null) }
-        localMusicRepo.playTrack(track)
+        localMusicRepo.playTrack(track, logTap = false)
     }
 
     fun pauseLocalMusic() {

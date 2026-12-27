@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v238VersionManifestMatchesBuildConfig() {
-        assertEquals(49, BuildConfig.VERSION_CODE)
-        assertEquals("2.38", BuildConfig.VERSION_NAME)
+    fun v239VersionManifestMatchesBuildConfig() {
+        assertEquals(50, BuildConfig.VERSION_CODE)
+        assertEquals("2.39", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(49, parsed!!.versionCode)
-        assertEquals("2.38", parsed.versionName)
+        assertEquals(50, parsed!!.versionCode)
+        assertEquals("2.39", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.38"))
-        assertTrue(parsed.changelogBn.contains("v2.38"))
+        assertTrue(parsed.changelogEn.contains("v2.39"))
+        assertTrue(parsed.changelogBn.contains("v2.39"))
     }
 
     @Test
@@ -2605,6 +2605,48 @@ class ExampleUnitTest {
             assertTrue(fullLog.contains("stage=PLAY_START"))
             assertTrue(fullLog.contains("[SERVICE]"))
             assertTrue(fullLog.contains("[MUSIC]"))
+            assertTrue(fullLog.contains("cap=500"))
+        } finally {
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
+    }
+
+    @Test
+    fun v239PlayTapWarningsAndMediaSessionLoggingTest() {
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        try {
+            val sampleTrack = com.example.music.LocalAudioTrack(
+                uriString = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/song.mp3",
+                displayName = "song.mp3",
+                title = "Sample Song"
+            )
+            com.example.music.MediaPlaybackBus.logPlayTap(
+                track = sampleTrack,
+                source = "SettingsMusicPage",
+                isLiveVoiceActive = true,
+                isVoiceSpeaking = false,
+                isMusicListLoading = true
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MEDIA_SESSION,
+                stage = "SESSION_CREATE",
+                component = "MediaPlaybackService",
+                message = "MediaSession created and activated (isActive=true)"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MEDIA_SESSION,
+                stage = "SESSION_STATE",
+                component = "MediaPlaybackService",
+                message = "MediaSession state=PLAYING isActive=true title=Sample Song"
+            )
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            assertTrue(fullLog.contains("[MUSIC] [OK] stage=PLAY_TAP"))
+            assertTrue(fullLog.contains("Sample Song"))
+            assertTrue(fullLog.contains("[MUSIC] [WARN] stage=PLAY_TAP"))
+            assertTrue(fullLog.contains("live_voice_active") || fullLog.contains("live voice is active"))
+            assertTrue(fullLog.contains("playlist_loading") || fullLog.contains("still loading"))
+            assertTrue(fullLog.contains("[MEDIA_SESSION] [OK] stage=SESSION_CREATE"))
+            assertTrue(fullLog.contains("[MEDIA_SESSION] [OK] stage=SESSION_STATE"))
             assertTrue(fullLog.contains("cap=500"))
         } finally {
             com.example.diagnostics.JarvisTerminalLog.clear()

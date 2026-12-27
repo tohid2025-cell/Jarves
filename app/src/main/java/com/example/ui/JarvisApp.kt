@@ -361,7 +361,11 @@ fun JarvisApp(
                         onOpenTextInput = {
                             openTextInputTrigger++
                             navigateTo(JarvisRoutes.TALK)
-                        }
+                        },
+                        onPlayLocalTrack = { track ->
+                            viewModel.playLocalMusicTrack(track, logTap = false)
+                        },
+                        onStopAllMusic = viewModel::stopAllMusic
                     )
                 }
                 composable(JarvisRoutes.PERSONAL_LIST) { entry ->
@@ -487,7 +491,9 @@ fun JarvisApp(
                         onOpenGuide = { navigateTo(JarvisRoutes.GUIDE) },
                         onPickMusicFolderUri = viewModel::setMusicFolderUri,
                         onClearMusicFolder = viewModel::clearMusicFolderUri,
-                        onPlayLocalTrack = viewModel::playLocalMusicTrack,
+                        onPlayLocalTrack = { track ->
+                            viewModel.playLocalMusicTrack(track, logTap = false)
+                        },
                         onStopAllMusic = viewModel::stopAllMusic,
                         onOpenNotificationAccess = viewModel::openNotificationAccessSettings,
                         onRefreshCapabilitiesAndMusic = viewModel::refreshCapabilities,

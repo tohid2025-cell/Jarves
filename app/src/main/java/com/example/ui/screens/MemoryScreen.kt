@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +57,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -69,7 +72,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.MemoryNoteEntity
@@ -121,6 +126,8 @@ fun MemoryScreen(
     onScreenShareStarted: () -> Unit = {},
     onSendPhotoBase64: (String) -> Unit = {},
     onOpenTextInput: () -> Unit = {},
+    onPlayLocalTrack: (com.example.music.LocalAudioTrack) -> Unit = {},
+    onStopAllMusic: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -128,6 +135,7 @@ fun MemoryScreen(
     val strings = AppStrings.forLanguage(uiState.language)
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Notes, 1 = Chat History
     var showTerminal by rememberSaveable { mutableStateOf(true) }
+    var showMusicPanel by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     var editingNote by remember { mutableStateOf<MemoryNoteEntity?>(null) }
@@ -337,6 +345,13 @@ fun MemoryScreen(
                             onClick = { showTerminal = !showTerminal }
                         )
                         MemoryHubMenuRow(
+                            icon = Icons.Filled.PlayArrow,
+                            label = stringResource(R.string.memory_hub_music_title),
+                            badge = if (uiState.localMusicTracks.isNotEmpty()) "${uiState.localMusicTracks.size}" else null,
+                            testTag = "hub_item_music",
+                            onClick = { showMusicPanel = !showMusicPanel }
+                        )
+                        MemoryHubMenuRow(
                             icon = if (uiState.isCameraLiveActive) JarvisIcons.VideocamOff else JarvisIcons.Videocam,
                             label = stringResource(R.string.memory_hub_camera_item),
                             testTag = "hub_item_camera",
@@ -427,6 +442,162 @@ fun MemoryScreen(
             if (showTerminal) {
                 item(key = "hub_terminal") {
                     TerminalPanel(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            if (showMusicPanel) {
+                item(key = "hub_offline_music") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SurfaceCard,
+                        border = BorderStroke(1.dp, JarvisGlass.BorderLight),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hub_offline_music_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.memory_hub_music_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyanPulse
+                            )
+                            if (!uiState.localMusicError.isNullOrBlank()) {
+                                Text(
+                                    text = stringResource(R.string.music_local_error_prefix, uiState.localMusicError),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RoseAlert
+                                )
+                            }
+                            if ((uiState.isLocalMusicPlaying || uiState.isLocalMusicPaused) && !uiState.activeTrackTitle.isNullOrBlank()) {
+                                Text(
+                                    text = uiState.activeTrackTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { com.example.music.MediaPlaybackBus.playPrevious(context) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_music_prev_button")
+                                    ) {
+                                        Text(stringResource(R.string.music_local_previous_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (uiState.isLocalMusicPlaying) {
+                                                com.example.music.MediaPlaybackBus.pause(context)
+                                            } else {
+                                                com.example.music.MediaPlaybackBus.resume(context)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_music_play_pause_button")
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                if (uiState.isLocalMusicPlaying) R.string.music_local_pause_button
+                                                else R.string.music_local_resume_button
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { com.example.music.MediaPlaybackBus.playNext(context) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_music_next_button")
+                                    ) {
+                                        Text(stringResource(R.string.music_local_next_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onStopAllMusic,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hub_music_stop_button")
+                                    ) {
+                                        Text(stringResource(R.string.music_local_stop_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            if (uiState.localMusicTracks.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.memory_hub_music_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            } else {
+                                uiState.localMusicTracks.forEachIndexed { idx, track ->
+                                    val isActiveTrack = uiState.activeTrackTitle == track.title &&
+                                        (uiState.isLocalMusicPlaying || uiState.isLocalMusicPaused)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isActiveTrack) CyanPulse.copy(alpha = 0.14f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable {
+                                                val isLiveActive = uiState.voiceState != com.example.model.VoiceSessionState.IDLE || uiState.isLiveSpeaking
+                                                val isSpeaking = uiState.voiceState == com.example.model.VoiceSessionState.SPEAKING || uiState.isLiveSpeaking
+                                                val isListLoading = uiState.musicFolderUri.isNotBlank() &&
+                                                    uiState.localMusicTracks.isEmpty() &&
+                                                    uiState.localMusicError.isNullOrBlank()
+                                                com.example.music.MediaPlaybackBus.logPlayTap(
+                                                    track = track,
+                                                    source = "MemoryHub",
+                                                    isLiveVoiceActive = isLiveActive,
+                                                    isVoiceSpeaking = isSpeaking,
+                                                    isMusicListLoading = isListLoading
+                                                )
+                                                onPlayLocalTrack(track)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                            .testTag("hub_music_track_row_$idx"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = stringResource(R.string.music_notif_action_play),
+                                            tint = if (isActiveTrack) EmeraldOk else CyanPulse,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = track.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (isActiveTrack) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

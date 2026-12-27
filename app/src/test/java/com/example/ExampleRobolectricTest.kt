@@ -931,6 +931,8 @@ class ExampleRobolectricTest {
             R.string.live_options_hide,
             R.string.live_options_stop_speech,
             R.string.live_options_end_voice,
+            R.string.memory_hub_music_title,
+            R.string.memory_hub_music_empty,
             R.string.terminal_title,
             R.string.terminal_event_count_fmt,
             R.string.terminal_status_ok_fmt,

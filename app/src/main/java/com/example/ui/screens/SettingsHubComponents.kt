@@ -407,16 +407,27 @@ fun SettingsMusicPage(
                                 else Color.Transparent
                             )
                             .clickable {
+                                val isLiveActive = uiState.voiceState != com.example.model.VoiceSessionState.IDLE || uiState.isLiveSpeaking
+                                val isSpeaking = uiState.voiceState == com.example.model.VoiceSessionState.SPEAKING || uiState.isLiveSpeaking
+                                val isListLoading = uiState.musicFolderUri.isNotBlank() &&
+                                    uiState.localMusicTracks.isEmpty() &&
+                                    uiState.localMusicError.isNullOrBlank()
+                                com.example.music.MediaPlaybackBus.logPlayTap(
+                                    track = track,
+                                    source = "SettingsMusicPage",
+                                    isLiveVoiceActive = isLiveActive,
+                                    isVoiceSpeaking = isSpeaking,
+                                    isMusicListLoading = isListLoading
+                                )
+                                onPlayLocalTrack(track)
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                     ContextCompat.checkSelfPermission(
                                         localContext,
                                         Manifest.permission.POST_NOTIFICATIONS
                                     ) != PackageManager.PERMISSION_GRANTED
                                 ) {
-                                    pendingTrackToPlay = track
+                                    pendingTrackToPlay = null
                                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    onPlayLocalTrack(track)
                                 }
                             }
                             .padding(horizontal = 8.dp, vertical = 10.dp)

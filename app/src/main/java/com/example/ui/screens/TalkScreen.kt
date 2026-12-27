@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -146,6 +147,10 @@ fun TalkScreen(
         if (!isLiveSessionActive) {
             showLiveOptionsPanel = false
         }
+    }
+
+    BackHandler(enabled = isLiveSessionActive && showLiveOptionsPanel) {
+        showLiveOptionsPanel = false
     }
 
     LaunchedEffect(openTextInputTrigger) {

@@ -168,11 +168,11 @@ class LocalMusicSafRepository(private val context: Context) {
         }
     }
 
-    fun playTrack(track: LocalAudioTrack): Boolean {
+    fun playTrack(track: LocalAudioTrack, logTap: Boolean = true): Boolean {
         if (currentTracks.isNotEmpty() && MediaPlaybackBus.state.value.playlist.isEmpty()) {
             MediaPlaybackBus.setPlaylist(currentTracks)
         }
-        MediaPlaybackBus.playTrack(context, track)
+        MediaPlaybackBus.playTrack(context, track, logTap = logTap)
         return true
     }
 
