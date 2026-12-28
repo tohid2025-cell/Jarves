@@ -247,19 +247,7 @@ class LocalMusicSafRepository(private val context: Context) {
     fun isSupportedAudio(name: String): Boolean = LocalMusicFileFilter.hasSupportedAudioExtension(name)
 
     fun findBestMatch(query: String, tracks: List<LocalAudioTrack> = currentTracks): LocalAudioTrack? {
-        val normQuery = query.trim().lowercase(Locale.ROOT)
-        if (normQuery.isEmpty() || tracks.isEmpty()) return null
-        tracks.firstOrNull { it.title.lowercase(Locale.ROOT) == normQuery }?.let { return it }
-        tracks.firstOrNull { it.title.lowercase(Locale.ROOT).contains(normQuery) }?.let { return it }
-        val tokens = normQuery.split(Regex("\\s+")).filter { it.length >= 2 }
-        if (tokens.isEmpty()) return null
-        return tracks.maxByOrNull { track ->
-            val lower = track.title.lowercase(Locale.ROOT)
-            tokens.count { lower.contains(it) }
-        }?.takeIf { track ->
-            val lower = track.title.lowercase(Locale.ROOT)
-            tokens.any { lower.contains(it) }
-        }
+        return LocalMusicToolRegistry.findBestMatchingTrack(query, tracks)
     }
 
     fun playTrack(track: LocalAudioTrack, logTap: Boolean = true): Boolean {

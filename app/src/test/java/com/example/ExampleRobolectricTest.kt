@@ -992,7 +992,15 @@ class ExampleRobolectricTest {
             R.string.terminal_filter_debug,
             R.string.home_terminal_button_desc,
             R.string.crash_notice_banner,
-            R.string.music_file_unplayable_skipped
+            R.string.music_file_unplayable_skipped,
+            R.string.music_voice_playing_fmt,
+            R.string.music_voice_not_found_fmt,
+            R.string.music_voice_paused,
+            R.string.music_voice_resumed,
+            R.string.music_voice_next_fmt,
+            R.string.music_voice_previous_fmt,
+            R.string.music_voice_stopped,
+            R.string.music_voice_nothing_playing
         )
         ids.forEach { resId ->
             org.junit.Assert.assertTrue("EN blank for $resId", com.example.i18n.AppStrings.get(en, resId).isNotBlank())
@@ -1040,6 +1048,101 @@ class ExampleRobolectricTest {
             assertFalse(com.example.diagnostics.JarvisTerminalLog.lastCrashNoticePending.value)
         } finally {
             com.example.diagnostics.CrashAndAnrMonitor.clearLastCrashFile(context)
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
+    }
+
+    @Test
+    fun v242LiveMusicToolsDeclarationAndLoggingTest() {
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        try {
+            // 1. Full Live setup declares all 6 required local music tools
+            val fullSetup = com.example.voice.LiveVoiceController.buildSetupPayload(
+                liveModel = com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL,
+                systemInstruction = "Test",
+                voiceName = "Aoede"
+            )
+            val declaredNames = com.example.music.LocalMusicToolRegistry.logDeclaredTools(
+                setupPayload = fullSetup,
+                component = "LiveVoiceController.onOpen"
+            )
+            assertEquals(
+                listOf(
+                    "play_local_track",
+                    "pause_music",
+                    "resume_music",
+                    "next_track",
+                    "previous_track",
+                    "stop_music"
+                ),
+                declaredNames
+            )
+            val fullSetupStr = fullSetup.toString()
+            org.junit.Assert.assertTrue(fullSetupStr.contains("local music folder"))
+            org.junit.Assert.assertTrue(fullSetupStr.contains("never search the web or YouTube"))
+
+            // 2. Minimal setup without tools logs WARN "no music tool declared"
+            val minimalSetup = com.example.voice.LiveVoiceController.buildMinimalSetupPayload(
+                liveModel = com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL,
+                systemInstruction = "Test",
+                voiceName = "Aoede"
+            )
+            val minNames = com.example.music.LocalMusicToolRegistry.logDeclaredTools(
+                setupPayload = minimalSetup,
+                component = "LiveVoiceController.onOpen"
+            )
+            org.junit.Assert.assertTrue(minNames.isEmpty())
+
+            // 3. Safe arg summary only logs title/number, never voice/raw audio data
+            val dirtyArgs = org.json.JSONObject()
+                .put("title", "Je Deshe")
+                .put("audioBytes", "SECRET_BASE64_PCM_CHUNK")
+                .put("voiceData", "RAW_VOICE")
+            val safeSummary = com.example.music.LocalMusicToolRegistry.formatToolCallArgsSummary(dirtyArgs)
+            assertEquals("{title='Je Deshe'}", safeSummary)
+            assertFalse(safeSummary.contains("SECRET_BASE64_PCM_CHUNK"))
+            assertFalse(safeSummary.contains("RAW_VOICE"))
+
+            // 4. toolResponse JSON format matches Gemini Live schema
+            val responseJson = com.example.music.LocalMusicToolRegistry.buildToolResponsePayload(
+                callId = "call-123",
+                name = "play_local_track",
+                result = "playing: Je Deshe",
+                spokenConfirmation = "Playing Je Deshe."
+            )
+            val fnResp = responseJson
+                .getJSONObject("toolResponse")
+                .getJSONArray("functionResponses")
+                .getJSONObject(0)
+            assertEquals("call-123", fnResp.getString("id"))
+            assertEquals("play_local_track", fnResp.getString("name"))
+            assertEquals("playing: Je Deshe", fnResp.getJSONObject("response").getString("result"))
+            assertEquals("Playing Je Deshe.", fnResp.getJSONObject("response").getString("spoken_confirmation"))
+
+            // 5. Log TOOL_CALL & TOOL_RESPONSE and verify Copy Full Log preserves cap=500 & all stages
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                component = "LiveVoiceController.handleToolCall",
+                message = "fn=play_local_track id=call-123 args=$safeSummary"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+                component = "LiveVoiceController.sendToolResponse",
+                message = "fn=play_local_track sent=true result=playing: Je Deshe"
+            )
+
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            org.junit.Assert.assertTrue(fullLog.contains("cap=500"))
+            org.junit.Assert.assertTrue(fullLog.contains("[LLM] [OK]"))
+            org.junit.Assert.assertTrue(fullLog.contains("TOOLS_DECLARED"))
+            org.junit.Assert.assertTrue(fullLog.contains("no music tool declared"))
+            org.junit.Assert.assertTrue(fullLog.contains("TOOL_CALL"))
+            org.junit.Assert.assertTrue(fullLog.contains("TOOL_RESPONSE"))
+            org.junit.Assert.assertTrue(fullLog.contains("playing: Je Deshe"))
+            assertFalse(fullLog.contains("SECRET_BASE64_PCM_CHUNK"))
+        } finally {
             com.example.diagnostics.JarvisTerminalLog.clear()
         }
     }

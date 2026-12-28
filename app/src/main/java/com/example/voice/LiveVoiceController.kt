@@ -19,6 +19,7 @@ import android.util.Base64
 import com.example.data.network.EthernetAwareHttpFactory
 import com.example.diagnostics.JarvisTerminalLog
 import com.example.diagnostics.TerminalCategory
+import com.example.music.LocalMusicToolRegistry
 import com.example.voice.verification.SpeakerEvalResult
 import com.example.voice.verification.SpeakerEvalStatus
 import com.example.voice.verification.SpeakerFeatureExtractor
@@ -70,7 +71,13 @@ class LiveVoiceController(
     private val onStrangerRejected: ((score: Float, threshold: Float) -> Unit)? = null,
     private val onSpeakerMatched: ((score: Float) -> Unit)? = null,
     private val onModelSpeakingChanged: ((Boolean) -> Unit)? = null,
-    private val onBargeInTriggered: (() -> Unit)? = null
+    private val onBargeInTriggered: (() -> Unit)? = null,
+    private val onToolCall: ((
+        callId: String,
+        name: String,
+        args: JSONObject,
+        sendResponse: (result: String, spokenConfirmation: String?) -> Unit
+    ) -> Unit)? = null
 ) {
 
     private val client = EthernetAwareHttpFactory.createBuilder(
@@ -696,6 +703,11 @@ class LiveVoiceController(
                         voiceName = voiceName
                     )
                 }
+                LocalMusicToolRegistry.logDeclaredTools(
+                    setupPayload = setupPayload,
+                    component = "LiveVoiceController.onOpen",
+                    retryNumber = attemptNumber
+                )
                 try {
                     val sent = webSocket.send(setupPayload.toString())
                     currentStageRef.set("SETUP_WAIT")
@@ -888,6 +900,23 @@ class LiveVoiceController(
                 return
             }
 
+            val toolCallCancellation = json.optJSONObject("toolCallCancellation")
+            if (toolCallCancellation != null) {
+                val ids = toolCallCancellation.optJSONArray("ids")
+                val idCount = ids?.length() ?: 0
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.LLM,
+                    stage = LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                    component = "LiveVoiceController.handleServerMessage",
+                    message = "toolCallCancellation received count=$idCount"
+                )
+            }
+
+            val toolCallObj = json.optJSONObject("toolCall")
+            if (toolCallObj != null) {
+                handleToolCallMessage(sessionId, toolCallObj)
+            }
+
             val serverContent = json.optJSONObject("serverContent") ?: return
 
             if (serverContent.optBoolean("interrupted", false)) {
@@ -980,6 +1009,104 @@ class LiveVoiceController(
         } catch (e: Exception) {
             postToMain { onDiagnosticEvent("Live frame note: ${e.message}") }
         }
+    }
+
+    private fun handleToolCallMessage(sessionId: Int, toolCallObj: JSONObject) {
+        val functionCalls = toolCallObj.optJSONArray("functionCalls") ?: return
+        for (i in 0 until functionCalls.length()) {
+            val call = functionCalls.optJSONObject(i) ?: continue
+            val callId = call.optString("id").trim()
+            val fnName = call.optString("name").trim()
+            val fnArgs = call.optJSONObject("args") ?: JSONObject()
+            val safeArgs = LocalMusicToolRegistry.formatToolCallArgsSummary(fnArgs)
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.LLM,
+                stage = LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                component = "LiveVoiceController.handleToolCall",
+                message = "fn=$fnName id=${callId.ifBlank { "none" }} args=$safeArgs"
+            )
+            val handler = onToolCall
+            val responded = AtomicBoolean(false)
+            val responder: (String, String?) -> Unit = { result, spokenConfirmation ->
+                if (responded.compareAndSet(false, true)) {
+                    sendToolResponse(
+                        sessionId = sessionId,
+                        callId = callId,
+                        name = fnName,
+                        result = result,
+                        spokenConfirmation = spokenConfirmation
+                    )
+                }
+            }
+            if (handler == null) {
+                responder("error: no tool handler registered", null)
+            } else {
+                postToMain {
+                    try {
+                        handler.invoke(callId, fnName, fnArgs, responder)
+                    } catch (t: Throwable) {
+                        JarvisTerminalLog.recordFailure(
+                            category = TerminalCategory.LLM,
+                            stage = LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                            component = "LiveVoiceController.handleToolCall",
+                            message = "Tool handler crashed fn=$fnName",
+                            throwable = t
+                        )
+                        responder("error: ${t.javaClass.simpleName}: ${t.message ?: "failed"}", null)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendToolResponse(
+        sessionId: Int,
+        callId: String,
+        name: String,
+        result: String,
+        spokenConfirmation: String?
+    ) {
+        if (sessionSeq.get() != sessionId || !isRunning) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.LLM,
+                stage = LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+                component = "LiveVoiceController.sendToolResponse",
+                message = "Skipped response (session inactive) fn=$name result=$result"
+            )
+            return
+        }
+        val payload = LocalMusicToolRegistry.buildToolResponsePayload(
+            callId = callId,
+            name = name,
+            result = result,
+            spokenConfirmation = spokenConfirmation
+        )
+        val socket = synchronized(socketLock) { webSocket }
+        val sent = try {
+            socket?.send(payload.toString()) == true
+        } catch (e: Exception) {
+            JarvisTerminalLog.recordFailure(
+                category = TerminalCategory.LLM,
+                stage = LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+                component = "LiveVoiceController.sendToolResponse",
+                message = "Failed sending toolResponse fn=$name result=$result",
+                throwable = e
+            )
+            return
+        }
+        val status = when {
+            !sent -> com.example.diagnostics.TerminalStatus.FAIL
+            result.startsWith("error", ignoreCase = true) -> com.example.diagnostics.TerminalStatus.FAIL
+            result.equals("not found", ignoreCase = true) -> com.example.diagnostics.TerminalStatus.WARN
+            else -> com.example.diagnostics.TerminalStatus.OK
+        }
+        JarvisTerminalLog.record(
+            category = TerminalCategory.LLM,
+            stage = LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+            status = status,
+            component = "LiveVoiceController.sendToolResponse",
+            message = "fn=$name sent=$sent result=$result"
+        )
     }
 
     private fun flushRemainingUserTranscript() {
@@ -2098,7 +2225,8 @@ class LiveVoiceController(
         fun buildMinimalSetupPayload(
             liveModel: String,
             systemInstruction: String,
-            voiceName: String = "Puck"
+            voiceName: String = "Puck",
+            includeTools: Boolean = false
         ): JSONObject {
             val generationConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -2113,19 +2241,20 @@ class LiveVoiceController(
                     )
                 )
 
-            return JSONObject().put(
-                "setup",
-                JSONObject()
-                    .put("model", "models/$liveModel")
-                    .put("generationConfig", generationConfig)
-                    .put(
-                        "systemInstruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", systemInstruction))
-                        )
+            val setup = JSONObject()
+                .put("model", "models/$liveModel")
+                .put("generationConfig", generationConfig)
+                .put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemInstruction))
                     )
-            )
+                )
+            if (includeTools) {
+                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
+            }
+            return JSONObject().put("setup", setup)
         }
 
         fun buildSetupPayload(
@@ -2171,6 +2300,7 @@ class LiveVoiceController(
                             JSONArray().put(JSONObject().put("text", systemInstruction))
                         )
                     )
+                    .put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
             )
         }
     }

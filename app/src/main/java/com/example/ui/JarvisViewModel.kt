@@ -1340,6 +1340,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    @Volatile
+    private var lastLiveMusicToolHandledAtMs: Long = 0L
+
     private val liveVoiceController: LiveVoiceController = LiveVoiceController(
         context = application,
         speakerVerifier = speakerVerifier,
@@ -1391,8 +1394,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update { it.copy(partialTranscript = "") }
 
                 // v2.31: Intercept music voice commands for BOTH Jarvis & Maya
+                // v2.42: Skip if Gemini Live already executed a music toolCall for this turn.
+                val musicToolJustRan = (System.currentTimeMillis() - lastLiveMusicToolHandledAtMs) in 0L..10_000L
                 val musicCmd = com.example.music.MusicVoiceCommandParser.parse(transcript)
-                if (musicCmd != null) {
+                if (musicCmd != null && !musicToolJustRan) {
                     handleMusicVoiceCommand(musicCmd, speakReply = true, fromLiveVoice = true)
                     return@launch
                 }
@@ -1651,8 +1656,147 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+        },
+        onToolCall = { _, name, args, sendResponse ->
+            viewModelScope.launch(Dispatchers.Main) {
+                handleLiveMusicToolCall(name, args, sendResponse)
+            }
         }
     )
+
+    private fun handleLiveMusicToolCall(
+        name: String,
+        args: org.json.JSONObject,
+        sendResponse: (result: String, spokenConfirmation: String?) -> Unit
+    ) {
+        val lang = uiState.value.language
+        val tracks = runtimeState.value.localMusicTracks.ifEmpty {
+            com.example.music.MediaPlaybackBus.state.value.playlist
+        }
+        if (com.example.music.LocalMusicToolRegistry.isMusicTool(name)) {
+            lastLiveMusicToolHandledAtMs = System.currentTimeMillis()
+        }
+        val (result, spoken) = when (name) {
+            com.example.music.LocalMusicToolRegistry.TOOL_PLAY_LOCAL_TRACK -> {
+                val requestedTitle = args.optString("title").trim()
+                val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
+                if (matched != null) {
+                    if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                        com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+                    }
+                    playLocalMusicTrack(matched, logTap = false)
+                    val say = AppStrings.get(lang, R.string.music_voice_playing_fmt, matched.title)
+                    "playing: ${matched.title}" to say
+                } else {
+                    com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                        category = com.example.diagnostics.TerminalCategory.LLM,
+                        stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                        component = "JarvisViewModel.handleLiveMusicToolCall",
+                        message = "play_local_track not found: requested='$requestedTitle' localTrackCount=${tracks.size}"
+                    )
+                    val say = AppStrings.get(
+                        lang,
+                        R.string.music_voice_not_found_fmt,
+                        requestedTitle.ifBlank { "?" }
+                    )
+                    "not found" to say
+                }
+            }
+            com.example.music.LocalMusicToolRegistry.TOOL_PAUSE_MUSIC -> {
+                val mediaState = com.example.music.MediaPlaybackBus.state.value
+                if (mediaState.hasActiveTrack || runtimeState.value.isLocalMusicPlaying) {
+                    musicStateMachine.onUserManualStopOrPause()
+                    pauseLocalMusic()
+                    "paused" to AppStrings.get(lang, R.string.music_voice_paused)
+                } else {
+                    "nothing playing" to AppStrings.get(lang, R.string.music_voice_nothing_playing)
+                }
+            }
+            com.example.music.LocalMusicToolRegistry.TOOL_RESUME_MUSIC -> {
+                val mediaState = com.example.music.MediaPlaybackBus.state.value
+                if (mediaState.hasActiveTrack || runtimeState.value.isLocalMusicPaused) {
+                    musicStateMachine.onUserManualPlay()
+                    resumeLocalMusic()
+                    "resumed" to AppStrings.get(lang, R.string.music_voice_resumed)
+                } else {
+                    "nothing to resume" to AppStrings.get(lang, R.string.music_voice_nothing_playing)
+                }
+            }
+            com.example.music.LocalMusicToolRegistry.TOOL_NEXT_TRACK -> {
+                if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                    com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+                }
+                val playlist = com.example.music.MediaPlaybackBus.state.value.playlist
+                if (playlist.isEmpty()) {
+                    com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                        category = com.example.diagnostics.TerminalCategory.LLM,
+                        stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                        component = "JarvisViewModel.handleLiveMusicToolCall",
+                        message = "next_track not found: localTrackCount=${tracks.size}"
+                    )
+                    "not found" to AppStrings.get(lang, R.string.music_voice_nothing_playing)
+                } else {
+                    val curIdx = com.example.music.MediaPlaybackBus.state.value.currentIndex
+                    val target = playlist.getOrNull(
+                        com.example.music.MediaPlaylistNavigator.nextIndex(curIdx, playlist.size)
+                    )
+                    nextLocalMusicTrack()
+                    val title = target?.title ?: com.example.music.MediaPlaybackBus.state.value.currentTrackTitle.orEmpty()
+                    val say = if (title.isNotBlank()) {
+                        AppStrings.get(lang, R.string.music_voice_next_fmt, title)
+                    } else {
+                        AppStrings.get(lang, R.string.music_voice_resumed)
+                    }
+                    "next: ${title.ifBlank { "track" }}" to say
+                }
+            }
+            com.example.music.LocalMusicToolRegistry.TOOL_PREVIOUS_TRACK -> {
+                if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                    com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+                }
+                val playlist = com.example.music.MediaPlaybackBus.state.value.playlist
+                if (playlist.isEmpty()) {
+                    com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                        category = com.example.diagnostics.TerminalCategory.LLM,
+                        stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                        component = "JarvisViewModel.handleLiveMusicToolCall",
+                        message = "previous_track not found: localTrackCount=${tracks.size}"
+                    )
+                    "not found" to AppStrings.get(lang, R.string.music_voice_nothing_playing)
+                } else {
+                    val curIdx = com.example.music.MediaPlaybackBus.state.value.currentIndex
+                    val target = playlist.getOrNull(
+                        com.example.music.MediaPlaylistNavigator.previousIndex(curIdx, playlist.size)
+                    )
+                    previousLocalMusicTrack()
+                    val title = target?.title ?: com.example.music.MediaPlaybackBus.state.value.currentTrackTitle.orEmpty()
+                    val say = if (title.isNotBlank()) {
+                        AppStrings.get(lang, R.string.music_voice_previous_fmt, title)
+                    } else {
+                        AppStrings.get(lang, R.string.music_voice_resumed)
+                    }
+                    "previous: ${title.ifBlank { "track" }}" to say
+                }
+            }
+            com.example.music.LocalMusicToolRegistry.TOOL_STOP_MUSIC -> {
+                stopAllMusic()
+                "stopped" to AppStrings.get(lang, R.string.music_voice_stopped)
+            }
+            else -> {
+                com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                    component = "JarvisViewModel.handleLiveMusicToolCall",
+                    message = "Unknown tool call: fn=$name localTrackCount=${tracks.size}"
+                )
+                "error: unknown tool $name" to null
+            }
+        }
+        if (!spoken.isNullOrBlank()) {
+            runtimeState.update { it.copy(statusBanner = spoken, toastMessage = spoken) }
+        }
+        sendResponse(result, spoken)
+    }
 
     private fun loadInitialKeyMetadata(): RuntimeState {
         return try {

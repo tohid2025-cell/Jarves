@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v241VersionManifestMatchesBuildConfig() {
-        assertEquals(52, BuildConfig.VERSION_CODE)
-        assertEquals("2.41", BuildConfig.VERSION_NAME)
+    fun v242VersionManifestMatchesBuildConfig() {
+        assertEquals(53, BuildConfig.VERSION_CODE)
+        assertEquals("2.42", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(52, parsed!!.versionCode)
-        assertEquals("2.41", parsed.versionName)
+        assertEquals(53, parsed!!.versionCode)
+        assertEquals("2.42", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.41"))
-        assertTrue(parsed.changelogBn.contains("v2.41"))
+        assertTrue(parsed.changelogEn.contains("v2.42"))
+        assertTrue(parsed.changelogBn.contains("v2.42"))
     }
 
     @Test
@@ -2847,6 +2847,72 @@ class ExampleUnitTest {
             com.example.music.LocalMusicFileFilter.clearLoggedSkipsForTests()
             com.example.diagnostics.JarvisTerminalLog.clear()
         }
+    }
+
+    @Test
+    fun v242LocalMusicTitleNormalizationAndMatchingTest() {
+        val tracks = listOf(
+            com.example.music.LocalAudioTrack(
+                uriString = "content://doc/1",
+                displayName = "Je Deshe (Official Video).mp3",
+                title = "Je Deshe (Official Video).mp3",
+                sizeBytes = 4_000_000L
+            ),
+            com.example.music.LocalAudioTrack(
+                uriString = "content://doc/2",
+                displayName = "Jeene_Laga-Hoon!.mp3",
+                title = "Jeene_Laga-Hoon!.mp3",
+                sizeBytes = 3_500_000L
+            ),
+            com.example.music.LocalAudioTrack(
+                uriString = "content://doc/3",
+                displayName = "আমার সোনার বাংলা.mp3",
+                title = "আমার সোনার বাংলা.mp3",
+                sizeBytes = 5_100_000L
+            )
+        )
+
+        // Normalization removes extension, punctuation, extra spaces
+        assertEquals(
+            "je deshe official video",
+            com.example.music.LocalMusicToolRegistry.normalizeTitle("  Je Deshe (Official Video).mp3  ")
+        )
+        assertEquals(
+            "jeene laga hoon",
+            com.example.music.LocalMusicToolRegistry.normalizeTitle("Jeene_Laga-Hoon!.mp3")
+        )
+        assertEquals(
+            "আমার সোনার বাংলা",
+            com.example.music.LocalMusicToolRegistry.normalizeTitle("আমার সোনার বাংলা।.mp3")
+        )
+
+        // English title matching including filler words like "play koro"
+        assertEquals(
+            "content://doc/1",
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Je Deshe play koro", tracks)?.uriString
+        )
+        assertEquals(
+            "content://doc/2",
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("jeene laga hoon", tracks)?.uriString
+        )
+        // Bengali title matching
+        assertEquals(
+            "content://doc/3",
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("আমার সোনার বাংলা বাজাও", tracks)?.uriString
+        )
+        // Unmatched / ambiguous / unrelated requests return null ("not found")
+        org.junit.Assert.assertNull(
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Despacito", tracks)
+        )
+        org.junit.Assert.assertNull(
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("   ", tracks)
+        )
+        org.junit.Assert.assertNull(
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Je something unrelated", tracks)
+        )
+        org.junit.Assert.assertNull(
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Je Deshe", emptyList())
+        )
     }
 }
 

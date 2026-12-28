@@ -909,6 +909,16 @@
 
     <!-- v2.41 Broken Local Download Filtering & Auto-Next -->
     <string name="music_file_unplayable_skipped">This file cannot be played, skipped</string>
+
+    <!-- v2.42 Gemini Live Local Music Tool Confirmations -->
+    <string name="music_voice_playing_fmt">Playing %1$s.</string>
+    <string name="music_voice_not_found_fmt">I could not find %1$s in your local music folder.</string>
+    <string name="music_voice_paused">Music paused.</string>
+    <string name="music_voice_resumed">Music resumed.</string>
+    <string name="music_voice_next_fmt">Playing next track: %1$s.</string>
+    <string name="music_voice_previous_fmt">Playing previous track: %1$s.</string>
+    <string name="music_voice_stopped">Music stopped.</string>
+    <string name="music_voice_nothing_playing">No local track is available right now.</string>
 </resources>
 
 
