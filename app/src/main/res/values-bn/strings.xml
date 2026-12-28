@@ -934,6 +934,14 @@
     <!-- v2.45 Guarded Music Tool Prompts -->
     <string name="music_voice_which_song">কোন গান?</string>
     <string name="music_voice_song_not_found">গানটি পাওয়া যায়নি</string>
+    <!-- v2.46 Mini Player & Common Audio Format Errors -->
+    <string name="music_format_unsupported">এই ফরম্যাটটি চলছে না</string>
+    <string name="music_mini_player_previous">আগের গান</string>
+    <string name="music_mini_player_next">পরের গান</string>
+    <string name="music_mini_player_play">চালান</string>
+    <string name="music_mini_player_pause">বিরতি</string>
+    <string name="music_mini_player_stop">গান বন্ধ করুন</string>
+    <string name="music_mini_player_collapse_hint">মিনি প্লেয়ার ছোট করতে ট্যাপ করুন</string>
 </resources>
 
 

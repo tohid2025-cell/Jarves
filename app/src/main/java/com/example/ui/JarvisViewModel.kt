@@ -1524,7 +1524,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onAssistantTranscriptPartial = { partial ->
             viewModelScope.launch(Dispatchers.Main) {
-                val cleanPartial = partial.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                val strippedBye = partial.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                val cleanPartial = com.example.voice.LiveThoughtFilter.filterResponseText(strippedBye).cleanedText
                 if (cleanPartial.isNotEmpty()) {
                     val now = System.currentTimeMillis()
                     runtimeState.update { cur ->
@@ -1546,7 +1547,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.Main) {
                 val state = uiState.value
                 val hasByeTag = reply.contains("[BYE_JARVIS]", ignoreCase = true)
-                val cleanReply = reply.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                val strippedBye = reply.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                val cleanReply = com.example.voice.LiveThoughtFilter.filterResponseText(strippedBye).cleanedText
                 if (cleanReply.isNotEmpty()) {
                     activeSpokenPersona = state.activePersona
                     activeSpokenText = cleanReply

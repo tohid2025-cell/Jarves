@@ -1328,6 +1328,57 @@ class ExampleRobolectricTest {
         assertEquals("Song not found", enRes.getString(R.string.music_voice_song_not_found))
         assertEquals("গানটি পাওয়া যায়নি", bnRes.getString(R.string.music_voice_song_not_found))
     }
+
+    @Test
+    fun v246TerminalStagesAndBilingualStringsTest() {
+        val log = com.example.diagnostics.JarvisTerminalLog
+        log.clear()
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = com.example.voice.LiveThoughtFilter.STAGE_THOUGHT_FILTERED, component = "Test", message = "filteredCount=2")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.MediaPlaybackBus.STAGE_MINI_PLAYER_SHOW, component = "Test", message = "title=Song")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.MediaPlaybackBus.STAGE_MINI_PLAYER_HIDE, component = "Test", message = "stopped")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.MediaPlaybackBus.STAGE_AUDIO_FOCUS_GAIN, component = "Test", message = "granted")
+        log.recordWarn(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS, component = "Test", message = "lost")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.AudioFormatDetector.STAGE_FORMAT_DETECT, component = "Test", message = "formats: MP3=2")
+        log.recordFailure(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.AudioFormatDetector.STAGE_FORMAT_UNSUPPORTED, component = "Test", message = "format=AAC error")
+        log.recordWarn(category = com.example.diagnostics.TerminalCategory.LLM, stage = com.example.voice.LiveTranscriptReducer.STAGE_TRANSCRIPT_MISSING, component = "Test", message = "missing=output")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MUSIC, stage = com.example.music.LocalMusicToolRegistry.STAGE_MUSIC_INTENT, component = "Test", message = "command=play track=Je Deshe source=tool")
+
+        val fullLog = log.buildFullLog()
+        val expectedStages = listOf(
+            "THOUGHT_FILTERED",
+            "MINI_PLAYER_SHOW",
+            "MINI_PLAYER_HIDE",
+            "AUDIO_FOCUS_GAIN",
+            "AUDIO_FOCUS_LOSS",
+            "FORMAT_DETECT",
+            "FORMAT_UNSUPPORTED",
+            "TRANSCRIPT_MISSING",
+            "MUSIC_INTENT"
+        )
+        for (stage in expectedStages) {
+            org.junit.Assert.assertTrue("buildFullLog() must contain $stage", fullLog.contains(stage))
+        }
+
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("This format cannot be played", enRes.getString(R.string.music_format_unsupported))
+        assertEquals("এই ফরম্যাটটি চলছে না", bnRes.getString(R.string.music_format_unsupported))
+        val ids = listOf(
+            R.string.music_mini_player_previous,
+            R.string.music_mini_player_next,
+            R.string.music_mini_player_play,
+            R.string.music_mini_player_pause,
+            R.string.music_mini_player_stop,
+            R.string.music_mini_player_collapse_hint
+        )
+        for (id in ids) {
+            org.junit.Assert.assertNotEquals("BN should differ for $id", enRes.getString(id), bnRes.getString(id))
+        }
+    }
 }
 
 

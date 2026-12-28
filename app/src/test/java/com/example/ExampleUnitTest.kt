@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v245VersionManifestMatchesBuildConfig() {
-        assertEquals(56, BuildConfig.VERSION_CODE)
-        assertEquals("2.45", BuildConfig.VERSION_NAME)
+    fun v246VersionManifestMatchesBuildConfig() {
+        assertEquals(57, BuildConfig.VERSION_CODE)
+        assertEquals("2.46", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(56, parsed!!.versionCode)
-        assertEquals("2.45", parsed.versionName)
+        assertEquals(57, parsed!!.versionCode)
+        assertEquals("2.46", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.45"))
-        assertTrue(parsed.changelogBn.contains("v2.45"))
+        assertTrue(parsed.changelogEn.contains("v2.46"))
+        assertTrue(parsed.changelogBn.contains("v2.46"))
     }
 
     @Test
@@ -3035,6 +3035,72 @@ class ExampleUnitTest {
         assertEquals(0.5f, msgs[0].spokenProgress, 0.001f)
         msgs = r.updateAssistantAudioProgress(msgs, 1f)
         assertEquals(1f, msgs[0].spokenProgress, 0.001f)
+    }
+
+    @Test
+    fun v246NoAutoPickThoughtFilterAndAudioFormatDetectorTest() {
+        // 1. No auto-picked songs for unnamed requests
+        val parser = com.example.music.MusicVoiceCommandParser
+        val reg = com.example.music.LocalMusicToolRegistry
+        val unnamedRequests = listOf("একটা গান চালাও", "গান চালাও", "কোন গান চালাও", "play a song", "play song", "play music")
+        for (req in unnamedRequests) {
+            val parsed = parser.parse(req)
+            org.junit.Assert.assertTrue("Expected PlaySong for '$req', got $parsed", parsed is com.example.music.MusicVoiceCommand.PlaySong)
+            val query = (parsed as com.example.music.MusicVoiceCommand.PlaySong).query
+            org.junit.Assert.assertNotNull("Expected rejection for query '$query' from '$req'", reg.classifyTitleRejection(query))
+        }
+        org.junit.Assert.assertNull(parser.parse("play a game"))
+
+        // 2. LiveThoughtFilter drops thought/planning lines & strips Markdown
+        val raw = """
+            **Addressing the musical request**
+            I need to check the local folder first.
+            # Response
+            - **Okay**, playing your song now!
+        """.trimIndent()
+        val filtered = com.example.voice.LiveThoughtFilter.filterResponseText(raw)
+        org.junit.Assert.assertTrue(filtered.filteredCount >= 2)
+        assertFalse(filtered.cleanedText.contains("Addressing the"))
+        assertFalse(filtered.cleanedText.contains("I need to"))
+        assertFalse(filtered.cleanedText.contains("**"))
+        assertFalse(filtered.cleanedText.contains("#"))
+        org.junit.Assert.assertTrue(filtered.cleanedText.contains("Okay, playing your song now!"))
+
+        // 3. AudioFormatDetector magic bytes & extensions (MP3, M4A, AAC, WAV, OGG, OPUS, FLAC, 3GP)
+        val det = com.example.music.AudioFormatDetector
+        val mp3Bytes = "ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        val flacBytes = "fLaC\u0000\u0000\u0000\u0022\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        val wavBytes = "RIFF\u0000\u0000\u0000\u0000WAVEfmt ".toByteArray(Charsets.US_ASCII)
+        val oggBytes = "OggS\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000vorbis".toByteArray(Charsets.US_ASCII)
+        val opusBytes = "OggS\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000OpusHead".toByteArray(Charsets.US_ASCII)
+        val m4aBytes = byteArrayOf(0, 0, 0, 20, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'M'.code.toByte(), '4'.code.toByte(), 'A'.code.toByte(), ' '.code.toByte())
+        val threeGpBytes = byteArrayOf(0, 0, 0, 20, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), '3'.code.toByte(), 'g'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte())
+        val aacAdts = byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x50.toByte(), 0x80.toByte())
+
+        assertEquals("MP3", det.detectFromMagicBytes(mp3Bytes, mp3Bytes.size, "a.bin"))
+        assertEquals("FLAC", det.detectFromMagicBytes(flacBytes, flacBytes.size, "a.bin"))
+        assertEquals("WAV", det.detectFromMagicBytes(wavBytes, wavBytes.size, "a.bin"))
+        assertEquals("OGG", det.detectFromMagicBytes(oggBytes, oggBytes.size, "a.bin"))
+        assertEquals("OPUS", det.detectFromMagicBytes(opusBytes, opusBytes.size, "a.bin"))
+        assertEquals("M4A", det.detectFromMagicBytes(m4aBytes, m4aBytes.size, "a.bin"))
+        assertEquals("3GP", det.detectFromMagicBytes(threeGpBytes, threeGpBytes.size, "a.bin"))
+        assertEquals("AAC", det.detectFromMagicBytes(aacAdts, aacAdts.size, "a.bin"))
+
+        assertEquals("MP3 256 kbps", det.formatBadge("mp3", 256))
+        assertEquals("FLAC", det.formatBadge("flac", 0))
+        assertEquals("3:45", det.formatDurationMs(225_000L))
+        assertTrue(com.example.music.LocalMusicFileFilter.hasSupportedAudioExtension("voice.opus"))
+        assertTrue(com.example.music.LocalMusicFileFilter.hasSupportedAudioExtension("clip.3gp"))
+        assertFalse(com.example.music.LocalMusicFileFilter.hasSupportedAudioExtension("broken.mp3.vm"))
+
+        val summary = det.summarizeFormats(
+            listOf(
+                com.example.music.LocalAudioTrack("u1", "a.mp3", "A", formatLabel = "MP3"),
+                com.example.music.LocalAudioTrack("u2", "b.mp3", "B", formatLabel = "MP3"),
+                com.example.music.LocalAudioTrack("u3", "c.flac", "C", formatLabel = "FLAC")
+            )
+        )
+        assertEquals("formats: MP3=2, FLAC=1", summary)
     }
 }
 

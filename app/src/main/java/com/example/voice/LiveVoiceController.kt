@@ -1092,17 +1092,26 @@ class LiveVoiceController(
                 postToMain { onUserTranscriptPartial(normalized) }
             }
 
-            val outputTranscript = serverContent.optJSONObject("outputTranscription")
+            var filteredThoughtPartsCount = 0
+            val outputTranscriptRaw = serverContent.optJSONObject("outputTranscription")
                 ?.optString("text")
                 .orEmpty()
+            val outputTranscriptFiltered = if (outputTranscriptRaw.isNotBlank()) {
+                LiveThoughtFilter.filterResponseText(outputTranscriptRaw)
+            } else {
+                LiveThoughtFilter.FilterResult("", 0)
+            }
+            filteredThoughtPartsCount += outputTranscriptFiltered.filteredCount
+            val outputTranscript = outputTranscriptFiltered.cleanedText
             if (outputTranscript.isNotBlank()) {
                 logFirstTokenIfNeeded("outputTranscription")
                 val partialOut = synchronized(transcriptLock) {
-                    pendingOutputTranscript.append(outputTranscript)
-                    pendingOutputTranscript.toString().trim()
+                    pendingOutputTranscript.append(outputTranscriptRaw)
+                    pendingOutputTranscript.toString()
                 }
-                if (partialOut.isNotEmpty()) {
-                    postToMain { onAssistantTranscriptPartial(partialOut) }
+                val partialClean = LiveThoughtFilter.filterResponseText(partialOut)
+                if (partialClean.cleanedText.isNotEmpty()) {
+                    postToMain { onAssistantTranscriptPartial(partialClean.cleanedText) }
                 }
             }
 
@@ -1111,16 +1120,25 @@ class LiveVoiceController(
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    val partText = part.optString("text")
-                    if (partText.isNotBlank()) {
-                        logFirstTokenIfNeeded("modelTurnText")
-                        if (outputTranscript.isBlank()) {
-                            val partialOut = synchronized(transcriptLock) {
-                                pendingOutputTranscript.append(partText)
-                                pendingOutputTranscript.toString().trim()
-                            }
-                            if (partialOut.isNotEmpty()) {
-                                postToMain { onAssistantTranscriptPartial(partialOut) }
+                    if (part.optBoolean("thought", false)) {
+                        filteredThoughtPartsCount++
+                        continue
+                    }
+                    val partTextRaw = part.optString("text")
+                    if (partTextRaw.isNotBlank()) {
+                        val partFiltered = LiveThoughtFilter.filterResponseText(partTextRaw)
+                        filteredThoughtPartsCount += partFiltered.filteredCount
+                        if (partFiltered.cleanedText.isNotBlank()) {
+                            logFirstTokenIfNeeded("modelTurnText")
+                            if (outputTranscriptRaw.isBlank()) {
+                                val partialOut = synchronized(transcriptLock) {
+                                    pendingOutputTranscript.append(partTextRaw)
+                                    pendingOutputTranscript.toString()
+                                }
+                                val partialClean = LiveThoughtFilter.filterResponseText(partialOut)
+                                if (partialClean.cleanedText.isNotEmpty()) {
+                                    postToMain { onAssistantTranscriptPartial(partialClean.cleanedText) }
+                                }
                             }
                         }
                     }
@@ -1155,6 +1173,15 @@ class LiveVoiceController(
                 }
             }
 
+            if (filteredThoughtPartsCount > 0) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.LLM,
+                    stage = LiveThoughtFilter.STAGE_THOUGHT_FILTERED,
+                    component = "LiveVoiceController.handleServerMessage",
+                    message = "filteredCount=$filteredThoughtPartsCount"
+                )
+            }
+
             if (serverContent.optBoolean("turnComplete", false)) {
                 val hadAudio = turnHadAudioOutput.getAndSet(false)
                 val hadInput = turnHadInputTranscript.getAndSet(false)
@@ -1163,11 +1190,21 @@ class LiveVoiceController(
                 turnFirstAudioLogged.set(false)
                 speechEndLoggedForBurst.set(false)
                 flushRemainingUserTranscript()
-                val reply = synchronized(transcriptLock) {
+                val rawReply = synchronized(transcriptLock) {
                     val text = pendingOutputTranscript.toString().trim()
                     pendingOutputTranscript.clear()
                     text
                 }
+                val finalFiltered = LiveThoughtFilter.filterResponseText(rawReply)
+                if (finalFiltered.filteredCount > 0) {
+                    JarvisTerminalLog.recordOk(
+                        category = TerminalCategory.LLM,
+                        stage = LiveThoughtFilter.STAGE_THOUGHT_FILTERED,
+                        component = "LiveVoiceController.handleServerMessage",
+                        message = "filteredCount=${finalFiltered.filteredCount} turnComplete=true"
+                    )
+                }
+                val reply = finalFiltered.cleanedText
                 if (reply.isNotEmpty()) {
                     postToMain { onAssistantTurnComplete(reply) }
                 } else if (hadAudio) {

@@ -179,9 +179,10 @@ fun LiveStatusSoundBar(
 }
 
 /**
- * Claude-style two-sided session-only live transcript panel (v2.44 PART 3):
- * - User speech on the LEFT in a cool slate bubble.
- * - Maya speech on the RIGHT in a highlighted rose-tinted bubble, highlighting the current words while speaking.
+ * Claude-style two-sided session-only live transcript panel (v2.46 PART 6):
+ * - User speech on the RIGHT in a subtle rounded bubble.
+ * - Maya speech on the LEFT as plain full-width reading text (no heavy bordered box),
+ *   highlighting the current word in step with actual AudioTrack playback.
  * - Session-only in memory; Clear empties it, Close hides it until the avatar is tapped again.
  */
 @Composable
@@ -208,12 +209,12 @@ fun LiveTranscriptPanel(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = SurfaceCard.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.35f)),
-        shadowElevation = 8.dp,
+        color = SurfaceCard.copy(alpha = 0.82f),
+        border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.55f)),
+        shadowElevation = 6.dp,
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 520.dp)
+            .widthIn(max = 560.dp)
             .testTag("live_transcript_panel")
     ) {
         Column(
@@ -294,46 +295,14 @@ fun LiveTranscriptPanel(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 72.dp, max = 230.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(min = 72.dp, max = 250.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(messages, key = { it.id }) { msg ->
+                        val displayText = com.example.voice.LiveThoughtFilter.stripMarkdown(msg.text)
                         if (msg.isUser) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Start
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 6.dp,
-                                        topEnd = 18.dp,
-                                        bottomEnd = 18.dp,
-                                        bottomStart = 18.dp
-                                    ),
-                                    color = UserBubbleBg,
-                                    border = BorderStroke(1.dp, CyanPulse.copy(alpha = if (msg.isFinal) 0.35f else 0.7f)),
-                                    modifier = Modifier
-                                        .widthIn(max = 280.dp)
-                                        .testTag("live_transcript_user_bubble")
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.live_transcript_user_label),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = CyanPulse,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextPrimary
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
+                            // User speech on RIGHT side inside a subtle rounded bubble
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
@@ -341,38 +310,54 @@ fun LiveTranscriptPanel(
                                 Surface(
                                     shape = RoundedCornerShape(
                                         topStart = 18.dp,
-                                        topEnd = 6.dp,
-                                        bottomEnd = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomEnd = 6.dp,
                                         bottomStart = 18.dp
                                     ),
-                                    color = if (msg.isFinal) MayaBubbleBg else MayaBubbleBg.copy(alpha = 0.98f),
+                                    color = UserBubbleBg.copy(alpha = 0.92f),
                                     border = BorderStroke(
-                                        width = if (msg.isFinal) 1.dp else 1.5.dp,
-                                        color = if (msg.isFinal) MayaBubbleAccent.copy(alpha = 0.5f) else MayaBubbleAccent
+                                        width = 0.8.dp,
+                                        color = CyanPulse.copy(alpha = if (msg.isFinal) 0.25f else 0.55f)
                                     ),
                                     modifier = Modifier
                                         .widthIn(max = 280.dp)
-                                        .testTag("live_transcript_maya_bubble")
+                                        .testTag("live_transcript_user_bubble")
                                 ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(
-                                            text = assistantName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MayaBubbleAccent,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            text = highlightSpokenWords(
-                                                text = msg.text,
-                                                spokenProgress = msg.spokenProgress,
-                                                isStreaming = !msg.isFinal || msg.spokenProgress < 0.99f
-                                            ),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextPrimary
-                                        )
-                                    }
+                                    Text(
+                                        text = displayText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
                                 }
+                            }
+                        } else {
+                            // Maya speech on LEFT side: plain full-width reading text, NO heavy bordered box
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 12.dp)
+                                    .testTag("live_transcript_maya_text"),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(
+                                    text = assistantName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MayaBubbleAccent.copy(alpha = 0.85f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 3.dp)
+                                )
+                                Text(
+                                    text = highlightSpokenWords(
+                                        text = displayText,
+                                        spokenProgress = msg.spokenProgress,
+                                        isStreaming = !msg.isFinal || msg.spokenProgress < 0.99f
+                                    ),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.12f
+                                    ),
+                                    color = TextPrimary
+                                )
                             }
                         }
                     }
@@ -421,7 +406,7 @@ private fun highlightSpokenWords(
         when {
             i < spokenCount - 1 -> {
                 addStyle(
-                    style = SpanStyle(color = TextPrimary, fontWeight = FontWeight.Medium),
+                    style = SpanStyle(color = TextPrimary),
                     start = range.first,
                     end = range.last + 1
                 )
@@ -431,7 +416,7 @@ private fun highlightSpokenWords(
                     style = SpanStyle(
                         color = MayaBubbleAccent,
                         fontWeight = FontWeight.SemiBold,
-                        background = MayaBubbleAccent.copy(alpha = 0.18f)
+                        background = MayaBubbleAccent.copy(alpha = 0.16f)
                     ),
                     start = range.first,
                     end = range.last + 1

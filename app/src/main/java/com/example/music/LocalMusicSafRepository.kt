@@ -12,8 +12,13 @@ data class LocalAudioTrack(
     val uriString: String,
     val displayName: String,
     val title: String,
-    val sizeBytes: Long = -1L
-)
+    val sizeBytes: Long = -1L,
+    val formatLabel: String = "",
+    val bitrateKbps: Int = 0,
+    val durationMs: Long = 0L
+) {
+    fun formatBadge(): String = AudioFormatDetector.formatBadge(formatLabel, bitrateKbps)
+}
 
 data class MusicFolderScanResult(
     val tracks: List<LocalAudioTrack>,
@@ -32,7 +37,7 @@ object LocalMusicFileFilter {
     const val REASON_NOT_AUDIO_EXT = "skipped: not audio extension"
 
     val SUPPORTED_EXTENSIONS: Set<String> = setOf(
-        ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac"
+        ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac", ".3gp"
     )
 
     private val loggedSkippedKeys: MutableSet<String> =
@@ -159,6 +164,12 @@ class LocalMusicSafRepository(private val context: Context) {
                 TerminalCategory.MUSIC,
                 "Scanned SAF music folder: ${sorted.size} track(s) (skipped=$skippedCount)"
             )
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MUSIC,
+                stage = AudioFormatDetector.STAGE_FORMAT_DETECT,
+                component = "LocalMusicSafRepository",
+                message = AudioFormatDetector.summarizeFormats(sorted)
+            )
             MusicFolderScanResult(sorted, skippedCount = skippedCount)
         } catch (e: SecurityException) {
             val msg = "SecurityException: Folder read permission revoked. Please pick the Music folder again."
@@ -231,12 +242,21 @@ class LocalMusicSafRepository(private val context: Context) {
                     }
                 }
                 val title = name.substringBeforeLast('.').replace('_', ' ').trim()
+                val probe = AudioFormatDetector.probeAudioInfo(
+                    context = context,
+                    uri = docUri,
+                    displayName = name,
+                    sizeBytes = sizeBytes
+                )
                 out.add(
                     LocalAudioTrack(
                         uriString = docUri.toString(),
                         displayName = name,
                         title = title.ifBlank { name },
-                        sizeBytes = sizeBytes
+                        sizeBytes = sizeBytes,
+                        formatLabel = probe.formatLabel,
+                        bitrateKbps = probe.bitrateKbps,
+                        durationMs = probe.durationMs
                     )
                 )
             }

@@ -147,3 +147,96 @@ object LiveTranscriptReducer {
         }
     }
 }
+
+/**
+ * Pure Kotlin filter that drops model thinking/reasoning blocks and strips Markdown
+ * formatting before assistant text is displayed in the live transcript.
+ * Never logs thought content — only the filtered count.
+ */
+object LiveThoughtFilter {
+    const val STAGE_THOUGHT_FILTERED = "THOUGHT_FILTERED"
+
+    data class FilterResult(
+        val cleanedText: String,
+        val filteredCount: Int
+    )
+
+    private val BOLD_HEADING_LINE_REGEX = Regex("^\\s*\\*\\*[^*\\n]{2,100}\\*\\*\\s*:?\\s*$")
+    private val THOUGHT_PREFIX_REGEX = Regex(
+        "^\\s*(?:addressing the\\b|thinking(?: process)?:|reasoning:|internal note:|planning:|my plan:|i need to\\b|i['’]m noting\\b|i am noting\\b|i should\\b|let me (?:check|think|analyze|address|note|consider|first)\\b|the user (?:is asking|asked|wants|said)\\b|to respond\\b|response plan:|step \\d+\\s*:)",
+        RegexOption.IGNORE_CASE
+    )
+    private val BOLD_OR_UNDERLINE_REGEX = Regex("(\\*\\*|__)(.*?)\\1")
+    private val ITALIC_STAR_REGEX = Regex("(?<!\\*)\\*(?!\\s)([^*\n]+?)(?<!\\s)\\*(?!\\*)")
+    private val HEADING_PREFIX_REGEX = Regex("^\\s*#{1,6}\\s+")
+    private val BULLET_PREFIX_REGEX = Regex("^\\s*(?:[-*•]+|\\d+\\.)\\s+")
+    private val INLINE_CODE_REGEX = Regex("`([^`]+)`")
+    private val MULTI_SPACE_REGEX = Regex("[ \\t]+")
+
+    fun isThoughtBlock(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return false
+        if (BOLD_HEADING_LINE_REGEX.matches(trimmed)) return true
+        val stripped = stripMarkdown(trimmed)
+        if (THOUGHT_PREFIX_REGEX.containsMatchIn(stripped)) return true
+        return false
+    }
+
+    fun stripMarkdown(text: String): String {
+        if (text.isEmpty()) return ""
+        val lines = text.split('\n').map { rawLine ->
+            var line = rawLine
+            line = HEADING_PREFIX_REGEX.replace(line, "")
+            line = BULLET_PREFIX_REGEX.replace(line, "")
+            line = BOLD_OR_UNDERLINE_REGEX.replace(line, "$2")
+            line = ITALIC_STAR_REGEX.replace(line, "$1")
+            line = INLINE_CODE_REGEX.replace(line, "$1")
+            line = line.replace("**", "").replace("__", "").replace("##", "").replace("#", "")
+            MULTI_SPACE_REGEX.replace(line, " ").trim()
+        }
+        return lines.filter { it.isNotEmpty() }.joinToString("\n").trim()
+    }
+
+    fun filterResponseText(raw: String): FilterResult {
+        if (raw.isBlank()) return FilterResult("", 0)
+        var filteredCount = 0
+        val keptLines = mutableListOf<String>()
+        val rawLines = raw.replace("\r\n", "\n").split('\n')
+        for (line in rawLines) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            if (isThoughtBlock(trimmed)) {
+                filteredCount++
+                continue
+            }
+            // Also catch leading "**Heading** rest of sentence" where heading announces planning
+            val inlineBoldHeader = Regex("^\\s*\\*\\*([^*\\n]{2,80})\\*\\*\\s*:?\\s*(.*)$").find(trimmed)
+            if (inlineBoldHeader != null) {
+                val heading = inlineBoldHeader.groupValues[1].trim()
+                val remainder = inlineBoldHeader.groupValues[2].trim()
+                if (THOUGHT_PREFIX_REGEX.containsMatchIn(heading) ||
+                    heading.contains("request", ignoreCase = true) ||
+                    heading.contains("approach", ignoreCase = true) ||
+                    heading.contains("thinking", ignoreCase = true) ||
+                    heading.contains("reasoning", ignoreCase = true) ||
+                    heading.contains("strategy", ignoreCase = true)
+                ) {
+                    filteredCount++
+                    if (remainder.isNotEmpty() && !isThoughtBlock(remainder)) {
+                        keptLines.add(stripMarkdown(remainder))
+                    }
+                    continue
+                }
+            }
+            val clean = stripMarkdown(trimmed)
+            if (clean.isNotEmpty()) {
+                keptLines.add(clean)
+            }
+        }
+        return FilterResult(
+            cleanedText = keptLines.joinToString("\n").trim(),
+            filteredCount = filteredCount
+        )
+    }
+}
+

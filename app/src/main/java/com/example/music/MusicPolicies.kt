@@ -270,33 +270,45 @@ object MusicVoiceCommandParser {
         for (prefix in PLAY_PREFIXES_EN) {
             if (stripped.startsWith(prefix)) {
                 val query = stripped.removePrefix(prefix).trim()
-                if (query.isNotEmpty() && query !in setOf("a game", "game", "with me", "maya", "jarvis", "music", "song")) {
+                if (query.isNotEmpty() && query !in setOf("a game", "game", "with me", "maya", "jarvis")) {
                     return MusicVoiceCommand.PlaySong(query)
                 }
             }
         }
 
+        // Bare music requests without naming a song -> PlaySong("") so ViewModel asks "Which song?" / "কোন গান?"
+        if (stripped in setOf(
+                "গান চালাও", "গান বাজাও", "গানটা চালাও", "গানটি চালাও",
+                "একটা গান চালাও", "একটা গান বাজাও", "কোনো গান চালাও", "কোন গান চালাও",
+                "মিউজিক চালাও", "মিউজিক বাজাও", "গান দাও", "একটা গান দাও",
+                "ekta gan chalao", "ekta gaan chalao", "gan chalao", "gaan chalao", "gan bajao", "gaan bajao",
+                "play", "play a song", "play song", "play music", "play a track", "play track", "play some music"
+            )
+        ) {
+            return MusicVoiceCommand.PlaySong("")
+        }
+
         val bnPlaySuffix = Regex("^(.+?)\\s+(?:গানটি|গানটা|গান|মিউজিক)\\s+(?:চালাও|বাজাও|প্লে করো|চালান|দাও)$")
         bnPlaySuffix.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
-            it.isNotEmpty() && it !in setOf("একটা", "কোনো", "আমার", "ভালো", "আবার")
+            it.isNotEmpty() && it !in setOf("আমার", "ভালো", "আবার")
         }?.let {
             return MusicVoiceCommand.PlaySong(it)
         }
         val bnPlaySimpleSuffix = Regex("^(.+?)\\s+(?:চালাও|বাজাও|প্লে করো|চালান)$")
         bnPlaySimpleSuffix.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
-            it.isNotEmpty() && it !in setOf("একটা", "কোনো", "গান", "মিউজিক", "আবার", "পরের", "আগের")
+            it.isNotEmpty() && it !in setOf("আবার", "পরের", "আগের")
         }?.let {
             return MusicVoiceCommand.PlaySong(it)
         }
         val bnPlayPrefix = Regex("^(?:গান চালাও|গান বাজাও|প্লে করো|চালাও|বাজাও)\\s+(.+)$")
         bnPlayPrefix.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
-            it.isNotEmpty() && it !in setOf("একটা গান", "কোনো গান", "গান", "মিউজিক")
+            it.isNotEmpty()
         }?.let {
             return MusicVoiceCommand.PlaySong(it)
         }
         val banglishPlaySuffix = Regex("^(.+?)\\s+(?:play koro|play dao|play|chalao|bajao)$")
         banglishPlaySuffix.find(stripped)?.groupValues?.getOrNull(1)?.trim()?.takeIf {
-            it.isNotEmpty() && it !in setOf("a song", "song", "music", "gan", "gaan", "ekta gan", "a game", "game")
+            it.isNotEmpty() && it !in setOf("a game", "game")
         }?.let {
             return MusicVoiceCommand.PlaySong(it)
         }

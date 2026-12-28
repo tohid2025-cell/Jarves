@@ -40,7 +40,7 @@ object LocalMusicToolRegistry {
 
     private val MUSIC_TOOL_SET: Set<String> = ALL_MUSIC_TOOLS.toSet()
 
-    private val AUDIO_EXT_SUFFIX_REGEX = Regex("\\.(mp3\\.vm\\.au|mp3\\.vm|mp3|m4a|aac|wav|ogg|flac)$", RegexOption.IGNORE_CASE)
+    private val AUDIO_EXT_SUFFIX_REGEX = Regex("\\.(mp3\\.vm\\.au|mp3\\.vm|mp3|m4a|aac|wav|ogg|opus|flac|3gp)$", RegexOption.IGNORE_CASE)
     private val SEPARATOR_PUNCT_REGEX = Regex("[_\\-./\\\\()\\[\\]{}|:,;!?\"'`~@#$%^&*+=<>]+")
     private val NON_WORD_REGEX = Regex("[^\\p{L}\\p{M}\\p{N}\\s]+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
@@ -54,9 +54,10 @@ object LocalMusicToolRegistry {
     private val PLACEHOLDER_TITLES = setOf(
         "local track", "local song", "local music", "local audio",
         "track", "song", "music", "audio", "a song", "the song", "any song",
-        "some song", "something", "play song", "play music", "play track",
+        "a track", "the track", "any track", "some music", "any music",
+        "some song", "something", "play song", "play music", "play track", "play a song", "play a track",
         "gaan", "gan", "gaanta", "ekta gan", "ekta gaan", "kono gaan", "kono gan",
-        "গান", "গানটা", "গানটি", "একটা গান", "কোনো গান", "কোন গান", "মিউজিক", "ট্র্যাক", "প্লে"
+        "গান", "গানটা", "গানটি", "একটা গান", "একটা গানটা", "কোনো গান", "কোন গান", "যেকোনো গান", "যে কোনো গান", "কোনটা", "মিউজিক", "ট্র্যাক", "প্লে"
     )
 
     enum class TitleRejectionReason {

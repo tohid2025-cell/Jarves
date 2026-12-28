@@ -39,12 +39,19 @@ data class MediaPlaybackState(
     val isPreparing: Boolean = false,
     val currentTrackUri: String? = null,
     val currentTrackTitle: String? = null,
+    val currentTrackFormat: String = "",
+    val currentTrackBitrateKbps: Int = 0,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
     val lastError: String? = null,
     val playlist: List<LocalAudioTrack> = emptyList(),
     val currentIndex: Int = -1
 ) {
     val hasActiveTrack: Boolean
         get() = !currentTrackUri.isNullOrBlank() && (isPlaying || isPaused || isPreparing)
+
+    val formatBadge: String
+        get() = AudioFormatDetector.formatBadge(currentTrackFormat, currentTrackBitrateKbps)
 }
 
 /**
@@ -172,6 +179,9 @@ object MediaPlaybackBus {
                     putExtra(MediaPlaybackService.EXTRA_TRACK_URI, track.uriString)
                     putExtra(MediaPlaybackService.EXTRA_TRACK_TITLE, track.title)
                     putExtra(MediaPlaybackService.EXTRA_TRACK_DISPLAY_NAME, track.displayName)
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_FORMAT, track.formatLabel)
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_BITRATE, track.bitrateKbps)
+                    putExtra(MediaPlaybackService.EXTRA_TRACK_DURATION, track.durationMs)
                 }
             } catch (t: Throwable) {
                 JarvisTerminalLog.recordFailure(
@@ -353,6 +363,15 @@ object MediaPlaybackBus {
         }
     }
 
+    fun pollPlaybackPosition(): Pair<Long, Long> {
+        val svc = activeService
+        if (svc != null) {
+            return svc.currentPositionAndDuration()
+        }
+        val cur = _state.value
+        return cur.positionMs to cur.durationMs
+    }
+
     const val STAGE_PLAY_TAP = "PLAY_TAP"
     const val STAGE_SERVICE_START = "SERVICE_START"
     const val STAGE_FGS_START = "FGS_START"
@@ -360,6 +379,10 @@ object MediaPlaybackBus {
     const val STAGE_PLAY_START = "PLAY_START"
     const val STAGE_AUTO_NEXT = "AUTO_NEXT"
     const val STAGE_QUEUE_FINISHED = "QUEUE_FINISHED"
+    const val STAGE_AUDIO_FOCUS_GAIN = "AUDIO_FOCUS_GAIN"
+    const val STAGE_AUDIO_FOCUS_LOSS = "AUDIO_FOCUS_LOSS"
+    const val STAGE_MINI_PLAYER_SHOW = "MINI_PLAYER_SHOW"
+    const val STAGE_MINI_PLAYER_HIDE = "MINI_PLAYER_HIDE"
 }
 
 /**
@@ -378,6 +401,8 @@ class MediaPlaybackService : Service() {
     private var focusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
     private var pausedByTransientFocusLoss = false
+    @Volatile
+    private var stoppedByUser = false
     private var isForegroundStarted = false
     private val failedUrisInSession = mutableSetOf<String>()
     private var attemptToken = 0L
@@ -392,22 +417,37 @@ class MediaPlaybackService : Service() {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
                 runCatching { mediaPlayer?.setVolume(1.0f, 1.0f) }
-                if (pausedByTransientFocusLoss) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.MUSIC,
+                    stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_GAIN,
+                    component = "MediaPlaybackService",
+                    message = "Audio focus regained (stoppedByUser=$stoppedByUser, resume=$pausedByTransientFocusLoss)"
+                )
+                if (pausedByTransientFocusLoss && !stoppedByUser) {
                     pausedByTransientFocusLoss = false
-                    JarvisTerminalLog.recordOk(TerminalCategory.MUSIC, "Audio focus regained; resuming playback")
                     handleResume()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 // Keep music playing softly when live voice uses AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK.
                 runCatching { mediaPlayer?.setVolume(0.25f, 0.25f) }
-                JarvisTerminalLog.recordOk(TerminalCategory.MUSIC, "Audio focus ducked to 25% (playback continues)")
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.MUSIC,
+                    stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS,
+                    component = "MediaPlaybackService",
+                    message = "Audio focus ducked to 25% (transient can duck)"
+                )
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (isPlayerActuallyPlaying()) {
                     pausedByTransientFocusLoss = true
                     pauseInternal(keepNotification = true)
-                    JarvisTerminalLog.recordWarn(TerminalCategory.MUSIC, "Paused temporarily: transient audio focus loss")
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.MUSIC,
+                        stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS,
+                        component = "MediaPlaybackService",
+                        message = "Paused temporarily: transient audio focus loss"
+                    )
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
@@ -415,7 +455,19 @@ class MediaPlaybackService : Service() {
                 pausedByTransientFocusLoss = false
                 if (isPlayerActuallyPlaying()) {
                     pauseInternal(keepNotification = true)
-                    JarvisTerminalLog.recordWarn(TerminalCategory.MUSIC, "Paused: audio focus lost")
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.MUSIC,
+                        stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS,
+                        component = "MediaPlaybackService",
+                        message = "Paused: permanent audio focus lost"
+                    )
+                } else {
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.MUSIC,
+                        stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS,
+                        component = "MediaPlaybackService",
+                        message = "Audio focus lost"
+                    )
                 }
             }
         }
@@ -485,9 +537,13 @@ class MediaPlaybackService : Service() {
                         val track = LocalAudioTrack(
                             uriString = uri,
                             displayName = displayName.ifBlank { title.ifBlank { "track" } },
-                            title = title.ifBlank { displayName.ifBlank { "Track" } }
+                            title = title.ifBlank { displayName.ifBlank { "Track" } },
+                            formatLabel = intent?.getStringExtra(EXTRA_TRACK_FORMAT).orEmpty(),
+                            bitrateKbps = intent?.getIntExtra(EXTRA_TRACK_BITRATE, 0) ?: 0,
+                            durationMs = intent?.getLongExtra(EXTRA_TRACK_DURATION, 0L) ?: 0L
                         )
-                        // Manual play starts a fresh failure-skip set.
+                        // Manual play starts a fresh failure-skip set and clears stop guard.
+                        stoppedByUser = false
                         clearFailedTrackHistory()
                         // Activate single MediaSession and promote to foreground immediately (within 5s window).
                         promoteForegroundOrLog(title = track.title, isPlaying = true, sessionState = PlaybackState.STATE_BUFFERING)
@@ -686,10 +742,14 @@ class MediaPlaybackService : Service() {
                 throwable = t
             )
         }
+        if (!isAutoAdvance) {
+            stoppedByUser = false
+        }
         pausedByTransientFocusLoss = false
 
         val playlist = MediaPlaybackBus.state.value.playlist
         val idx = playlist.indexOfFirst { it.uriString == track.uriString }
+        val resolvedFormat = track.formatLabel.ifBlank { AudioFormatDetector.formatFromExtension(track.displayName) }
 
         MediaPlaybackBus.updateState {
             it.copy(
@@ -698,6 +758,10 @@ class MediaPlaybackService : Service() {
                 isPreparing = true,
                 currentTrackUri = track.uriString,
                 currentTrackTitle = track.title,
+                currentTrackFormat = resolvedFormat,
+                currentTrackBitrateKbps = track.bitrateKbps,
+                positionMs = 0L,
+                durationMs = track.durationMs,
                 lastError = if (isAutoAdvance) it.lastError else null,
                 currentIndex = if (idx >= 0) idx else it.currentIndex
             )
@@ -858,6 +922,7 @@ class MediaPlaybackService : Service() {
                         message = "enter title=${track.title}"
                     )
                     try {
+                        val preparedDur = runCatching { preparedPlayer.duration.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
                         preparedPlayer.setVolume(1.0f, 1.0f)
                         preparedPlayer.start()
                         MediaPlaybackBus.updateState {
@@ -865,6 +930,7 @@ class MediaPlaybackService : Service() {
                                 isPlaying = true,
                                 isPaused = false,
                                 isPreparing = false,
+                                durationMs = if (preparedDur > 0L) preparedDur else it.durationMs,
                                 lastError = null
                             )
                         }
@@ -1033,6 +1099,8 @@ class MediaPlaybackService : Service() {
     }
 
     internal fun handleStop() {
+        stoppedByUser = true
+        attemptToken++
         pausedByTransientFocusLoss = false
         clearFailedTrackHistory()
         releasePlayer()
@@ -1044,6 +1112,10 @@ class MediaPlaybackService : Service() {
                 isPreparing = false,
                 currentTrackUri = null,
                 currentTrackTitle = null,
+                currentTrackFormat = "",
+                currentTrackBitrateKbps = 0,
+                positionMs = 0L,
+                durationMs = 0L,
                 currentIndex = -1
             )
         }
@@ -1073,7 +1145,11 @@ class MediaPlaybackService : Service() {
         if (trackUri.isNotBlank()) {
             failedUrisInSession.add(trackUri)
         }
-        val skippedUiMessage = getString(R.string.music_file_unplayable_skipped)
+        val curState = MediaPlaybackBus.state.value
+        val activeFmt = curState.currentTrackFormat.ifBlank {
+            AudioFormatDetector.formatFromExtension(trackTitle)
+        }.ifBlank { "UNKNOWN" }
+        val skippedUiMessage = getString(R.string.music_format_unsupported)
         MediaPlaybackBus.updateState {
             it.copy(
                 isPlaying = false,
@@ -1084,15 +1160,17 @@ class MediaPlaybackService : Service() {
         }
         JarvisTerminalLog.recordFailure(
             category = TerminalCategory.MUSIC,
-            stage = MediaPlaybackBus.STAGE_PREPARE,
+            stage = AudioFormatDetector.STAGE_FORMAT_UNSUPPORTED,
             component = "MediaPlaybackService",
-            message = "PREPARE failed step=$stepName ($trackTitle): ${throwable.javaClass.simpleName} ${throwable.message.orEmpty()}".trim(),
+            message = "format=$activeFmt step=$stepName ($trackTitle): ${throwable.javaClass.simpleName} ${throwable.message.orEmpty()}".trim(),
             throwable = throwable,
             reason = reason,
             httpStatusOrCloseCode = errorCode
         )
 
-        val curState = MediaPlaybackBus.state.value
+        if (stoppedByUser) {
+            return
+        }
         val playlist = curState.playlist
         val nextValidIdx = MediaPlaylistNavigator.findNextValidIndex(
             currentIndex = curState.currentIndex,
@@ -1194,7 +1272,29 @@ class MediaPlaybackService : Service() {
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
         hasAudioFocus = granted
+        if (granted) {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_GAIN,
+                component = "MediaPlaybackService",
+                message = "Audio focus granted (USAGE_MEDIA / AUDIOFOCUS_GAIN)"
+            )
+        } else {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_AUDIO_FOCUS_LOSS,
+                component = "MediaPlaybackService",
+                message = "Audio focus denied (USAGE_MEDIA)"
+            )
+        }
         return granted
+    }
+
+    internal fun currentPositionAndDuration(): Pair<Long, Long> {
+        val mp = mediaPlayer ?: return (MediaPlaybackBus.state.value.positionMs to MediaPlaybackBus.state.value.durationMs)
+        val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+        val dur = runCatching { mp.duration.toLong() }.getOrDefault(MediaPlaybackBus.state.value.durationMs).coerceAtLeast(0L)
+        return pos to dur
     }
 
     private fun abandonAudioFocus() {
@@ -1527,6 +1627,9 @@ class MediaPlaybackService : Service() {
         const val EXTRA_TRACK_URI = "extra_track_uri"
         const val EXTRA_TRACK_TITLE = "extra_track_title"
         const val EXTRA_TRACK_DISPLAY_NAME = "extra_track_display_name"
+        const val EXTRA_TRACK_FORMAT = "extra_track_format"
+        const val EXTRA_TRACK_BITRATE = "extra_track_bitrate"
+        const val EXTRA_TRACK_DURATION = "extra_track_duration"
         private const val CHANNEL_ID = "jarvis_media_playback"
         private const val NOTIFICATION_ID = 4108
 

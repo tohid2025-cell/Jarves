@@ -86,6 +86,7 @@ import com.example.model.AiProvider
 import com.example.model.AssistantPersona
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
+import com.example.ui.components.HomeMiniMusicPlayer
 import com.example.ui.components.JarvisAppIconBadge
 import com.example.ui.components.JarvisFullScreenHologramBackdrop
 import com.example.ui.components.LiveStatusSoundBar
@@ -162,8 +163,12 @@ fun TalkScreen(
         }
     }
 
-    BackHandler(enabled = isLiveSessionActive && showLiveOptionsPanel) {
-        showLiveOptionsPanel = false
+    BackHandler(enabled = isLiveSessionActive && (showLiveOptionsPanel || uiState.liveTranscriptOpen)) {
+        if (showLiveOptionsPanel) {
+            showLiveOptionsPanel = false
+        } else {
+            onSetLiveTranscriptOpen(false)
+        }
     }
 
     LaunchedEffect(openTextInputTrigger) {
@@ -400,6 +405,14 @@ fun TalkScreen(
                         }
                     }
                 }
+
+                // v2.46 PART 3: Frosted-glass mini music player between header and Maya switch on normal Home
+                HomeMiniMusicPlayer(
+                    screenLabel = "Home",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                )
 
                 // 3. Big central Jarvis / Maya swipe switch
                 PersonaSwipeSwitch(
@@ -735,6 +748,13 @@ fun TalkScreen(
                     }
                 }
 
+                // v2.46 PART 7: Sound-bar active status sits cleanly ABOVE the Memory button with spacing
+                LiveStatusSoundBar(
+                    status = liveStatusKind,
+                    amplitude = uiState.audioAmplitude,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+
                 // 9. Bottom: single "মেমোরি" (Memory) button opening the Memory Hub
                 Button(
                     onClick = {
@@ -751,7 +771,7 @@ fun TalkScreen(
                         contentColor = TextPrimary
                     ),
                     modifier = Modifier
-                        .padding(bottom = 18.dp)
+                        .padding(bottom = 16.dp)
                         .glassPanel(
                             shape = RoundedCornerShape(28.dp),
                             borderColor = CyanPulse.copy(alpha = 0.62f),
@@ -781,16 +801,21 @@ fun TalkScreen(
             }
         }
 
-        // PART 2 (v2.38): Only attach empty-area outside dismiss layer while options panel is visible.
-        // When hidden, tapping empty space outside the avatar does NOT show options.
-        if (isLiveSessionActive && showLiveOptionsPanel) {
+        // v2.46 PART 7: Tapping outside an open panel during live voice closes that panel.
+        if (isLiveSessionActive && (showLiveOptionsPanel || uiState.liveTranscriptOpen)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { showLiveOptionsPanel = false }
+                        onClick = {
+                            if (showLiveOptionsPanel) {
+                                showLiveOptionsPanel = false
+                            } else if (uiState.liveTranscriptOpen) {
+                                onSetLiveTranscriptOpen(false)
+                            }
+                        }
                     )
                     .testTag("live_options_outside_dismiss")
             )
@@ -804,7 +829,9 @@ fun TalkScreen(
         }
 
         // Floating avatar bubble — draggable to any edge (springs back on release), pinch-resizable.
-        // During live voice, tapping toggles the options panel instead of stopping the session directly.
+        // Positioned dynamically above bottom controls on normal Home so it never overlaps Memory or sound bar.
+        val isAnyLivePanelOpen = isLiveSessionActive && (uiState.liveTranscriptOpen || showLiveOptionsPanel)
+        val idleAvatarBottomPad = if (maxHeight < 760.dp) 132.dp else 148.dp
         MayaAvatarBubble(
             voiceState = uiState.voiceState,
             amplitude = uiState.audioAmplitude,
@@ -821,10 +848,16 @@ fun TalkScreen(
                     detail = "live=$isLiveSessionActive persona=${uiState.activePersona.id}"
                 )
                 if (isLiveSessionActive) {
-                    if (!uiState.liveTranscriptOpen) {
+                    val willOpen = !(showLiveOptionsPanel || uiState.liveTranscriptOpen)
+                    if (willOpen) {
                         onSetLiveTranscriptOpen(true)
+                        showLiveOptionsPanel = true
+                    } else if (showLiveOptionsPanel) {
+                        showLiveOptionsPanel = false
+                    } else {
+                        onSetLiveTranscriptOpen(false)
+                        showLiveOptionsPanel = false
                     }
-                    showLiveOptionsPanel = !showLiveOptionsPanel
                 } else {
                     mayaTapAction()
                 }
@@ -833,13 +866,16 @@ fun TalkScreen(
             maxDragXFractionPx = maxDragX,
             maxDragYFractionPx = maxDragY,
             modifier = Modifier
-                .align(if (isLiveSessionActive && uiState.liveTranscriptOpen) Alignment.TopCenter else Alignment.Center)
-                .padding(
-                    top = when {
-                        isLiveSessionActive && uiState.liveTranscriptOpen -> 56.dp
-                        isLiveSessionActive -> 0.dp
-                        else -> 188.dp
+                .align(
+                    when {
+                        isAnyLivePanelOpen -> Alignment.TopCenter
+                        isLiveSessionActive -> Alignment.Center
+                        else -> Alignment.BottomCenter
                     }
+                )
+                .padding(
+                    top = if (isAnyLivePanelOpen) 56.dp else 0.dp,
+                    bottom = if (!isLiveSessionActive) idleAvatarBottomPad else 0.dp
                 ),
             avatarContent = if (showJarvisLiveAvatar) {
                 { sizeDp ->
@@ -866,255 +902,268 @@ fun TalkScreen(
             }
         )
 
-        // v2.44 PART 3: Session-only two-sided live transcript panel (visible during live voice when open).
-        AnimatedVisibility(
-            visible = isLiveSessionActive && uiState.liveTranscriptOpen && !showLiveOptionsPanel,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 68.dp)
-        ) {
-            LiveTranscriptPanel(
-                messages = uiState.liveTranscriptMessages,
-                transcriptMissing = uiState.liveTranscriptMissing,
-                isMayaPersona = uiState.activePersona == AssistantPersona.MAYA,
-                onClear = onClearLiveTranscript,
-                onClose = { onSetLiveTranscriptOpen(false) }
-            )
-        }
-
-        // PART 2 (v2.38): Options panel toggled strictly by tapping the avatar during live voice.
-        AnimatedVisibility(
-            visible = isLiveSessionActive && showLiveOptionsPanel,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 68.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = SurfaceCard.copy(alpha = 0.94f),
-                border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.6f)),
-                shadowElevation = 12.dp,
+        // v2.46 PART 7: Single stacked bottom column during live voice so transcript, options panel,
+        // mini player, and sound-bar status can NEVER overlap on any screen size (including 360x740dp).
+        if (isLiveSessionActive) {
+            Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {} // Consume taps inside panel so they don't hit outside dismiss
-                    )
-                    .testTag("live_options_panel")
+                    .widthIn(max = 580.dp)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Live transcript panel (Claude-style: User RIGHT bubble, Maya LEFT plain text)
+                AnimatedVisibility(
+                    visible = uiState.liveTranscriptOpen && !showLiveOptionsPanel,
+                    enter = fadeIn(),
+                    exit = fadeOut()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(EmeraldOk)
+                    LiveTranscriptPanel(
+                        messages = uiState.liveTranscriptMessages,
+                        transcriptMissing = uiState.liveTranscriptMissing,
+                        isMayaPersona = uiState.activePersona == AssistantPersona.MAYA,
+                        onClear = onClearLiveTranscript,
+                        onClose = { onSetLiveTranscriptOpen(false) },
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {} // Consume taps inside panel so outside dismiss won't trigger
+                        )
+                    )
+                }
+
+                // Live options panel toggled by tapping the avatar during live voice
+                AnimatedVisibility(
+                    visible = showLiveOptionsPanel,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = SurfaceCard.copy(alpha = 0.94f),
+                        border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.6f)),
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 420.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
                             )
-                            Text(
-                                text = stringResource(
-                                    R.string.live_options_title_fmt,
-                                    AppStrings.get(
-                                        uiState.language,
-                                        if (uiState.activePersona == AssistantPersona.MAYA) {
-                                            R.string.str_persona_maya
-                                        } else {
-                                            R.string.str_persona_jarvis
-                                        }
+                            .testTag("live_options_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(EmeraldOk)
                                     )
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "LIVE_OPTIONS_CLOSE",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel"
-                                )
-                                showLiveOptionsPanel = false
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("live_close_options_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.live_options_hide),
-                                tint = TextSecondary
-                            )
-                        }
-                    }
+                                    Text(
+                                        text = stringResource(
+                                            R.string.live_options_title_fmt,
+                                            AppStrings.get(
+                                                uiState.language,
+                                                if (uiState.activePersona == AssistantPersona.MAYA) {
+                                                    R.string.str_persona_maya
+                                                } else {
+                                                    R.string.str_persona_jarvis
+                                                }
+                                            )
+                                        ),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "LIVE_OPTIONS_CLOSE",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel"
+                                        )
+                                        showLiveOptionsPanel = false
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("live_close_options_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.live_options_hide),
+                                        tint = TextSecondary
+                                    )
+                                }
+                            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "STOP_SPEECH_TAP",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel"
-                                )
-                                onStopSpeechOnly()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("live_stop_speech_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.live_options_stop_speech),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "END_VOICE_TAP",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel"
-                                )
-                                showLiveOptionsPanel = false
-                                mayaTapAction()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RoseAlert,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("end_live_voice_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.live_options_end_voice),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "STOP_SPEECH_TAP",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel"
+                                        )
+                                        onStopSpeechOnly()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_stop_speech_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.live_options_stop_speech),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "END_VOICE_TAP",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel"
+                                        )
+                                        showLiveOptionsPanel = false
+                                        mayaTapAction()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RoseAlert,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("end_live_voice_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.live_options_end_voice),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "MEMORY_HUB_OPEN",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel"
-                                )
-                                showLiveOptionsPanel = false
-                                onOpenMemory()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("live_open_memory_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_bottom_memory_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "SETTINGS_OPEN",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel"
-                                )
-                                showLiveOptionsPanel = false
-                                onOpenSettings()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("live_open_settings_button")
-                        ) {
-                            Text(
-                                text = strings.navSettings,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "MEMORY_HUB_OPEN",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel"
+                                        )
+                                        showLiveOptionsPanel = false
+                                        onOpenMemory()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_open_memory_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_bottom_memory_button),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "SETTINGS_OPEN",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel"
+                                        )
+                                        showLiveOptionsPanel = false
+                                        onOpenSettings()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_open_settings_button")
+                                ) {
+                                    Text(
+                                        text = strings.navSettings,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "LIVE_TRANSCRIPT_TOGGLE",
-                                    screen = "Home",
-                                    source = "Home > Live Options Panel",
-                                    detail = "open=${!uiState.liveTranscriptOpen}"
-                                )
-                                onSetLiveTranscriptOpen(!uiState.liveTranscriptOpen)
-                                showLiveOptionsPanel = false
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("live_toggle_transcript_button")
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (uiState.liveTranscriptOpen) {
-                                        R.string.live_transcript_hide_option
-                                    } else {
-                                        R.string.live_transcript_show_option
-                                    }
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "LIVE_TRANSCRIPT_TOGGLE",
+                                            screen = "Home",
+                                            source = "Home > Live Options Panel",
+                                            detail = "open=${!uiState.liveTranscriptOpen}"
+                                        )
+                                        onSetLiveTranscriptOpen(!uiState.liveTranscriptOpen)
+                                        showLiveOptionsPanel = false
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("live_toggle_transcript_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (uiState.liveTranscriptOpen) {
+                                                R.string.live_transcript_hide_option
+                                            } else {
+                                                R.string.live_transcript_show_option
+                                            }
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+
+                // Mini player sits just above the sound bar during live voice
+                HomeMiniMusicPlayer(
+                    screenLabel = "LiveVoice",
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Sound-bar status cleanly at bottom of live voice screen
+                LiveStatusSoundBar(
+                    status = liveStatusKind,
+                    amplitude = uiState.audioAmplitude
+                )
             }
         }
-
-        // v2.44 PART 2: Always-visible sound-bar active status indicator at bottom of Home
-        // (including on the clean Maya-only screen during a live session).
-        LiveStatusSoundBar(
-            status = liveStatusKind,
-            amplitude = uiState.audioAmplitude,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = if (isLiveSessionActive) 16.dp else 10.dp)
-        )
 
         // Always-visible Terminal button in top-right corner (PART 3: visible even during live voice).
         Surface(

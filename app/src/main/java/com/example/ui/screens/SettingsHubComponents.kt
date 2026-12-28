@@ -528,10 +528,14 @@ fun SettingsMusicPage(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        com.example.music.LocalMusicFileFilter.formatFileSize(track.sizeBytes)?.let { sizeText ->
+                        val metaLabel = listOfNotNull(
+                            track.formatBadge().takeIf { it.isNotBlank() },
+                            com.example.music.LocalMusicFileFilter.formatFileSize(track.sizeBytes)
+                        ).joinToString(" • ")
+                        if (metaLabel.isNotBlank()) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = sizeText,
+                                text = metaLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
