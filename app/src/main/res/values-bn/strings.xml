@@ -919,6 +919,21 @@
     <string name="music_voice_previous_fmt">আগের গান: %1$s।</string>
     <string name="music_voice_stopped">গান বন্ধ করা হয়েছে।</string>
     <string name="music_voice_nothing_playing">এখন চালানোর মতো কোনো লোকাল গান নেই।</string>
+    <!-- v2.44 Live Sound Bar Status & Two-Sided Session Transcript -->
+    <string name="live_status_listening">শুনছি</string>
+    <string name="live_status_speaking">বলছি</string>
+    <string name="live_status_off">বন্ধ</string>
+    <string name="live_transcript_title">লাইভ ট্রান্সক্রিপ্ট</string>
+    <string name="live_transcript_clear">মুছুন</string>
+    <string name="live_transcript_close">ট্রান্সক্রিপ্ট বন্ধ করুন</string>
+    <string name="live_transcript_empty">মায়ার সাথে কথা বলুন — শুধু এই সেশনের জন্য লেখা এখানে দেখাবে।</string>
+    <string name="live_transcript_user_label">আপনি</string>
+    <string name="live_transcript_not_available">ট্রান্সক্রিপ্ট পাওয়া যায়নি</string>
+    <string name="live_transcript_show_option">ট্রান্সক্রিপ্ট দেখান</string>
+    <string name="live_transcript_hide_option">ট্রান্সক্রিপ্ট লুকান</string>
+    <!-- v2.45 Guarded Music Tool Prompts -->
+    <string name="music_voice_which_song">কোন গান?</string>
+    <string name="music_voice_song_not_found">গানটি পাওয়া যায়নি</string>
 </resources>
 
 

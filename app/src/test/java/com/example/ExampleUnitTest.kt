@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v243VersionManifestMatchesBuildConfig() {
-        assertEquals(54, BuildConfig.VERSION_CODE)
-        assertEquals("2.43", BuildConfig.VERSION_NAME)
+    fun v245VersionManifestMatchesBuildConfig() {
+        assertEquals(56, BuildConfig.VERSION_CODE)
+        assertEquals("2.45", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(54, parsed!!.versionCode)
-        assertEquals("2.43", parsed.versionName)
+        assertEquals(56, parsed!!.versionCode)
+        assertEquals("2.45", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.43"))
-        assertTrue(parsed.changelogBn.contains("v2.43"))
+        assertTrue(parsed.changelogEn.contains("v2.45"))
+        assertTrue(parsed.changelogBn.contains("v2.45"))
     }
 
     @Test
@@ -2944,6 +2944,97 @@ class ExampleUnitTest {
         assertEquals(com.example.music.MusicVoiceCommand.Resume, com.example.music.MusicVoiceCommandParser.parse("আবার চালাও"))
         org.junit.Assert.assertNull(com.example.music.MusicVoiceCommandParser.parse("play a game"))
         org.junit.Assert.assertNull(com.example.music.MusicVoiceCommandParser.parse("how is the weather today"))
+    }
+
+    @Test
+    fun v244LiveTranscriptReducerAndStatusTest() {
+        var seq = 0L
+        val nextId = { ++seq }
+        val r = com.example.voice.LiveTranscriptReducer
+
+        assertEquals(
+            com.example.voice.LiveStatusKind.OFF,
+            r.resolveStatus(com.example.model.VoiceSessionState.IDLE, isLiveSpeaking = false)
+        )
+        assertEquals(
+            com.example.voice.LiveStatusKind.LISTENING,
+            r.resolveStatus(com.example.model.VoiceSessionState.LIVE_ACTIVE, isLiveSpeaking = false)
+        )
+        assertEquals(
+            com.example.voice.LiveStatusKind.SPEAKING,
+            r.resolveStatus(com.example.model.VoiceSessionState.LIVE_ACTIVE, isLiveSpeaking = true)
+        )
+
+        var list = emptyList<com.example.voice.LiveTranscriptMessage>()
+        list = r.upsertPartial(list, isUser = true, text = "Hello", nowMs = 1L, nextId = nextId)
+        list = r.upsertPartial(list, isUser = true, text = "Hello Maya", nowMs = 2L, nextId = nextId)
+        assertEquals(1, list.size)
+        assertTrue(list[0].isUser)
+        assertFalse(list[0].isFinal)
+        assertEquals("Hello Maya", list[0].text)
+
+        list = r.finalizeTurn(list, isUser = true, text = "Hello Maya", nowMs = 3L, nextId = nextId)
+        assertEquals(1, list.size)
+        assertTrue(list[0].isFinal)
+
+        list = r.upsertPartial(list, isUser = false, text = "Hi", nowMs = 4L, nextId = nextId)
+        list = r.upsertPartial(list, isUser = false, text = "Hi there!", nowMs = 5L, nextId = nextId)
+        assertEquals(2, list.size)
+        assertFalse(list[1].isUser)
+        assertFalse(list[1].isFinal)
+        assertEquals("Hi there!", list[1].text)
+
+        list = r.finalizeTurn(list, isUser = false, text = "Hi there!", nowMs = 6L, nextId = nextId)
+        assertEquals(2, list.size)
+        assertTrue(list[1].isFinal)
+
+        list = r.clear()
+        assertTrue(list.isEmpty())
+    }
+
+    @Test
+    fun v245CleanTrackListPlaceholderRejectionAndAudioProgressTest() {
+        val reg = com.example.music.LocalMusicToolRegistry
+        assertEquals("Je Deshe", reg.cleanTrackTitle("  Je   Deshe.mp3  "))
+        assertEquals("My Song", reg.cleanTrackTitle("My Song.mp3.vm"))
+        assertEquals("Broken Track", reg.cleanTrackTitle("Broken  Track.mp3.vm.au"))
+
+        val tracks = listOf(
+            com.example.music.LocalAudioTrack(uriString = "u1", displayName = "Je Deshe.mp3", title = "Je Deshe.mp3", sizeBytes = 1000L),
+            com.example.music.LocalAudioTrack(uriString = "u2", displayName = "je deshe.mp3.vm", title = "je deshe.mp3.vm", sizeBytes = 1200L),
+            com.example.music.LocalAudioTrack(uriString = "u3", displayName = "Amar Sonar Bangla.mp3", title = "আমার সোনার বাংলা.mp3", sizeBytes = 2000L)
+        )
+        assertEquals(listOf("Je Deshe", "আমার সোনার বাংলা"), reg.buildCleanTrackList(tracks))
+
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.EMPTY, reg.classifyTitleRejection(""))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.EMPTY, reg.classifyTitleRejection("   "))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("local track"))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("song"))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("gaan"))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("গান"))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("একটা গান"))
+        assertEquals(com.example.music.LocalMusicToolRegistry.TitleRejectionReason.PLACEHOLDER, reg.classifyTitleRejection("play song"))
+        org.junit.Assert.assertNull(reg.classifyTitleRejection("Je Deshe"))
+        org.junit.Assert.assertNull(reg.classifyTitleRejection("জে দেশে"))
+        org.junit.Assert.assertNull(reg.findBestMatchingTrack("local track", tracks))
+        org.junit.Assert.assertNull(reg.findBestMatchingTrack("গান", tracks))
+        assertEquals("u1", reg.findBestMatchingTrack("Je Deshe", tracks)?.uriString)
+
+        val r = com.example.voice.LiveTranscriptReducer
+        assertEquals(0, r.computeSpokenWordCount(4, 0f))
+        assertEquals(2, r.computeSpokenWordCount(4, 0.5f))
+        assertEquals(4, r.computeSpokenWordCount(4, 1f))
+
+        var seq = 0L
+        var msgs = r.upsertPartial(emptyList(), isUser = false, text = "One two three four", nowMs = 1L, nextId = { ++seq })
+        assertEquals(0f, msgs[0].spokenProgress, 0.001f)
+        msgs = r.updateAssistantAudioProgress(msgs, 0.5f)
+        assertEquals(0.5f, msgs[0].spokenProgress, 0.001f)
+        msgs = r.finalizeTurn(msgs, isUser = false, text = "One two three four", nowMs = 2L, nextId = { ++seq }, preserveProgress = true)
+        assertTrue(msgs[0].isFinal)
+        assertEquals(0.5f, msgs[0].spokenProgress, 0.001f)
+        msgs = r.updateAssistantAudioProgress(msgs, 1f)
+        assertEquals(1f, msgs[0].spokenProgress, 0.001f)
     }
 }
 

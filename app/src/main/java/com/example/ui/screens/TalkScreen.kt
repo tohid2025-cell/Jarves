@@ -88,6 +88,8 @@ import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
 import com.example.ui.components.JarvisAppIconBadge
 import com.example.ui.components.JarvisFullScreenHologramBackdrop
+import com.example.ui.components.LiveStatusSoundBar
+import com.example.ui.components.LiveTranscriptPanel
 import com.example.ui.components.MayaAvatarBubble
 import com.example.ui.components.PersonaSwipeSwitch
 import com.example.ui.theme.BgObsidian
@@ -105,6 +107,7 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.glassPanel
 import com.example.vision.LiveCameraPreview
 import com.example.voice.EnrollmentStagePolicy
+import com.example.voice.LiveTranscriptReducer
 import com.example.voice.LiveVoiceController
 
 @Composable
@@ -127,6 +130,8 @@ fun TalkScreen(
     onResumeEnsureWakeWord: () -> Unit,
     onDismissError: () -> Unit,
     onStopSpeechOnly: () -> Unit = {},
+    onClearLiveTranscript: () -> Unit = {},
+    onSetLiveTranscriptOpen: (Boolean) -> Unit = {},
     onOpenTerminal: () -> Unit = {},
     hasLastCrashNotice: Boolean = false,
     onDismissCrashNotice: () -> Unit = {},
@@ -140,6 +145,10 @@ fun TalkScreen(
     val strings = AppStrings.forLanguage(uiState.language)
 
     val isLiveSessionActive = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
+    val liveStatusKind = LiveTranscriptReducer.resolveStatus(
+        voiceState = uiState.voiceState,
+        isLiveSpeaking = uiState.isLiveSpeaking
+    )
 
     var showTextInput by rememberSaveable { mutableStateOf(false) }
     var draftText by rememberSaveable { mutableStateOf("") }
@@ -803,6 +812,7 @@ fun TalkScreen(
             bubbleSizeDp = uiState.mayaBubbleSizeDp,
             contentDescriptionText = avatarContentDesc,
             isStrangerRejected = uiState.isStrangerRejected,
+            isSpeaking = uiState.isLiveSpeaking,
             onTap = {
                 JarvisTerminalLog.recordUiTap(
                     action = "AVATAR_TAP",
@@ -811,6 +821,9 @@ fun TalkScreen(
                     detail = "live=$isLiveSessionActive persona=${uiState.activePersona.id}"
                 )
                 if (isLiveSessionActive) {
+                    if (!uiState.liveTranscriptOpen) {
+                        onSetLiveTranscriptOpen(true)
+                    }
                     showLiveOptionsPanel = !showLiveOptionsPanel
                 } else {
                     mayaTapAction()
@@ -820,8 +833,14 @@ fun TalkScreen(
             maxDragXFractionPx = maxDragX,
             maxDragYFractionPx = maxDragY,
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(top = if (isLiveSessionActive) 0.dp else 188.dp),
+                .align(if (isLiveSessionActive && uiState.liveTranscriptOpen) Alignment.TopCenter else Alignment.Center)
+                .padding(
+                    top = when {
+                        isLiveSessionActive && uiState.liveTranscriptOpen -> 56.dp
+                        isLiveSessionActive -> 0.dp
+                        else -> 188.dp
+                    }
+                ),
             avatarContent = if (showJarvisLiveAvatar) {
                 { sizeDp ->
                     val pulseScale = 1f + uiState.audioAmplitude.coerceIn(0f, 1f) * 0.08f
@@ -847,6 +866,25 @@ fun TalkScreen(
             }
         )
 
+        // v2.44 PART 3: Session-only two-sided live transcript panel (visible during live voice when open).
+        AnimatedVisibility(
+            visible = isLiveSessionActive && uiState.liveTranscriptOpen && !showLiveOptionsPanel,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, bottom = 68.dp)
+        ) {
+            LiveTranscriptPanel(
+                messages = uiState.liveTranscriptMessages,
+                transcriptMissing = uiState.liveTranscriptMissing,
+                isMayaPersona = uiState.activePersona == AssistantPersona.MAYA,
+                onClear = onClearLiveTranscript,
+                onClose = { onSetLiveTranscriptOpen(false) }
+            )
+        }
+
         // PART 2 (v2.38): Options panel toggled strictly by tapping the avatar during live voice.
         AnimatedVisibility(
             visible = isLiveSessionActive && showLiveOptionsPanel,
@@ -855,7 +893,7 @@ fun TalkScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .padding(horizontal = 20.dp, vertical = 68.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -1029,9 +1067,54 @@ fun TalkScreen(
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                JarvisTerminalLog.recordUiTap(
+                                    action = "LIVE_TRANSCRIPT_TOGGLE",
+                                    screen = "Home",
+                                    source = "Home > Live Options Panel",
+                                    detail = "open=${!uiState.liveTranscriptOpen}"
+                                )
+                                onSetLiveTranscriptOpen(!uiState.liveTranscriptOpen)
+                                showLiveOptionsPanel = false
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("live_toggle_transcript_button")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (uiState.liveTranscriptOpen) {
+                                        R.string.live_transcript_hide_option
+                                    } else {
+                                        R.string.live_transcript_show_option
+                                    }
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        // v2.44 PART 2: Always-visible sound-bar active status indicator at bottom of Home
+        // (including on the clean Maya-only screen during a live session).
+        LiveStatusSoundBar(
+            status = liveStatusKind,
+            amplitude = uiState.audioAmplitude,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (isLiveSessionActive) 16.dp else 10.dp)
+        )
 
         // Always-visible Terminal button in top-right corner (PART 3: visible even during live voice).
         Surface(

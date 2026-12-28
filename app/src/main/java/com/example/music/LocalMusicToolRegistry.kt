@@ -40,7 +40,7 @@ object LocalMusicToolRegistry {
 
     private val MUSIC_TOOL_SET: Set<String> = ALL_MUSIC_TOOLS.toSet()
 
-    private val AUDIO_EXT_SUFFIX_REGEX = Regex("\\.(mp3|m4a|aac|wav|ogg|flac)$", RegexOption.IGNORE_CASE)
+    private val AUDIO_EXT_SUFFIX_REGEX = Regex("\\.(mp3\\.vm\\.au|mp3\\.vm|mp3|m4a|aac|wav|ogg|flac)$", RegexOption.IGNORE_CASE)
     private val SEPARATOR_PUNCT_REGEX = Regex("[_\\-./\\\\()\\[\\]{}|:,;!?\"'`~@#$%^&*+=<>]+")
     private val NON_WORD_REGEX = Regex("[^\\p{L}\\p{M}\\p{N}\\s]+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
@@ -51,20 +51,92 @@ object LocalMusicToolRegistry {
         "গান", "গানটা", "গানটি", "বাজাও", "চালাও", "শোনাও", "প্লে", "করো", "দাও"
     )
 
+    private val PLACEHOLDER_TITLES = setOf(
+        "local track", "local song", "local music", "local audio",
+        "track", "song", "music", "audio", "a song", "the song", "any song",
+        "some song", "something", "play song", "play music", "play track",
+        "gaan", "gan", "gaanta", "ekta gan", "ekta gaan", "kono gaan", "kono gan",
+        "গান", "গানটা", "গানটি", "একটা গান", "কোনো গান", "কোন গান", "মিউজিক", "ট্র্যাক", "প্লে"
+    )
+
+    enum class TitleRejectionReason {
+        EMPTY,
+        PLACEHOLDER
+    }
+
     fun isMusicTool(name: String): Boolean = name in MUSIC_TOOL_SET
 
     /**
-     * Builds the `tools` JSON array for the Gemini Live `setup` message.
+     * Cleans a local track filename/title for display in tool declarations (removes .mp3, .mp3.vm, etc. and extra spaces).
      */
-    fun buildToolsJsonArray(): JSONArray {
+    fun cleanTrackTitle(rawTitle: String): String {
+        if (rawTitle.isBlank()) return ""
+        val nfc = Normalizer.normalize(rawTitle.trim(), Normalizer.Form.NFC)
+        val withoutExt = AUDIO_EXT_SUFFIX_REGEX.replace(nfc, "")
+        return MULTI_SPACE_REGEX.replace(withoutExt, " ").trim()
+    }
+
+    /**
+     * Builds a deduplicated list of cleaned local track titles from the SAF folder.
+     */
+    fun buildCleanTrackList(tracks: List<LocalAudioTrack>, maxCount: Int = 60): List<String> {
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        for (track in tracks) {
+            val cleaned = cleanTrackTitle(track.title)
+            if (cleaned.isEmpty()) continue
+            val key = cleaned.lowercase(Locale.ROOT)
+            if (seen.add(key)) {
+                result.add(cleaned)
+                if (result.size >= maxCount) break
+            }
+        }
+        return result
+    }
+
+    /**
+     * Rejects empty or generic placeholder titles (e.g. "local track", "song", "gaan", "গান").
+     * Returns null when the title is specific enough to match against local tracks.
+     */
+    fun classifyTitleRejection(rawTitle: String): TitleRejectionReason? {
+        val norm = normalizeTitle(rawTitle)
+        if (norm.isEmpty()) return TitleRejectionReason.EMPTY
+        if (norm in PLACEHOLDER_TITLES) return TitleRejectionReason.PLACEHOLDER
+        val remaining = norm.split(' ').filter { it.isNotBlank() && it !in QUERY_FILLER_TOKENS }
+        if (remaining.isEmpty()) return TitleRejectionReason.PLACEHOLDER
+        val remainingJoined = remaining.joinToString(" ")
+        if (remainingJoined in PLACEHOLDER_TITLES) return TitleRejectionReason.PLACEHOLDER
+        return null
+    }
+
+    /**
+     * Builds the `tools` JSON array for the Gemini Live `setup` message with guarded music declarations
+     * and the current session's cleaned local track titles.
+     */
+    fun buildToolsJsonArray(availableTrackTitles: List<String> = emptyList()): JSONArray {
+        val safeTitles = buildList {
+            var totalChars = 0
+            for (raw in availableTrackTitles) {
+                val cleaned = cleanTrackTitle(raw)
+                if (cleaned.isEmpty()) continue
+                if (totalChars + cleaned.length + 2 > 1800) break
+                add(cleaned)
+                totalChars += cleaned.length + 2
+            }
+        }
+        val trackListClause = if (safeTitles.isNotEmpty()) {
+            " Available local tracks: ${safeTitles.joinToString(", ")}."
+        } else {
+            " Available local tracks: (none scanned yet)."
+        }
+        val playDesc = "Plays a song from the local music folder." +
+            trackListClause +
+            " When the user names a song, call play_local_track with the exact title from the list, or the closest match if the user said only part of the name. If the user asks for music without naming a song, ask which song. Never call with an empty or guessed title."
         val declarations = JSONArray()
             .put(
                 JSONObject()
                     .put("name", TOOL_PLAY_LOCAL_TRACK)
-                    .put(
-                        "description",
-                        "Plays the local audio track whose title best matches. Use only tracks from the local music folder; never search the web or YouTube. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", playDesc)
                     .put(
                         "parameters",
                         JSONObject()
@@ -75,7 +147,7 @@ object LocalMusicToolRegistry {
                                     "title",
                                     JSONObject()
                                         .put("type", "STRING")
-                                        .put("description", "Song title or keywords from the user request.")
+                                        .put("description", "Exact title from the available local tracks list.")
                                 )
                             )
                             .put("required", JSONArray().put("title"))
@@ -84,42 +156,27 @@ object LocalMusicToolRegistry {
             .put(
                 JSONObject()
                     .put("name", TOOL_PAUSE_MUSIC)
-                    .put(
-                        "description",
-                        "Pauses local music playback. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", "Pauses local music playback.")
             )
             .put(
                 JSONObject()
                     .put("name", TOOL_RESUME_MUSIC)
-                    .put(
-                        "description",
-                        "Resumes paused local music playback. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", "Resumes paused local music playback.")
             )
             .put(
                 JSONObject()
                     .put("name", TOOL_NEXT_TRACK)
-                    .put(
-                        "description",
-                        "Plays the next local track from the local music folder. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", "Plays the next song in the local music folder.")
             )
             .put(
                 JSONObject()
                     .put("name", TOOL_PREVIOUS_TRACK)
-                    .put(
-                        "description",
-                        "Plays the previous local track from the local music folder. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", "Plays the previous song in the local music folder.")
             )
             .put(
                 JSONObject()
                     .put("name", TOOL_STOP_MUSIC)
-                    .put(
-                        "description",
-                        "Stops local music playback. After receiving the tool response, briefly speak spoken_confirmation to the user."
-                    )
+                    .put("description", "Stops local music playback.")
             )
 
         return JSONArray().put(JSONObject().put("functionDeclarations", declarations))
@@ -314,6 +371,7 @@ object LocalMusicToolRegistry {
      */
     fun findBestMatchingTrack(query: String, tracks: List<LocalAudioTrack>): LocalAudioTrack? {
         if (tracks.isEmpty()) return null
+        if (classifyTitleRejection(query) != null) return null
         val rawNorm = normalizeTitle(query)
         if (rawNorm.isEmpty()) return null
 

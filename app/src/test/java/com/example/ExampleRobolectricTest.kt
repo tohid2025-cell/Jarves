@@ -1091,7 +1091,7 @@ class ExampleRobolectricTest {
             )
             val fullSetupStr = fullSetup.toString()
             org.junit.Assert.assertTrue(fullSetupStr.contains("local music folder"))
-            org.junit.Assert.assertTrue(fullSetupStr.contains("never search the web or YouTube"))
+            org.junit.Assert.assertTrue(fullSetupStr.contains("Never call with an empty or guessed title"))
 
             // 3. Minimal setup without tools logs WARN "no music tool declared"
             val minimalSetup = com.example.voice.LiveVoiceController.buildMinimalSetupPayload(
@@ -1225,6 +1225,108 @@ class ExampleRobolectricTest {
         } finally {
             com.example.diagnostics.JarvisTerminalLog.clear()
         }
+    }
+
+    @Test
+    fun v244LiveKeepAliveTranscriptMissingAndStringsTest() {
+        val defaultSetup = com.example.voice.LiveVoiceController.buildSetupPayload(
+            liveModel = com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL,
+            systemInstruction = "Maya test",
+            voiceName = "Aoede"
+        ).getJSONObject("setup")
+        org.junit.Assert.assertTrue(defaultSetup.has("inputAudioTranscription"))
+        org.junit.Assert.assertTrue(defaultSetup.has("outputAudioTranscription"))
+        assertFalse("v2.44 default live setup must NOT include tools", defaultSetup.has("tools"))
+
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        try {
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.voice.LiveTranscriptReducer.STAGE_LIVE_KEEP_ALIVE,
+                component = "JarvisApp",
+                message = "screen=settings persona=maya voiceState=LIVE_ACTIVE micOwner=live_voice"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordWarn(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.voice.LiveTranscriptReducer.STAGE_TRANSCRIPT_MISSING,
+                component = "LiveVoiceController.handleServerMessage",
+                message = "missing=output hadAudio=true hadInput=false"
+            )
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.voice.LiveTranscriptReducer.STAGE_LIVE_STATUS,
+                component = "JarvisApp",
+                message = "status=Speaking persona=maya screen=talk"
+            )
+            val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+            org.junit.Assert.assertTrue(fullLog.contains("cap=500"))
+            org.junit.Assert.assertTrue(fullLog.contains("LIVE_KEEP_ALIVE"))
+            org.junit.Assert.assertTrue(fullLog.contains("TRANSCRIPT_MISSING"))
+            org.junit.Assert.assertTrue(fullLog.contains("LIVE_STATUS"))
+            org.junit.Assert.assertTrue(fullLog.contains("status=Speaking"))
+        } finally {
+            com.example.diagnostics.JarvisTerminalLog.clear()
+        }
+
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        val ids = listOf(
+            R.string.live_status_listening,
+            R.string.live_status_speaking,
+            R.string.live_status_off,
+            R.string.live_transcript_title,
+            R.string.live_transcript_clear,
+            R.string.live_transcript_close,
+            R.string.live_transcript_empty,
+            R.string.live_transcript_user_label,
+            R.string.live_transcript_not_available,
+            R.string.live_transcript_show_option,
+            R.string.live_transcript_hide_option
+        )
+        ids.forEach { id ->
+            val en = enRes.getString(id)
+            val bn = bnRes.getString(id)
+            org.junit.Assert.assertTrue("EN blank for $id", en.isNotBlank())
+            org.junit.Assert.assertTrue("BN blank for $id", bn.isNotBlank())
+            org.junit.Assert.assertNotEquals("BN should be localized for $id", en, bn)
+        }
+    }
+
+    @Test
+    fun v245GuardedMusicToolsAndPromptsTest() {
+        val setup = com.example.voice.LiveVoiceController.buildSetupPayload(
+            liveModel = com.example.voice.LiveVoiceController.DEFAULT_LIVE_MODEL,
+            systemInstruction = "Maya test",
+            voiceName = "Aoede",
+            includeTools = true,
+            availableTrackTitles = listOf("Je Deshe.mp3", "My Track.mp3.vm", "আমার সোনার বাংলা.mp3")
+        ).getJSONObject("setup")
+        org.junit.Assert.assertTrue(setup.has("inputAudioTranscription"))
+        org.junit.Assert.assertTrue(setup.has("outputAudioTranscription"))
+        org.junit.Assert.assertTrue(setup.has("tools"))
+        val decls = setup.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations")
+        assertEquals(6, decls.length())
+        val playDesc = decls.getJSONObject(0).getString("description")
+        org.junit.Assert.assertTrue(playDesc.contains("Je Deshe"))
+        org.junit.Assert.assertTrue(playDesc.contains("My Track"))
+        org.junit.Assert.assertTrue(playDesc.contains("আমার সোনার বাংলা"))
+        assertFalse(playDesc.contains(".mp3.vm"))
+        org.junit.Assert.assertTrue(playDesc.contains("ask which song"))
+
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Which song?", enRes.getString(R.string.music_voice_which_song))
+        assertEquals("কোন গান?", bnRes.getString(R.string.music_voice_which_song))
+        assertEquals("Song not found", enRes.getString(R.string.music_voice_song_not_found))
+        assertEquals("গানটি পাওয়া যায়নি", bnRes.getString(R.string.music_voice_song_not_found))
     }
 }
 

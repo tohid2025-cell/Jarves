@@ -62,6 +62,8 @@ fun MayaAnimatedPortrait(
     customPortraitPath: String,
     contentDescriptionText: String,
     isStrangerRejected: Boolean = false,
+    isSpeaking: Boolean = false,
+    isDragging: Boolean = false,
     size: Dp = 188.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -119,16 +121,25 @@ fun MayaAnimatedPortrait(
         label = "maya_shimmer"
     )
 
-    val ampBoost = amplitude.coerceIn(0f, 1f) * 0.08f
-    val activeState = voiceState == VoiceSessionState.LISTENING ||
-        voiceState == VoiceSessionState.SPEAKING ||
+    val effectiveSpeaking = isSpeaking || voiceState == VoiceSessionState.SPEAKING
+    val effectiveBreathe = if (isDragging) 1f else breathe
+    val effectiveSway = if (isDragging) 0f else swayDegrees
+    val effectiveFloat = if (isDragging) 0f else floatOffsetPx
+
+    val ampBoost = amplitude.coerceIn(0f, 1f) * if (effectiveSpeaking) 0.14f else 0.08f
+    val activeState = effectiveSpeaking ||
+        voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.LIVE_ACTIVE ||
+        voiceState == VoiceSessionState.LIVE_CONNECTING ||
         voiceState == VoiceSessionState.THINKING
 
     val ringPrimary = when {
         isStrangerRejected -> RoseAlert
-        voiceState == VoiceSessionState.SPEAKING -> MayaRoseAccent
-        voiceState == VoiceSessionState.LISTENING -> CyanPulse
-        voiceState == VoiceSessionState.THINKING -> MayaAmberGlow
+        effectiveSpeaking -> MayaRoseAccent
+        voiceState == VoiceSessionState.LISTENING ||
+            voiceState == VoiceSessionState.LIVE_ACTIVE -> CyanPulse
+        voiceState == VoiceSessionState.THINKING ||
+            voiceState == VoiceSessionState.LIVE_CONNECTING -> MayaAmberGlow
         else -> MayaRoseAccent.copy(alpha = 0.72f)
     }
     val ringSecondary = when {
@@ -182,10 +193,10 @@ fun MayaAnimatedPortrait(
         Box(
             modifier = Modifier
                 .size(innerSize)
-                .scale(breathe + ampBoost)
+                .scale(effectiveBreathe + ampBoost)
                 .graphicsLayer {
-                    rotationZ = swayDegrees
-                    translationY = floatOffsetPx
+                    rotationZ = effectiveSway
+                    translationY = effectiveFloat
                 }
                 .clip(CircleShape)
                 .border(
@@ -221,7 +232,7 @@ fun MayaAnimatedPortrait(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (voiceState == VoiceSessionState.SPEAKING) 0.16f else 0.08f),
+                            Color.White.copy(alpha = if (effectiveSpeaking) 0.18f else 0.08f),
                             Color.Transparent
                         ),
                         center = start,

@@ -154,6 +154,46 @@ fun JarvisApp(
 
     // Keep screen awake only while actively listening, thinking, or talking; release immediately when stopped.
     val isLiveSessionActive = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
+    val liveStatusKind = com.example.voice.LiveTranscriptReducer.resolveStatus(
+        voiceState = uiState.voiceState,
+        isLiveSpeaking = uiState.isLiveSpeaking
+    )
+    var wasLiveOnSecondaryScreen by remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    LaunchedEffect(liveStatusKind) {
+        JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.voice.LiveTranscriptReducer.STAGE_LIVE_STATUS,
+            component = "JarvisApp",
+            message = "status=${liveStatusKind.label} persona=${uiState.activePersona.id} screen=$currentRoute"
+        )
+    }
+
+    LaunchedEffect(currentRoute, isLiveSessionActive) {
+        val isSecondaryScreen = currentRoute != JarvisRoutes.TALK
+        if (isSecondaryScreen && isLiveSessionActive) {
+            wasLiveOnSecondaryScreen = true
+            JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.voice.LiveTranscriptReducer.STAGE_LIVE_KEEP_ALIVE,
+                component = "JarvisApp",
+                message = "screen=$currentRoute persona=${uiState.activePersona.id} voiceState=${uiState.voiceState.name} micOwner=${com.example.voice.MicOwnershipManager.activeOwner() ?: "none"}"
+            )
+        } else if (isSecondaryScreen && !isLiveSessionActive && wasLiveOnSecondaryScreen) {
+            wasLiveOnSecondaryScreen = false
+            if (!viewModel.wasLastLiveStopUserInitiated()) {
+                JarvisTerminalLog.recordFailure(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = com.example.voice.LiveTranscriptReducer.STAGE_LIVE_KEEP_ALIVE,
+                    component = "JarvisApp",
+                    message = "Live session stopped unexpectedly while on screen=$currentRoute persona=${uiState.activePersona.id} micOwner=${com.example.voice.MicOwnershipManager.activeOwner() ?: "none"}"
+                )
+            }
+        } else if (!isSecondaryScreen) {
+            wasLiveOnSecondaryScreen = false
+        }
+    }
+
     DisposableEffect(context, isLiveSessionActive) {
         val window = (context as? Activity)?.window
         if (isLiveSessionActive) {
@@ -328,6 +368,8 @@ fun JarvisApp(
                         onResumeEnsureWakeWord = viewModel::ensureWakeWordOnLaunchIfPermitted,
                         onDismissError = viewModel::dismissError,
                         onStopSpeechOnly = viewModel::stopSpeechOnly,
+                        onClearLiveTranscript = viewModel::clearLiveTranscript,
+                        onSetLiveTranscriptOpen = viewModel::setLiveTranscriptOpen,
                         openTextInputTrigger = openTextInputTrigger,
                         onConsumeOpenTextInput = { openTextInputTrigger = 0 }
                     )

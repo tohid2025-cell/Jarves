@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,6 +53,7 @@ fun MayaAvatarBubble(
     maxDragXFractionPx: Float,
     maxDragYFractionPx: Float,
     modifier: Modifier = Modifier,
+    isSpeaking: Boolean = false,
     avatarContent: (@Composable (sizeDp: Float) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -65,6 +67,7 @@ fun MayaAvatarBubble(
 
     val offsetAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var liveSizeDp by remember { mutableFloatStateOf(MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)) }
+    var isDragging by remember { mutableStateOf(false) }
 
     LaunchedEffect(bubbleSizeDp) {
         liveSizeDp = MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)
@@ -106,6 +109,7 @@ fun MayaAvatarBubble(
                                 totalPan += pan
                                 if (!didDrag && totalPan.getDistance() > touchSlop) {
                                     didDrag = true
+                                    isDragging = true
                                 }
                                 if (didDrag) {
                                     val bubbleHalfPx = with(density) { (latestSize / 2f).dp.toPx() }
@@ -127,6 +131,7 @@ fun MayaAvatarBubble(
                     if (didPinch) {
                         currentOnSizeChanged(latestSize)
                     }
+                    isDragging = false
                     if (didDrag) {
                         // Return smoothly to original home position on release
                         scope.launch {
@@ -154,6 +159,8 @@ fun MayaAvatarBubble(
                 customPortraitPath = customPortraitPath,
                 contentDescriptionText = contentDescriptionText,
                 isStrangerRejected = isStrangerRejected,
+                isSpeaking = isSpeaking,
+                isDragging = isDragging,
                 size = safeSizeDp.dp,
                 onClick = {},
                 enableInternalClick = false

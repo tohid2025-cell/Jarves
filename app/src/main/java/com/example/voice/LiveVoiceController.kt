@@ -62,7 +62,10 @@ class LiveVoiceController(
     private val onSetupReady: () -> Unit,
     private val onUserTranscriptPartial: (String) -> Unit = {},
     private val onUserTranscript: (String) -> Unit,
+    private val onAssistantTranscriptPartial: (String) -> Unit = {},
     private val onAssistantTurnComplete: (String) -> Unit,
+    private val onTranscriptMissing: (String) -> Unit = {},
+    private val onAssistantAudioProgress: (Float) -> Unit = {},
     private val onAmplitudeChanged: (Float) -> Unit,
     private val onSessionEnded: () -> Unit,
     private val onFallbackToOffline: (String) -> Unit,
@@ -118,6 +121,14 @@ class LiveVoiceController(
     private val firstChunkSentLogged = AtomicBoolean(false)
     private val turnFirstTokenLogged = AtomicBoolean(false)
     private val turnFirstAudioLogged = AtomicBoolean(false)
+    private val turnHadInputTranscript = AtomicBoolean(false)
+    private val turnHadAudioOutput = AtomicBoolean(false)
+    private val turnCompleteForAudio = AtomicBoolean(false)
+    private val turnAudioBytesEnqueued = java.util.concurrent.atomic.AtomicLong(0L)
+    private val turnAudioBytesWritten = java.util.concurrent.atomic.AtomicLong(0L)
+    private val lastAudioProgressPostedAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var activeSessionTrackTitles: List<String> = emptyList()
     private val audioSendStopped = AtomicBoolean(false)
     private val retriedWithoutToolsForSession = AtomicBoolean(false)
     private val closeInfoRef = AtomicReference<Pair<Int?, String>?>(null)
@@ -291,7 +302,8 @@ class LiveVoiceController(
         apiKey: String,
         preferredModel: String,
         systemInstruction: String,
-        voiceName: String = "Puck"
+        voiceName: String = "Puck",
+        localTrackTitles: List<String> = emptyList()
     ) {
         stopSession(notifyEnded = false)
         if (apiKey.isBlank()) {
@@ -315,8 +327,8 @@ class LiveVoiceController(
             add(primaryModel)
             FALLBACK_LIVE_MODELS.forEach { if (it != primaryModel) add(it) }
         }
-        // v2.29: 3 escalating attempts (10s -> 15s -> 20s) before VoiceController fallback.
-        // v2.43: Attempt 0 tries full setup + music tools; on code 1007 or setup error, retries once without tools (exact v2.41 setup).
+        // v2.45: Attempt 0 includes the 6 guarded music tools with cleaned local track titles.
+        // If code 1007 or any setup error occurs, retries once without tools (LLM/WARN SETUP_RETRY_NO_TOOLS).
         val attemptPlans = listOf(
             AttemptPlan(primaryModel, useMinimalSetup = false, includeTools = true),
             AttemptPlan(primaryModel, useMinimalSetup = false, includeTools = false),
@@ -324,12 +336,19 @@ class LiveVoiceController(
             AttemptPlan(retryModels.firstOrNull { it != primaryModel } ?: primaryModel, useMinimalSetup = false, includeTools = false)
         )
 
+        activeSessionTrackTitles = localTrackTitles
         isRunning = true
         setupCompleted = false
         firstAudioFrameLogged.set(false)
         firstChunkSentLogged.set(false)
         turnFirstTokenLogged.set(false)
         turnFirstAudioLogged.set(false)
+        turnHadInputTranscript.set(false)
+        turnHadAudioOutput.set(false)
+        turnCompleteForAudio.set(false)
+        turnAudioBytesEnqueued.set(0L)
+        turnAudioBytesWritten.set(0L)
+        lastAudioProgressPostedAtMs.set(0L)
         audioSendStopped.set(false)
         retriedWithoutToolsForSession.set(false)
         closeInfoRef.set(null)
@@ -800,14 +819,16 @@ class LiveVoiceController(
                         liveModel = liveModel,
                         systemInstruction = systemInstruction,
                         voiceName = voiceName,
-                        includeTools = includeTools
+                        includeTools = includeTools,
+                        availableTrackTitles = activeSessionTrackTitles
                     )
                 } else {
                     buildSetupPayload(
                         liveModel = liveModel,
                         systemInstruction = systemInstruction,
                         voiceName = voiceName,
-                        includeTools = includeTools
+                        includeTools = includeTools,
+                        availableTrackTitles = activeSessionTrackTitles
                     )
                 }
                 LocalMusicToolRegistry.logSetupShape(
@@ -1062,6 +1083,7 @@ class LiveVoiceController(
                 ?.optString("text")
                 .orEmpty()
             if (inputTranscript.isNotBlank()) {
+                turnHadInputTranscript.set(true)
                 val partial = synchronized(transcriptLock) {
                     pendingInputTranscript.append(inputTranscript)
                     pendingInputTranscript.toString().trim()
@@ -1075,8 +1097,12 @@ class LiveVoiceController(
                 .orEmpty()
             if (outputTranscript.isNotBlank()) {
                 logFirstTokenIfNeeded("outputTranscription")
-                synchronized(transcriptLock) {
+                val partialOut = synchronized(transcriptLock) {
                     pendingOutputTranscript.append(outputTranscript)
+                    pendingOutputTranscript.toString().trim()
+                }
+                if (partialOut.isNotEmpty()) {
+                    postToMain { onAssistantTranscriptPartial(partialOut) }
                 }
             }
 
@@ -1089,8 +1115,12 @@ class LiveVoiceController(
                     if (partText.isNotBlank()) {
                         logFirstTokenIfNeeded("modelTurnText")
                         if (outputTranscript.isBlank()) {
-                            synchronized(transcriptLock) {
+                            val partialOut = synchronized(transcriptLock) {
                                 pendingOutputTranscript.append(partText)
+                                pendingOutputTranscript.toString().trim()
+                            }
+                            if (partialOut.isNotEmpty()) {
+                                postToMain { onAssistantTranscriptPartial(partialOut) }
                             }
                         }
                     }
@@ -1098,6 +1128,7 @@ class LiveVoiceController(
                     val mimeType = inlineData?.optString("mimeType").orEmpty()
                     val base64Audio = inlineData?.optString("data").orEmpty()
                     if (mimeType.startsWith("audio/pcm") && base64Audio.isNotEmpty()) {
+                        turnHadAudioOutput.set(true)
                         val decoded = Base64.decode(base64Audio, Base64.DEFAULT)
                         val nowAudio = System.currentTimeMillis()
                         val setupToAudioMs = if (setupCompletedAtMs > 0L) (nowAudio - setupCompletedAtMs).coerceAtLeast(0L) else -1L
@@ -1125,6 +1156,9 @@ class LiveVoiceController(
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                val hadAudio = turnHadAudioOutput.getAndSet(false)
+                val hadInput = turnHadInputTranscript.getAndSet(false)
+                turnCompleteForAudio.set(true)
                 turnFirstTokenLogged.set(false)
                 turnFirstAudioLogged.set(false)
                 speechEndLoggedForBurst.set(false)
@@ -1136,6 +1170,22 @@ class LiveVoiceController(
                 }
                 if (reply.isNotEmpty()) {
                     postToMain { onAssistantTurnComplete(reply) }
+                } else if (hadAudio) {
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.LLM,
+                        stage = LiveTranscriptReducer.STAGE_TRANSCRIPT_MISSING,
+                        component = "LiveVoiceController.handleServerMessage",
+                        message = "missing=output hadAudio=true hadInput=$hadInput"
+                    )
+                    postToMain { onTranscriptMissing("output") }
+                }
+                if (hadAudio && !hadInput && reply.isNotEmpty()) {
+                    JarvisTerminalLog.recordWarn(
+                        category = TerminalCategory.LLM,
+                        stage = LiveTranscriptReducer.STAGE_TRANSCRIPT_MISSING,
+                        component = "LiveVoiceController.handleServerMessage",
+                        message = "missing=input hadAudio=true hadOutput=true"
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -2029,6 +2079,11 @@ class LiveVoiceController(
                             System.currentTimeMillis() - lastAudioEnqueuedAtMs > 550L
                         ) {
                             prebuffering = true
+                            postToMain {
+                                if (isRunning && sessionSeq.get() == sessionId) {
+                                    onAssistantAudioProgress(1f)
+                                }
+                            }
                             updateModelSpeaking(false)
                         }
                         continue
@@ -2099,11 +2154,30 @@ class LiveVoiceController(
             }
             if (written <= 0) break
             offset += written
+            val totalWritten = turnAudioBytesWritten.addAndGet(written.toLong())
+            val nowProgress = System.currentTimeMillis()
+            val prevProgressAt = lastAudioProgressPostedAtMs.get()
+            if (nowProgress - prevProgressAt >= 65L && lastAudioProgressPostedAtMs.compareAndSet(prevProgressAt, nowProgress)) {
+                val enqueued = turnAudioBytesEnqueued.get().coerceAtLeast(1L)
+                val rawRatio = (totalWritten.toFloat() / enqueued.toFloat()).coerceIn(0f, 1f)
+                val displayRatio = if (turnCompleteForAudio.get()) rawRatio else rawRatio.coerceAtMost(0.95f)
+                postToMain {
+                    if (isRunning && sessionSeq.get() == sessionId) {
+                        onAssistantAudioProgress(displayRatio)
+                    }
+                }
+            }
         }
     }
 
     private fun enqueuePcmAudio(bytes: ByteArray) {
         if (isRunning && bytes.isNotEmpty()) {
+            if (turnCompleteForAudio.compareAndSet(true, false) || !isModelSpeaking.get()) {
+                turnAudioBytesEnqueued.set(0L)
+                turnAudioBytesWritten.set(0L)
+                lastAudioProgressPostedAtMs.set(0L)
+            }
+            turnAudioBytesEnqueued.addAndGet(bytes.size.toLong())
             lastAudioEnqueuedAtMs = System.currentTimeMillis()
             updateModelSpeaking(true)
             playbackQueue.offer(bytes)
@@ -2111,6 +2185,10 @@ class LiveVoiceController(
     }
 
     private fun flushAudioPlayback() {
+        turnAudioBytesEnqueued.set(0L)
+        turnAudioBytesWritten.set(0L)
+        turnCompleteForAudio.set(false)
+        postToMain { onAssistantAudioProgress(1f) }
         updateModelSpeaking(false)
         playbackQueue.clear()
         synchronized(audioTrackLock) {
@@ -2359,7 +2437,8 @@ class LiveVoiceController(
             liveModel: String,
             systemInstruction: String,
             voiceName: String = "Puck",
-            includeTools: Boolean = false
+            includeTools: Boolean = false,
+            availableTrackTitles: List<String> = emptyList()
         ): JSONObject {
             val generationConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -2385,7 +2464,7 @@ class LiveVoiceController(
                     )
                 )
             if (includeTools) {
-                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
+                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray(availableTrackTitles))
             }
             return JSONObject().put("setup", setup)
         }
@@ -2396,7 +2475,8 @@ class LiveVoiceController(
             liveModel: String,
             systemInstruction: String,
             voiceName: String = "Puck",
-            includeTools: Boolean = false
+            includeTools: Boolean = false,
+            availableTrackTitles: List<String> = emptyList()
         ): JSONObject {
             val generationConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -2435,7 +2515,7 @@ class LiveVoiceController(
                     )
                 )
             if (includeTools) {
-                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
+                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray(availableTrackTitles))
             }
             return JSONObject().put("setup", setup)
         }

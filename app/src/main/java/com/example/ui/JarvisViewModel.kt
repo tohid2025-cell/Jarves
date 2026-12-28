@@ -240,7 +240,10 @@ data class JarvisUiState(
     val miniWebControlReady: Boolean = false,
     val miniWebResetReason: com.example.music.MusicControlResetReason? = null,
     val appIconChoice: com.example.model.AppIconChoice = com.example.model.AppIconChoice.CLASSIC,
-    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
+    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP,
+    val liveTranscriptMessages: List<com.example.voice.LiveTranscriptMessage> = emptyList(),
+    val liveTranscriptMissing: Boolean = false,
+    val liveTranscriptOpen: Boolean = true
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -467,8 +470,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isAdDetectedInWeb: Boolean = false,
         val isMicMutedForAd: Boolean = false,
         val miniWebControlReady: Boolean = false,
-        val miniWebResetReason: com.example.music.MusicControlResetReason? = null
+        val miniWebResetReason: com.example.music.MusicControlResetReason? = null,
+        val liveTranscriptMessages: List<com.example.voice.LiveTranscriptMessage> = emptyList(),
+        val liveTranscriptMissing: Boolean = false,
+        val liveTranscriptOpen: Boolean = true
     )
+
+    private var liveTranscriptSeq: Long = 0L
+    @Volatile
+    private var lastStopWasUserEnd: Boolean = false
 
     private var pendingEnableWakeWordAfterPermission = false
     private var resumeWakeAfterGoodbye = false
@@ -618,7 +628,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             isAdDetectedInWeb = runtime.isAdDetectedInWeb,
             isMicMutedForAd = runtime.isMicMutedForAd,
             miniWebControlReady = runtime.miniWebControlReady,
-            miniWebResetReason = runtime.miniWebResetReason
+            miniWebResetReason = runtime.miniWebResetReason,
+            liveTranscriptMessages = runtime.liveTranscriptMessages,
+            liveTranscriptMissing = runtime.liveTranscriptMissing,
+            liveTranscriptOpen = runtime.liveTranscriptOpen
         )
     }.stateIn(
         scope = viewModelScope,
@@ -831,11 +844,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         LiveVoiceServiceBus.onStopLiveRequested = {
             viewModelScope.launch(Dispatchers.Main) {
+                lastStopWasUserEnd = true
                 prefsRepo.setWakeWordEnabled(false)
                 wakeWordController.stopStandbyAndWait()
                 liveVoiceController.stopSession(notifyEnded = true)
                 runtimeState.update {
-                    it.copy(isWakeWordStandby = false, isHandsFreeSession = false)
+                    it.copy(
+                        isWakeWordStandby = false,
+                        isHandsFreeSession = false,
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                        liveTranscriptMissing = false
+                    )
                 }
             }
         }
@@ -1348,6 +1367,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         speakerVerifier = speakerVerifier,
         onSetupReady = {
             viewModelScope.launch(Dispatchers.Main) {
+                lastStopWasUserEnd = false
                 voiceStartupWatchdogJob?.cancel()
                 LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
@@ -1357,6 +1377,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         activeVoiceMode = com.example.voice.ActiveVoiceMode.Live,
                         isWakeWordStandby = false,
                         partialTranscript = "",
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                        liveTranscriptMissing = false,
+                        liveTranscriptOpen = true,
                         statusBanner = AppStrings.forLanguage(uiState.value.language).liveSessionActive,
                         errorMessage = null
                     )
@@ -1369,7 +1392,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 if (WakePhraseMatcher.isSleepPhrase(partial)) {
                     handleSleepPhraseTriggered(speakGoodbye = true)
                 } else {
-                    runtimeState.update { it.copy(partialTranscript = partial) }
+                    val now = System.currentTimeMillis()
+                    runtimeState.update { cur ->
+                        cur.copy(
+                            partialTranscript = partial,
+                            liveTranscriptMissing = false,
+                            liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.upsertPartial(
+                                current = cur.liveTranscriptMessages,
+                                isUser = true,
+                                text = partial,
+                                nowMs = now,
+                                nextId = { ++liveTranscriptSeq }
+                            )
+                        )
+                    }
                 }
             }
         },
@@ -1471,13 +1507,39 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(statusBanner = "${AppStrings.forLanguage(state.language).memorySavedToast}: $extracted")
                     }
                 }
-                repository.addMessage(
-                    role = "user",
-                    content = transcript,
-                    providerId = AiProvider.GEMINI.id,
-                    modelName = state.activeModel,
-                    languageCode = state.language.code
-                )
+                // v2.44 PART 3: Session-only in memory — do NOT save live transcripts to memory/chat history file.
+                val nowUser = System.currentTimeMillis()
+                runtimeState.update { cur ->
+                    cur.copy(
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.finalizeTurn(
+                            current = cur.liveTranscriptMessages,
+                            isUser = true,
+                            text = transcript,
+                            nowMs = nowUser,
+                            nextId = { ++liveTranscriptSeq }
+                        )
+                    )
+                }
+            }
+        },
+        onAssistantTranscriptPartial = { partial ->
+            viewModelScope.launch(Dispatchers.Main) {
+                val cleanPartial = partial.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
+                if (cleanPartial.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    runtimeState.update { cur ->
+                        cur.copy(
+                            liveTranscriptMissing = false,
+                            liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.upsertPartial(
+                                current = cur.liveTranscriptMessages,
+                                isUser = false,
+                                text = cleanPartial,
+                                nowMs = now,
+                                nextId = { ++liveTranscriptSeq }
+                            )
+                        )
+                    }
+                }
             }
         },
         onAssistantTurnComplete = { reply ->
@@ -1489,17 +1551,41 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     activeSpokenPersona = state.activePersona
                     activeSpokenText = cleanReply
                     activeSpokenStartedAtMs = System.currentTimeMillis()
-                    repository.addMessage(
-                        role = "assistant",
-                        content = cleanReply,
-                        providerId = AiProvider.GEMINI.id,
-                        modelName = state.activeModel,
-                        languageCode = state.language.code
-                    )
+                    // v2.44/v2.45 PART 3: Session-only in memory — preserve spokenProgress until AudioTrack finishes playing.
+                    runtimeState.update { cur ->
+                        cur.copy(
+                            liveTranscriptMissing = false,
+                            liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.finalizeTurn(
+                                current = cur.liveTranscriptMessages,
+                                isUser = false,
+                                text = cleanReply,
+                                nowMs = activeSpokenStartedAtMs,
+                                nextId = { ++liveTranscriptSeq },
+                                preserveProgress = cur.isLiveSpeaking
+                            )
+                        )
+                    }
                 }
                 if (hasByeTag) {
                     delay(1200L)
                     handleSleepPhraseTriggered(speakGoodbye = false)
+                }
+            }
+        },
+        onTranscriptMissing = { _ ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { it.copy(liveTranscriptMissing = true) }
+            }
+        },
+        onAssistantAudioProgress = { progress ->
+            viewModelScope.launch(Dispatchers.Main) {
+                runtimeState.update { cur ->
+                    cur.copy(
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.updateAssistantAudioProgress(
+                            current = cur.liveTranscriptMessages,
+                            progress = progress
+                        )
+                    )
                 }
             }
         },
@@ -1522,7 +1608,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         audioAmplitude = 0f,
                         isCameraLiveActive = false,
                         isHandsFreeSession = false,
-                        isLiveSpeaking = false
+                        isLiveSpeaking = false,
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                        liveTranscriptMissing = false
                     )
                 }
                 if (uiState.value.wakeWordEnabled && !resumeWakeAfterGoodbye && !isEnrollmentActive) {
@@ -1539,6 +1627,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 flushAndResetAudio()
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
                 ScreenFrameBus.stopSharing(getApplication())
+                runtimeState.update {
+                    it.copy(
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                        liveTranscriptMissing = false
+                    )
+                }
                 appendDiagnostic("Fallback to VoiceController: $reason")
                 val fallbackNotice = AppStrings.get(lang, R.string.str_live_fallback_notice)
                 val isAuthOrKeyError = reason.contains("API key", ignoreCase = true) ||
@@ -1629,10 +1723,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onModelSpeakingChanged = { speaking ->
             viewModelScope.launch(Dispatchers.Main) {
-                runtimeState.update {
-                    it.copy(
+                runtimeState.update { cur ->
+                    val updatedTranscript = if (!speaking) {
+                        com.example.voice.LiveTranscriptReducer.updateAssistantAudioProgress(
+                            current = cur.liveTranscriptMessages,
+                            progress = 1f
+                        )
+                    } else {
+                        cur.liveTranscriptMessages
+                    }
+                    cur.copy(
                         isLiveSpeaking = speaking,
-                        isVoiceCheckPausedForSpeech = speaking && latestPrefsSnapshot.bargeInEnabled
+                        isVoiceCheckPausedForSpeech = speaking && latestPrefsSnapshot.bargeInEnabled,
+                        liveTranscriptMessages = updatedTranscript
                     )
                 }
             }
@@ -1679,22 +1782,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val (result, spoken) = when (name) {
             com.example.music.LocalMusicToolRegistry.TOOL_PLAY_LOCAL_TRACK -> {
                 val requestedTitle = args.optString("title").trim()
-                val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
-                if (matched != null) {
-                    if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
-                        com.example.music.MediaPlaybackBus.setPlaylist(tracks)
-                    }
-                    playLocalMusicTrack(matched, logTap = false)
-                    com.example.music.LocalMusicToolRegistry.logMusicIntent(
-                        command = name,
-                        matchedTrack = matched.title,
-                        source = "tool",
-                        query = requestedTitle,
-                        component = "JarvisViewModel.handleLiveMusicToolCall"
-                    )
-                    val say = AppStrings.get(lang, R.string.music_voice_playing_fmt, matched.title)
-                    "playing: ${matched.title}" to say
-                } else {
+                val rejection = com.example.music.LocalMusicToolRegistry.classifyTitleRejection(requestedTitle)
+                if (rejection != null) {
                     com.example.music.LocalMusicToolRegistry.logMusicIntent(
                         command = name,
                         matchedTrack = null,
@@ -1702,18 +1791,41 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         query = requestedTitle,
                         component = "JarvisViewModel.handleLiveMusicToolCall"
                     )
-                    com.example.diagnostics.JarvisTerminalLog.recordFailure(
-                        category = com.example.diagnostics.TerminalCategory.LLM,
-                        stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
-                        component = "JarvisViewModel.handleLiveMusicToolCall",
-                        message = "play_local_track not found: requested='$requestedTitle' localTrackCount=${tracks.size}"
-                    )
-                    val say = AppStrings.get(
-                        lang,
-                        R.string.music_voice_not_found_fmt,
-                        requestedTitle.ifBlank { "?" }
-                    )
-                    "not found" to say
+                    val say = AppStrings.get(lang, R.string.music_voice_which_song)
+                    "which song" to say
+                } else {
+                    val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
+                    if (matched != null) {
+                        if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                            com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+                        }
+                        playLocalMusicTrack(matched, logTap = false)
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = name,
+                            matchedTrack = matched.title,
+                            source = "tool",
+                            query = requestedTitle,
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                        )
+                        val say = AppStrings.get(lang, R.string.music_voice_playing_fmt, matched.title)
+                        "playing: ${matched.title}" to say
+                    } else {
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = name,
+                            matchedTrack = null,
+                            source = "tool",
+                            query = requestedTitle,
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                        )
+                        com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                            category = com.example.diagnostics.TerminalCategory.LLM,
+                            stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+                            component = "JarvisViewModel.handleLiveMusicToolCall",
+                            message = "play_local_track not found: requested='$requestedTitle' localTrackCount=${tracks.size}"
+                        )
+                        val say = AppStrings.get(lang, R.string.music_voice_song_not_found)
+                        "not found" to say
+                    }
                 }
             }
             com.example.music.LocalMusicToolRegistry.TOOL_PAUSE_MUSIC -> {
@@ -2055,6 +2167,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val strings = AppStrings.forLanguage(state.language)
         resumeWakeAfterGoodbye = state.wakeWordEnabled && speakGoodbye && !isEnrollmentActive
 
+        lastStopWasUserEnd = true
         voiceStartupWatchdogJob?.cancel()
         activeSendJob?.cancel()
         activeSendJob = null
@@ -2076,6 +2189,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 isCameraLiveActive = false,
                 isHandsFreeSession = false,
                 isWakeWordStandby = false,
+                liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                liveTranscriptMissing = false,
                 statusBanner = strings.byeSessionStoppedMicReleased,
                 lastRecognitionEvent = strings.byeSessionStoppedMicReleased,
                 errorMessage = null
@@ -2134,8 +2249,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             VoiceSessionState.LIVE_CONNECTING,
             VoiceSessionState.LIVE_ACTIVE -> {
+                lastStopWasUserEnd = true
                 FloatingOrbBus.setMutedState(getApplication(), muted = true)
-                runtimeState.update { it.copy(isHandsFreeSession = false) }
+                runtimeState.update {
+                    it.copy(
+                        isHandsFreeSession = false,
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                        liveTranscriptMissing = false
+                    )
+                }
                 liveVoiceController.stopSession(notifyEnded = true)
                 runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
                 return
@@ -2336,11 +2458,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 jarvisVoice = state.selectedVoice,
                 mayaConfig = state.mayaConfig
             )
+            val liveLocalTracks = runtimeState.value.localMusicTracks.ifEmpty {
+                com.example.music.MediaPlaybackBus.state.value.playlist
+            }
             liveVoiceController.startSession(
                 apiKey = geminiKey,
                 preferredModel = state.activeModel,
                 systemInstruction = sysPrompt,
-                voiceName = resolvedVoice.apiVoiceName
+                voiceName = resolvedVoice.apiVoiceName,
+                localTrackTitles = com.example.music.LocalMusicToolRegistry.buildCleanTrackList(liveLocalTracks)
             )
         } else {
             val offlineBanner = if (state.useGeminiLive && !online) {
@@ -2562,11 +2688,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             jarvisVoice = state.selectedVoice,
             mayaConfig = state.mayaConfig
         )
+        val liveLocalTracks = runtimeState.value.localMusicTracks.ifEmpty {
+            com.example.music.MediaPlaybackBus.state.value.playlist
+        }
         liveVoiceController.startSession(
             apiKey = geminiKey,
             preferredModel = state.modelsByProvider[AiProvider.GEMINI] ?: AiProvider.GEMINI.defaultModel,
             systemInstruction = sysPrompt,
-            voiceName = resolvedVoice.apiVoiceName
+            voiceName = resolvedVoice.apiVoiceName,
+            localTrackTitles = com.example.music.LocalMusicToolRegistry.buildCleanTrackList(liveLocalTracks)
         )
         viewModelScope.launch {
             if (state.activeProvider != AiProvider.GEMINI) {
@@ -3903,6 +4033,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             prefsRepo.setMayaBubbleSizeDp(clamped)
         }
     }
+
+    fun clearLiveTranscript() {
+        runtimeState.update {
+            it.copy(
+                liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                liveTranscriptMissing = false
+            )
+        }
+    }
+
+    fun setLiveTranscriptOpen(open: Boolean) {
+        runtimeState.update { it.copy(liveTranscriptOpen = open) }
+    }
+
+    fun wasLastLiveStopUserInitiated(): Boolean = lastStopWasUserEnd
 
     fun refreshFloatingOrbPermission() {
         FloatingOrbBus.syncService(getApplication(), latestPrefsSnapshot.floatingOrbEnabled)
@@ -6490,22 +6635,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         var shouldSpeakNotFoundInLive = false
         val reply: String = when (cmd) {
             is com.example.music.MusicVoiceCommand.PlaySong -> {
-                val track = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(cmd.query, localTracks)
-                if (track != null) {
-                    if (localTracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
-                        com.example.music.MediaPlaybackBus.setPlaylist(localTracks)
-                    }
-                    playLocalMusicTrack(track, logTap = false)
-                    com.example.music.LocalMusicToolRegistry.logMusicIntent(
-                        command = "play",
-                        matchedTrack = track.title,
-                        source = "transcript",
-                        query = cmd.query,
-                        component = "JarvisViewModel.handleMusicVoiceCommand"
-                    )
-                    AppStrings.get(lang, R.string.music_voice_playing_fmt, track.title)
-                } else {
-                    // v2.43: Fallback must NOT play anything if no local track matches.
+                val rejection = com.example.music.LocalMusicToolRegistry.classifyTitleRejection(cmd.query)
+                if (rejection != null) {
                     com.example.music.LocalMusicToolRegistry.logMusicIntent(
                         command = "play",
                         matchedTrack = null,
@@ -6514,7 +6645,34 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         component = "JarvisViewModel.handleMusicVoiceCommand"
                     )
                     shouldSpeakNotFoundInLive = true
-                    AppStrings.get(lang, R.string.music_voice_not_found_fmt, cmd.query)
+                    AppStrings.get(lang, R.string.music_voice_which_song)
+                } else {
+                    val track = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(cmd.query, localTracks)
+                    if (track != null) {
+                        if (localTracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                            com.example.music.MediaPlaybackBus.setPlaylist(localTracks)
+                        }
+                        playLocalMusicTrack(track, logTap = false)
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = "play",
+                            matchedTrack = track.title,
+                            source = "transcript",
+                            query = cmd.query,
+                            component = "JarvisViewModel.handleMusicVoiceCommand"
+                        )
+                        AppStrings.get(lang, R.string.music_voice_playing_fmt, track.title)
+                    } else {
+                        // v2.45: Reject unmatched requests without playing anything.
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = "play",
+                            matchedTrack = null,
+                            source = "transcript",
+                            query = cmd.query,
+                            component = "JarvisViewModel.handleMusicVoiceCommand"
+                        )
+                        shouldSpeakNotFoundInLive = true
+                        AppStrings.get(lang, R.string.music_voice_song_not_found)
+                    }
                 }
             }
             com.example.music.MusicVoiceCommand.Pause -> {

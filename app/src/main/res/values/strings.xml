@@ -919,6 +919,21 @@
     <string name="music_voice_previous_fmt">Playing previous track: %1$s.</string>
     <string name="music_voice_stopped">Music stopped.</string>
     <string name="music_voice_nothing_playing">No local track is available right now.</string>
+    <!-- v2.44 Live Sound Bar Status & Two-Sided Session Transcript -->
+    <string name="live_status_listening">Listening</string>
+    <string name="live_status_speaking">Speaking</string>
+    <string name="live_status_off">Off</string>
+    <string name="live_transcript_title">Live Transcript</string>
+    <string name="live_transcript_clear">Clear</string>
+    <string name="live_transcript_close">Close transcript</string>
+    <string name="live_transcript_empty">Speak with Maya — words appear here for this session only.</string>
+    <string name="live_transcript_user_label">You</string>
+    <string name="live_transcript_not_available">Transcript not available</string>
+    <string name="live_transcript_show_option">Show Transcript</string>
+    <string name="live_transcript_hide_option">Hide Transcript</string>
+    <!-- v2.45 Guarded Music Tool Prompts -->
+    <string name="music_voice_which_song">Which song?</string>
+    <string name="music_voice_song_not_found">Song not found</string>
 </resources>
 
 
