@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v242VersionManifestMatchesBuildConfig() {
-        assertEquals(53, BuildConfig.VERSION_CODE)
-        assertEquals("2.42", BuildConfig.VERSION_NAME)
+    fun v243VersionManifestMatchesBuildConfig() {
+        assertEquals(54, BuildConfig.VERSION_CODE)
+        assertEquals("2.43", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(53, parsed!!.versionCode)
-        assertEquals("2.42", parsed.versionName)
+        assertEquals(54, parsed!!.versionCode)
+        assertEquals("2.43", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.42"))
-        assertTrue(parsed.changelogBn.contains("v2.42"))
+        assertTrue(parsed.changelogEn.contains("v2.43"))
+        assertTrue(parsed.changelogBn.contains("v2.43"))
     }
 
     @Test
@@ -2913,6 +2913,37 @@ class ExampleUnitTest {
         org.junit.Assert.assertNull(
             com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Je Deshe", emptyList())
         )
+    }
+
+    @Test
+    fun v243MusicVoiceCommandParserFallbackTest() {
+        val playCases = mapOf(
+            "Je Deshe play koro" to "je deshe",
+            "Jarvis Je Deshe play koro" to "je deshe",
+            "play Je Deshe" to "je deshe",
+            "Je Deshe চালাও" to "je deshe",
+            "Je Deshe বাজাও" to "je deshe",
+            "চালাও Je Deshe" to "je deshe",
+            "বাজাও Jeene laga hoon" to "jeene laga hoon"
+        )
+        playCases.forEach { (utterance, expectedQuery) ->
+            val parsed = com.example.music.MusicVoiceCommandParser.parse(utterance)
+            assertEquals(
+                "Unexpected parse for '$utterance'",
+                com.example.music.MusicVoiceCommand.PlaySong(expectedQuery),
+                parsed
+            )
+        }
+        assertEquals(com.example.music.MusicVoiceCommand.Next, com.example.music.MusicVoiceCommandParser.parse("next"))
+        assertEquals(com.example.music.MusicVoiceCommand.Next, com.example.music.MusicVoiceCommandParser.parse("পরের গান"))
+        assertEquals(com.example.music.MusicVoiceCommand.Previous, com.example.music.MusicVoiceCommandParser.parse("previous"))
+        assertEquals(com.example.music.MusicVoiceCommand.Previous, com.example.music.MusicVoiceCommandParser.parse("আগের গান"))
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, com.example.music.MusicVoiceCommandParser.parse("pause"))
+        assertEquals(com.example.music.MusicVoiceCommand.Pause, com.example.music.MusicVoiceCommandParser.parse("থামাও"))
+        assertEquals(com.example.music.MusicVoiceCommand.Stop, com.example.music.MusicVoiceCommandParser.parse("stop"))
+        assertEquals(com.example.music.MusicVoiceCommand.Resume, com.example.music.MusicVoiceCommandParser.parse("আবার চালাও"))
+        org.junit.Assert.assertNull(com.example.music.MusicVoiceCommandParser.parse("play a game"))
+        org.junit.Assert.assertNull(com.example.music.MusicVoiceCommandParser.parse("how is the weather today"))
     }
 }
 

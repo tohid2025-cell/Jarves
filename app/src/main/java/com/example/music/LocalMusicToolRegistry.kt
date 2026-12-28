@@ -17,6 +17,10 @@ object LocalMusicToolRegistry {
     const val STAGE_TOOLS_DECLARED = "TOOLS_DECLARED"
     const val STAGE_TOOL_CALL = "TOOL_CALL"
     const val STAGE_TOOL_RESPONSE = "TOOL_RESPONSE"
+    const val STAGE_SETUP_SHAPE = "SETUP_SHAPE"
+    const val STAGE_SETUP_RETRY_NO_TOOLS = "SETUP_RETRY_NO_TOOLS"
+    const val STAGE_AUDIO_SEND_STOPPED = "AUDIO_SEND_STOPPED"
+    const val STAGE_MUSIC_INTENT = "MUSIC_INTENT"
 
     const val TOOL_PLAY_LOCAL_TRACK = "play_local_track"
     const val TOOL_PAUSE_MUSIC = "pause_music"
@@ -177,6 +181,69 @@ object LocalMusicToolRegistry {
             )
         }
         return names
+    }
+
+    /**
+     * Logs the Live setup message shape before sending (never includes API key).
+     */
+    fun logSetupShape(
+        setupPayload: JSONObject,
+        inputAudioMimeType: String,
+        component: String = "LiveVoiceController.onOpen",
+        retryNumber: Int? = null
+    ) {
+        val setup = setupPayload.optJSONObject("setup")
+        val model = setup?.optString("model").orEmpty().ifBlank { "unknown" }
+        val modalArr = setup?.optJSONObject("generationConfig")?.optJSONArray("responseModalities")
+        val modalities = buildList {
+            if (modalArr != null) {
+                for (i in 0 until modalArr.length()) {
+                    val m = modalArr.optString(i).trim()
+                    if (m.isNotEmpty()) add(m)
+                }
+            }
+        }
+        val toolNames = extractDeclaredToolNames(setupPayload)
+        val toolsIncluded = toolNames.isNotEmpty()
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.LLM,
+            stage = STAGE_SETUP_SHAPE,
+            component = component,
+            retryNumber = retryNumber,
+            message = "model=$model responseModalities=[${modalities.joinToString(",")}] toolsIncluded=$toolsIncluded toolCount=${toolNames.size} inputAudioMimeType=$inputAudioMimeType"
+        )
+    }
+
+    /**
+     * Logs a music command decision under MUSIC / MUSIC_INTENT with command, matched track or "no match", and source.
+     */
+    fun logMusicIntent(
+        command: String,
+        matchedTrack: String?,
+        source: String,
+        query: String? = null,
+        component: String = "JarvisViewModel"
+    ) {
+        val trackLabel = matchedTrack?.takeIf { it.isNotBlank() } ?: "no match"
+        val isNoMatch = trackLabel == "no match"
+        val queryPart = if (!query.isNullOrBlank()) " query='${query.trim().take(60)}'" else ""
+        val msg = "command=$command track=$trackLabel source=$source$queryPart"
+        if (isNoMatch) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.MUSIC,
+                stage = STAGE_MUSIC_INTENT,
+                component = component,
+                message = msg,
+                reason = "no match"
+            )
+        } else {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.MUSIC,
+                stage = STAGE_MUSIC_INTENT,
+                component = component,
+                message = msg
+            )
+        }
     }
 
     /**

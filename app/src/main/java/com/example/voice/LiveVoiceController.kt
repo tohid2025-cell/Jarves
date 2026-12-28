@@ -118,6 +118,9 @@ class LiveVoiceController(
     private val firstChunkSentLogged = AtomicBoolean(false)
     private val turnFirstTokenLogged = AtomicBoolean(false)
     private val turnFirstAudioLogged = AtomicBoolean(false)
+    private val audioSendStopped = AtomicBoolean(false)
+    private val retriedWithoutToolsForSession = AtomicBoolean(false)
+    private val closeInfoRef = AtomicReference<Pair<Int?, String>?>(null)
     @Volatile
     private var setupCompletedAtMs = 0L
     @Volatile
@@ -313,11 +316,13 @@ class LiveVoiceController(
             FALLBACK_LIVE_MODELS.forEach { if (it != primaryModel) add(it) }
         }
         // v2.29: 3 escalating attempts (10s -> 15s -> 20s) before VoiceController fallback.
+        // v2.43: Attempt 0 tries full setup + music tools; on code 1007 or setup error, retries once without tools (exact v2.41 setup).
         val attemptPlans = listOf(
-            primaryModel to false,
-            primaryModel to true,
-            (retryModels.firstOrNull { it != primaryModel } ?: primaryModel) to false
-        ).take(LiveRetryPolicy.MAX_ATTEMPTS)
+            AttemptPlan(primaryModel, useMinimalSetup = false, includeTools = true),
+            AttemptPlan(primaryModel, useMinimalSetup = false, includeTools = false),
+            AttemptPlan(primaryModel, useMinimalSetup = true, includeTools = false),
+            AttemptPlan(retryModels.firstOrNull { it != primaryModel } ?: primaryModel, useMinimalSetup = false, includeTools = false)
+        )
 
         isRunning = true
         setupCompleted = false
@@ -325,6 +330,9 @@ class LiveVoiceController(
         firstChunkSentLogged.set(false)
         turnFirstTokenLogged.set(false)
         turnFirstAudioLogged.set(false)
+        audioSendStopped.set(false)
+        retriedWithoutToolsForSession.set(false)
+        closeInfoRef.set(null)
         setupCompletedAtMs = 0L
         lastSpeechDetectedAtMs = 0L
         lastSpeechEndAtMs = 0L
@@ -357,25 +365,66 @@ class LiveVoiceController(
         )
     }
 
+    private fun stopAudioSending(
+        sessionId: Int,
+        trigger: String,
+        code: Int? = null,
+        reason: String = ""
+    ) {
+        if (sessionSeq.get() != sessionId) return
+        if (audioSendStopped.compareAndSet(false, true)) {
+            val detail = buildString {
+                append("Stopped sending audio chunks (trigger=$trigger")
+                if (code != null) append(", code=$code")
+                if (reason.isNotBlank()) append(", reason=${reason.take(120)}")
+                append(")")
+            }
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.NETWORK,
+                stage = LocalMusicToolRegistry.STAGE_AUDIO_SEND_STOPPED,
+                component = "LiveVoiceController.stopAudioSending",
+                httpStatusOrCloseCode = code,
+                message = detail,
+                reason = reason.ifBlank { trigger }
+            )
+        }
+    }
+
     private fun isFatalAuthOrKeyError(message: String): Boolean {
         return LiveRetryPolicy.isFatalAuthError(message)
     }
+
+    private data class AttemptPlan(
+        val model: String,
+        val useMinimalSetup: Boolean,
+        val includeTools: Boolean
+    )
 
     private fun openSocketAttempt(
         sessionId: Int,
         apiKey: String,
         systemInstruction: String,
         voiceName: String,
-        attemptPlans: List<Pair<String, Boolean>>,
+        attemptPlans: List<AttemptPlan>,
         attemptIndex: Int
     ) {
         if (sessionSeq.get() != sessionId || !isRunning) return
-        val (liveModel, useMinimalSetup) = attemptPlans[attemptIndex]
+        val plan = attemptPlans[attemptIndex]
+        val liveModel = plan.model
+        val useMinimalSetup = plan.useMinimalSetup
+        val includeTools = plan.includeTools
+        val attemptStartedAtMs = System.currentTimeMillis()
+        audioSendStopped.set(false)
+        closeInfoRef.set(null)
         val attemptTimeoutMs = LiveRetryPolicy.timeoutForAttemptMs(attemptIndex)
         val attemptTimeoutSec = (attemptTimeoutMs / 1000L).toInt()
         val attemptNumber = attemptIndex + 1
         val totalAttempts = attemptPlans.size
-        val modeTag = if (useMinimalSetup) "minimal-setup" else "full-setup"
+        val modeTag = when {
+            useMinimalSetup -> "minimal-setup"
+            includeTools -> "full-setup+tools"
+            else -> "full-setup"
+        }
 
         val currentStageRef = AtomicReference("INIT")
 
@@ -574,6 +623,57 @@ class LiveVoiceController(
             } catch (_: Exception) {
             }
             val reasonWithStage = "[$failedStage] $errorReason"
+            val isExpectedClose = failedStage == "WS_CLOSED" && (code == 1000 || code == 1001) && setupCompleted && !errorReason.contains("1007")
+            val isCode1007OrSetupErr = code == 1007 ||
+                errorReason.contains("1007") ||
+                !setupCompleted ||
+                (System.currentTimeMillis() - attemptStartedAtMs) <= 15_000L
+
+            // v2.43: If server closes with code 1007 or any setup error after sending tools, reconnect ONCE without tools (exact v2.41 setup).
+            if (includeTools &&
+                !isExpectedClose &&
+                !isFatalAuthOrKeyError(errorReason) &&
+                isRunning &&
+                isCode1007OrSetupErr &&
+                retriedWithoutToolsForSession.compareAndSet(false, true)
+            ) {
+                setupCompleted = false
+                firstChunkSentLogged.set(false)
+                synchronized(socketLock) {
+                    try {
+                        webSocket?.cancel()
+                    } catch (_: Exception) {
+                    }
+                    webSocket = null
+                }
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.LLM,
+                    stage = LocalMusicToolRegistry.STAGE_SETUP_RETRY_NO_TOOLS,
+                    component = "LiveVoiceController.retryNoTools",
+                    retryNumber = attemptIndex + 2,
+                    httpStatusOrCloseCode = code,
+                    message = "Server closed/errored with tools (code=${code ?: "none"}, stage=$failedStage); reconnecting once without tools",
+                    reason = errorReason
+                )
+                postToMain {
+                    onDiagnosticEvent("Retrying Live WS without tools after code=${code ?: "none"} ($failedStage)")
+                    val nextTimeoutSec = (LiveRetryPolicy.timeoutForAttemptMs(attemptIndex + 1) / 1000L).toInt()
+                    onRetryStatus(attemptIndex + 2, totalAttempts, nextTimeoutSec, reasonWithStage)
+                }
+                val noToolsPlans = attemptPlans.toMutableList()
+                val nextIdx = (attemptIndex + 1).coerceAtMost(noToolsPlans.lastIndex)
+                noToolsPlans[nextIdx] = AttemptPlan(liveModel, useMinimalSetup = false, includeTools = false)
+                openSocketAttempt(
+                    sessionId = sessionId,
+                    apiKey = apiKey,
+                    systemInstruction = systemInstruction,
+                    voiceName = voiceName,
+                    attemptPlans = noToolsPlans,
+                    attemptIndex = nextIdx
+                )
+                return
+            }
+
             val nextIdx = attemptIndex + 1
             if (!setupCompleted &&
                 !isFatalAuthOrKeyError(errorReason) &&
@@ -598,9 +698,9 @@ class LiveVoiceController(
                     reason = errorReason
                 )
                 postToMain {
-                    val (nextModel, nextMinimal) = attemptPlans[nextIdx]
+                    val nextPlan = attemptPlans[nextIdx]
                     onDiagnosticEvent(
-                        "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s, $nextModel, minimal=$nextMinimal) after stage=$failedStage: $errorReason"
+                        "Retrying Live WS (${nextIdx + 1}/$totalAttempts, ${nextTimeoutSec}s, ${nextPlan.model}, minimal=${nextPlan.useMinimalSetup}, tools=${nextPlan.includeTools}) after stage=$failedStage: $errorReason"
                     )
                     onRetryStatus(nextIdx + 1, totalAttempts, nextTimeoutSec, reasonWithStage)
                 }
@@ -662,7 +762,12 @@ class LiveVoiceController(
         watchdogThread = thread(start = true, isDaemon = true, name = "LiveVoiceWatchdog-$attemptNumber") {
             try {
                 Thread.sleep(attemptTimeoutMs)
-                if (sessionSeq.get() == sessionId && isRunning && !setupCompleted) {
+                if (sessionSeq.get() == sessionId &&
+                    isRunning &&
+                    !setupCompleted &&
+                    !audioSendStopped.get() &&
+                    closeInfoRef.get() == null
+                ) {
                     val stuckStage = currentStageRef.get()
                     tryNextAttemptOrFallback(
                         errorReason = "SocketTimeoutException: timeout (${attemptTimeoutSec}s) stuck at $stuckStage",
@@ -694,15 +799,23 @@ class LiveVoiceController(
                     buildMinimalSetupPayload(
                         liveModel = liveModel,
                         systemInstruction = systemInstruction,
-                        voiceName = voiceName
+                        voiceName = voiceName,
+                        includeTools = includeTools
                     )
                 } else {
                     buildSetupPayload(
                         liveModel = liveModel,
                         systemInstruction = systemInstruction,
-                        voiceName = voiceName
+                        voiceName = voiceName,
+                        includeTools = includeTools
                     )
                 }
+                LocalMusicToolRegistry.logSetupShape(
+                    setupPayload = setupPayload,
+                    inputAudioMimeType = INPUT_AUDIO_MIME_TYPE,
+                    component = "LiveVoiceController.onOpen",
+                    retryNumber = attemptNumber
+                )
                 LocalMusicToolRegistry.logDeclaredTools(
                     setupPayload = setupPayload,
                     component = "LiveVoiceController.onOpen",
@@ -763,6 +876,9 @@ class LiveVoiceController(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 if (sessionSeq.get() != sessionId) return
+                closeInfoRef.set(code to reason)
+                currentStageRef.set("WS_CLOSING")
+                stopAudioSending(sessionId, trigger = "onClosing", code = code, reason = reason)
                 JarvisTerminalLog.recordWarn(
                     category = TerminalCategory.NETWORK,
                     stage = "WS_CLOSING",
@@ -780,6 +896,9 @@ class LiveVoiceController(
                         return
                     }
                 }
+                closeInfoRef.set(code to reason)
+                currentStageRef.set("WS_CLOSED")
+                stopAudioSending(sessionId, trigger = "onClosed", code = code, reason = reason)
                 val detail = if (reason.isNotBlank()) " ($code: $reason)" else " (code $code)"
                 tryNextAttemptOrFallback(
                     errorReason = "Live closed$detail — using VoiceController.",
@@ -795,24 +914,37 @@ class LiveVoiceController(
                         return
                     }
                 }
-                val httpCode = response?.code
+                val recordedClose = closeInfoRef.get()
+                val effectiveCode = recordedClose?.first ?: response?.code
+                val recordedReason = recordedClose?.second.orEmpty()
+                stopAudioSending(
+                    sessionId,
+                    trigger = "onFailure",
+                    code = effectiveCode,
+                    reason = recordedReason.ifBlank { t.message.orEmpty() }
+                )
                 val httpInfo = response?.let { " HTTP ${it.code} ${it.message}" }.orEmpty()
-                val errMsg = "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
-                val failStage = currentStageRef.get()
+                val failStage = if (recordedClose != null) "WS_CLOSED" else currentStageRef.get()
+                val errMsg = if (recordedClose != null) {
+                    val reasonText = recordedReason.ifBlank { t.message ?: "closed by server" }
+                    "Server closed WS (code=$effectiveCode: $reasonText)$httpInfo"
+                } else {
+                    "${t.javaClass.simpleName}: ${t.message ?: "connection failed"}$httpInfo"
+                }
                 JarvisTerminalLog.recordFailure(
                     category = TerminalCategory.NETWORK,
                     stage = failStage,
                     component = "LiveVoiceController.onFailure",
                     retryNumber = attemptNumber,
-                    httpStatusOrCloseCode = httpCode,
+                    httpStatusOrCloseCode = effectiveCode,
                     throwable = t,
-                    message = "WS failure at stage=$failStage$httpInfo"
+                    message = "WS failure at stage=$failStage code=${effectiveCode ?: "none"} reason=$errMsg"
                 )
                 tryNextAttemptOrFallback(
                     errorReason = "Live failed ($errMsg) — using VoiceController.",
                     failedStage = failStage,
                     throwable = t,
-                    code = httpCode
+                    code = effectiveCode
                 )
             }
         })
@@ -844,8 +976,8 @@ class LiveVoiceController(
      * Streams a compressed JPEG frame from camera or screen share into the active Gemini Live session.
      */
     fun sendImageFrame(jpegBytes: ByteArray) {
+        if (audioSendStopped.get() || !isRunning || !setupCompleted || jpegBytes.isEmpty()) return
         val socket = synchronized(socketLock) { webSocket } ?: return
-        if (!isRunning || !setupCompleted || jpegBytes.isEmpty()) return
         if (socket.queueSize() > 512_000L) return
 
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
@@ -1454,7 +1586,7 @@ class LiveVoiceController(
     }
 
     private fun sendAudioChunkToSocket(chunk: ByteArray) {
-        if (!isRunning || !setupCompleted || chunk.isEmpty()) return
+        if (audioSendStopped.get() || !isRunning || !setupCompleted || chunk.isEmpty()) return
         val now = System.currentTimeMillis()
         val rms = SpeakerFeatureExtractor.computeRmsPcm16(chunk, chunk.size)
         if (rms >= SPEECH_CONTINUE_RMS) {
@@ -1477,10 +1609,11 @@ class LiveVoiceController(
         }
 
         val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
+        if (audioSendStopped.get() || !isRunning) return
         val socket = synchronized(socketLock) { webSocket } ?: return
         try {
             val sent = socket.send(
-                """{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"$b64"}]}}"""
+                """{"realtimeInput":{"mediaChunks":[{"mimeType":"$INPUT_AUDIO_MIME_TYPE","data":"$b64"}]}}"""
             )
             if (sent) {
                 lastRequestSentAtMs = now
@@ -2257,10 +2390,13 @@ class LiveVoiceController(
             return JSONObject().put("setup", setup)
         }
 
+        const val INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
+
         fun buildSetupPayload(
             liveModel: String,
             systemInstruction: String,
-            voiceName: String = "Puck"
+            voiceName: String = "Puck",
+            includeTools: Boolean = false
         ): JSONObject {
             val generationConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -2282,26 +2418,26 @@ class LiveVoiceController(
                 .put("prefixPaddingMs", 100)
                 .put("silenceDurationMs", 350)
 
-            return JSONObject().put(
-                "setup",
-                JSONObject()
-                    .put("model", "models/$liveModel")
-                    .put("generationConfig", generationConfig)
-                    .put(
-                        "realtimeInputConfig",
-                        JSONObject().put("automaticActivityDetection", vadConfig)
+            val setup = JSONObject()
+                .put("model", "models/$liveModel")
+                .put("generationConfig", generationConfig)
+                .put(
+                    "realtimeInputConfig",
+                    JSONObject().put("automaticActivityDetection", vadConfig)
+                )
+                .put("inputAudioTranscription", JSONObject())
+                .put("outputAudioTranscription", JSONObject())
+                .put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemInstruction))
                     )
-                    .put("inputAudioTranscription", JSONObject())
-                    .put("outputAudioTranscription", JSONObject())
-                    .put(
-                        "systemInstruction",
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(JSONObject().put("text", systemInstruction))
-                        )
-                    )
-                    .put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
-            )
+                )
+            if (includeTools) {
+                setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray())
+            }
+            return JSONObject().put("setup", setup)
         }
     }
 }
