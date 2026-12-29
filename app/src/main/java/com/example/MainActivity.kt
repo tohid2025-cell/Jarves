@@ -31,12 +31,26 @@ class MainActivity : ComponentActivity() {
                 JarvisApp()
             }
         }
+        handleOAuthRedirectIfPresent(intent)
         com.example.diagnostics.JarvisTerminalLog.recordDebug(
             component = "MainActivity",
             function = "onCreate",
             stage = "LIFECYCLE",
             message = "exit"
         )
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthRedirectIfPresent(intent)
+    }
+
+    private fun handleOAuthRedirectIfPresent(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "jarvis" && data.host == "oauth" && data.path == "/callback") {
+            com.example.jarvis.offline.HuggingFaceOAuthBus.deliverCallbackUri(data)
+        }
     }
 
     override fun onStart() {

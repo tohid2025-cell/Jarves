@@ -1682,6 +1682,86 @@ class ExampleRobolectricTest {
         srcFile.delete()
         tempDir.delete()
     }
+
+    @Test
+    fun v250HfOAuthRedirectTokenStoreAndOfflineIsolationTest() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val oauthMgr = com.example.jarvis.offline.HuggingFaceOAuthManager
+        val oauthCfg = com.example.jarvis.offline.HuggingFaceOAuthConfig
+        val log = com.example.diagnostics.JarvisTerminalLog
+        log.clear()
+
+        // 1. Empty client ID blocks sign-in without launching browser
+        assertFalse(
+            "Sign-in must NOT start when HF_OAUTH_CLIENT_ID is empty",
+            oauthMgr.startSignIn(ctx, clientId = "")
+        )
+
+        // 2. Verify jarvis://oauth/callback intent-filter is registered on MainActivity
+        val callbackIntent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("jarvis://oauth/callback?code=abc&state=xyz")
+        ).apply {
+            addCategory(android.content.Intent.CATEGORY_DEFAULT)
+            addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+        }
+        val resolved = ctx.packageManager.queryIntentActivities(callbackIntent, 0)
+        org.junit.Assert.assertTrue(
+            "AndroidManifest must register jarvis://oauth/callback for MainActivity",
+            resolved.any { it.activityInfo.name.endsWith("MainActivity") }
+        )
+
+        // 3. Token store round-trip in app-private storage, never leaks token in logs
+        val tokenStore = com.example.jarvis.offline.HuggingFaceTokenStore(ctx)
+        val secretToken = "hf_secret_do_not_log_987654"
+        tokenStore.saveAccessToken(secretToken)
+        assertEquals(secretToken, tokenStore.readAccessToken())
+        org.junit.Assert.assertTrue(tokenStore.hasToken())
+        tokenStore.clearToken()
+        assertFalse(tokenStore.hasToken())
+
+        // 4. Required v2.50 Terminal stages appear in Copy Full Log and omit secret tokens
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = oauthCfg.STAGE_HF_SIGNIN_START, component = "Test", message = "redirect=jarvis://oauth/callback")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = oauthCfg.STAGE_HF_SIGNIN_RETURN, component = "Test", message = "ok")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = oauthCfg.STAGE_HF_LICENSE_CHECK, component = "Test", message = "result=accepted")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = oauthCfg.STAGE_ENGINE_STT_CHECK, component = "Test", message = "available=true")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = oauthCfg.STAGE_ENGINE_TTS_CHECK, component = "Test", message = "available=true")
+        log.recordFailure(category = com.example.diagnostics.TerminalCategory.LLM, stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_START_BLOCKED, component = "Test", message = "missing=LLM(Gemma)")
+
+        val fullLog = log.buildFullLog()
+        for (stage in listOf("HF_SIGNIN_START", "HF_SIGNIN_RETURN", "HF_LICENSE_CHECK", "ENGINE_STT_CHECK", "ENGINE_TTS_CHECK", "OFFLINE_START_BLOCKED")) {
+            org.junit.Assert.assertTrue("buildFullLog() must contain $stage", fullLog.contains(stage))
+        }
+        assertFalse("Token must NEVER appear in Terminal logs", fullLog.contains(secretToken))
+
+        // 5. Offline mode OFF by default -> no offline OAuth sign-in or engine initialization happens
+        val defaults = com.example.data.local.JarvisPreferencesSnapshot()
+        assertFalse(defaults.offlineModeEnabled)
+        assertEquals(
+            com.example.jarvis.offline.HfLicenseState.NOT_SIGNED_IN,
+            com.example.jarvis.offline.HuggingFaceOAuthBus.state.value.licenseState
+        )
+
+        // 6. Exact bilingual EN/BN strings for v2.50
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Developer setup needed: Hugging Face client ID", enRes.getString(R.string.hf_dev_setup_needed))
+        assertEquals("Not signed in", enRes.getString(R.string.hf_license_not_signed_in))
+        assertEquals("সাইন-ইন হয়নি", bnRes.getString(R.string.hf_license_not_signed_in))
+        assertEquals("Gemma license not accepted yet", enRes.getString(R.string.hf_license_not_accepted))
+        assertEquals("শর্ত এখনো মানা হয়নি (Gemma)", bnRes.getString(R.string.hf_license_not_accepted))
+        assertEquals("Accepted, ready to download", enRes.getString(R.string.hf_license_accepted))
+        assertEquals("অনুমোদিত, ডাউনলোড প্রস্তুত", bnRes.getString(R.string.hf_license_accepted))
+        assertEquals("Could not return to the app, try again", enRes.getString(R.string.hf_return_failed))
+        assertEquals("ফিরে আসা যায়নি, আবার চেষ্টা করুন", bnRes.getString(R.string.hf_return_failed))
+        assertEquals("Check again", enRes.getString(R.string.hf_check_again_button))
+        assertEquals("আবার যাচাই করুন", bnRes.getString(R.string.hf_check_again_button))
+        assertEquals("Phone built-in (experimental)", enRes.getString(R.string.phone_builtin_label))
+        assertEquals("Offline runtime not included in this build", enRes.getString(R.string.offline_runtime_not_included))
+    }
 }
 
 

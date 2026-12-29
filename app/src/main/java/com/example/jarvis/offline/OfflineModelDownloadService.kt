@@ -193,21 +193,20 @@ class OfflineModelDownloadService : Service() {
             OfflineModelDownloadBus.markFailed(type, msg)
             JarvisTerminalLog.recordFailure(
                 category = TerminalCategory.SERVICE,
-                stage = "FAIL",
-                component = "OfflineModelDownloadService",
-                message = "Insufficient storage for ${type.logName}: free=$freeLabel needed=$neededLabel"
-            )
-            JarvisTerminalLog.recordFailure(
-                category = TerminalCategory.SERVICE,
                 stage = OfflineModelConfig.STAGE_MODEL_FAILED,
                 component = "OfflineModelDownloadService",
-                message = "${type.logName} insufficient storage (free=${storageCheck.freeBytes} needed=${storageCheck.neededBytes})"
+                message = "model=${type.logName} reason=storage free=$freeLabel needed=$neededLabel"
             )
             return
         }
 
         val partFile = store.partialFile(type)
         val finalFile = store.modelFile(type)
+        val hfToken = if (url.contains("huggingface.co", ignoreCase = true)) {
+            HuggingFaceTokenStore(applicationContext).readAccessToken()
+        } else {
+            null
+        }
         var attempt = 0
         val maxAttempts = 3
         while (!cancelled && attempt < maxAttempts) {
@@ -244,11 +243,28 @@ class OfflineModelDownloadService : Service() {
                     connectTimeout = 20_000
                     readTimeout = 30_000
                     instanceFollowRedirects = true
+                    if (!hfToken.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer $hfToken")
+                    }
                     if (existingOffset > 0L) {
                         setRequestProperty("Range", "bytes=$existingOffset-")
                     }
                 }
                 val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    val msg = getString(R.string.hf_license_not_accepted)
+                    OfflineModelDownloadBus.markFailed(type, msg)
+                    HuggingFaceOAuthBus.updateState {
+                        it.copy(licenseState = HfLicenseState.NOT_ACCEPTED, isCheckingLicense = false)
+                    }
+                    JarvisTerminalLog.recordFailure(
+                        category = TerminalCategory.SERVICE,
+                        stage = OfflineModelConfig.STAGE_MODEL_FAILED,
+                        component = "OfflineModelDownloadService",
+                        message = "model=${type.logName} reason=license http=$code"
+                    )
+                    return
+                }
                 if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
                     throw IllegalStateException("HTTP $code")
                 }
@@ -318,7 +334,7 @@ class OfflineModelDownloadService : Service() {
                             category = TerminalCategory.SERVICE,
                             stage = OfflineModelConfig.STAGE_MODEL_FAILED,
                             component = "OfflineModelDownloadService",
-                            message = "model=${type.logName} SHA-256 mismatch; deleted file"
+                            message = "model=${type.logName} reason=checksum SHA-256 mismatch; deleted file"
                         )
                         return
                     }
@@ -353,12 +369,13 @@ class OfflineModelDownloadService : Service() {
                     continue
                 }
                 val msg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                val reasonTag = "network"
                 OfflineModelDownloadBus.markFailed(type, msg)
                 JarvisTerminalLog.recordFailure(
                     category = TerminalCategory.SERVICE,
                     stage = OfflineModelConfig.STAGE_MODEL_FAILED,
                     component = "OfflineModelDownloadService",
-                    message = "model=${type.logName} download failed: $msg",
+                    message = "model=${type.logName} reason=$reasonTag error=$msg",
                     throwable = t
                 )
                 return

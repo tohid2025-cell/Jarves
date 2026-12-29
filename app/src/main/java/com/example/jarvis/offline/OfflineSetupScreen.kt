@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,7 +42,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -88,10 +85,11 @@ import com.example.ui.theme.TextSecondary
 
 /**
  * Full-page Offline setup screen ("Offline setup" / "অফলাইন সেটআপ").
- *
- * Shows transparent requirements, honest official sources & licence notes,
- * verified download status, SHA-256-checked SAF file import, checklist,
- * and a strictly gated "Start offline" button. Never silently falls back to Online.
+ * Preserves the v2.49 layout while adding:
+ * - Hugging Face OAuth 2.0 PKCE sign-in button + 3-state status guide panel beside it
+ * - License- & storage-gated Gemma 3 1B INT4 download
+ * - Phone built-in (experimental) STT & TTS checks (no Sarvam)
+ * - Runtime linkage notice ("Offline runtime not included in this build")
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,42 +99,61 @@ fun OfflineSetupScreen(
     isWifiConnected: Boolean,
     freeStorageBytes: Long,
     modelStates: Map<OfflineComponentType, OfflineModelRuntimeState>,
-    customUrls: Map<OfflineComponentType, String>,
-    customSha256s: Map<OfflineComponentType, String>,
+    hfOAuthState: HfOAuthRuntimeState,
+    phoneEngineState: PhoneEngineCheckResult,
+    hfClientId: String = HuggingFaceOAuthConfig.HF_OAUTH_CLIENT_ID,
     blockingBannerMessage: String? = null,
     onRefresh: () -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
-    onDownloadModel: (OfflineComponentType, String, String) -> Unit,
+    onHfSignInClick: () -> Unit,
+    onHfCheckAgainClick: () -> Unit,
+    onDownloadLlm: () -> Unit,
     onCancelDownload: () -> Unit,
-    onDeleteModel: (OfflineComponentType) -> Unit,
-    onImportModel: (OfflineComponentType, Uri, String) -> Unit,
-    onSaveCustomSource: (OfflineComponentType, String, String) -> Unit,
+    onDeleteLlm: () -> Unit,
+    onImportLlm: (Uri, String) -> Unit,
     onStartOffline: () -> Unit,
     onSwitchToOnline: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var pendingImportType by remember { mutableStateOf<OfflineComponentType?>(null) }
-    var editingSourceType by remember { mutableStateOf<OfflineComponentType?>(null) }
+    val llmSpec = remember { OfflineModelConfig.specFor(OfflineComponentType.LLM) }
+    val llmState = modelStates[OfflineComponentType.LLM] ?: OfflineModelRuntimeState(
+        type = OfflineComponentType.LLM,
+        status = OfflineModelStatus.NOT_INSTALLED,
+        totalBytes = llmSpec.approxSizeBytes
+    )
+    val isGemmaReady = llmState.status == OfflineModelStatus.INSTALLED
+    val hasEnoughForLlm = remember(freeStorageBytes) {
+        OfflineModelConfig.checkFreeStorage(freeStorageBytes, llmSpec.approxSizeBytes).ok
+    }
+    val canDownloadLlm = hfOAuthState.licenseState == HfLicenseState.ACCEPTED && hasEnoughForLlm
+    val clientIdConfigured = remember(hfClientId) { HuggingFaceOAuthConfig.isConfigured(hfClientId) }
 
+    val canStart = PhoneBuiltInSpeechChecker.canStartOfflineV250(
+        isGemmaModelReady = isGemmaReady,
+        sttAvailable = phoneEngineState.sttAvailable,
+        ttsAvailable = phoneEngineState.ttsAvailable
+    )
+    val readyCount = (if (isGemmaReady) 1 else 0) +
+        (if (phoneEngineState.sttAvailable) 1 else 0) +
+        (if (phoneEngineState.ttsAvailable) 1 else 0)
+
+    val blockingItemName = when {
+        !isGemmaReady -> if (isBengali) llmSpec.displayNameBn else llmSpec.displayNameEn
+        !phoneEngineState.sttAvailable -> "${stringResource(R.string.phone_builtin_stt_title)} (${stringResource(R.string.phone_builtin_label)})"
+        !phoneEngineState.ttsAvailable -> "${stringResource(R.string.phone_builtin_tts_title)} (${stringResource(R.string.phone_builtin_label)})"
+        else -> null
+    }
+
+    var pendingImportLlm by remember { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val type = pendingImportType
-        pendingImportType = null
-        if (uri != null && type != null) {
-            val expectedSha = customSha256s[type].orEmpty()
-                .ifBlank { OfflineModelConfig.specFor(type).expectedSha256 }
-            onImportModel(type, uri, expectedSha)
+        val importing = pendingImportLlm
+        pendingImportLlm = false
+        if (importing && uri != null) {
+            onImportLlm(uri, llmSpec.expectedSha256)
         }
-    }
-
-    val checklist = remember(modelStates, freeStorageBytes, isWifiConnected) {
-        OfflineModelConfig.evaluateSetupChecklist(
-            modelStates = modelStates,
-            freeBytes = freeStorageBytes,
-            isWifiConnected = isWifiConnected
-        )
     }
 
     LaunchedEffect(Unit) {
@@ -186,14 +203,13 @@ fun OfflineSetupScreen(
             )
         },
         bottomBar = {
-            val missingNames = checklist.missingComponents.joinToString(", ") { type ->
-                val spec = OfflineModelConfig.specFor(type)
-                if (isBengali) spec.displayNameBn else spec.displayNameEn
-            }
-            val blockingReasonText = if (!checklist.allReady) {
-                stringResource(R.string.offline_setup_blocking_fmt, missingNames)
-            } else {
-                stringResource(R.string.offline_setup_all_ready)
+            val statusMessage = when {
+                !blockingBannerMessage.isNullOrBlank() -> blockingBannerMessage
+                !canStart && blockingItemName != null ->
+                    stringResource(R.string.offline_setup_blocking_fmt, blockingItemName)
+                !phoneEngineState.runtimeLinked ->
+                    stringResource(R.string.offline_runtime_not_included)
+                else -> stringResource(R.string.offline_setup_all_ready)
             }
 
             Surface(
@@ -211,10 +227,13 @@ fun OfflineSetupScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = blockingBannerMessage?.takeIf { it.isNotBlank() && !checklist.allReady }
-                            ?: blockingReasonText,
+                        text = statusMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (checklist.allReady) EmeraldOk else AmberWarn,
+                        color = when {
+                            canStart && phoneEngineState.runtimeLinked -> EmeraldOk
+                            !phoneEngineState.runtimeLinked && canStart -> AmberWarn
+                            else -> AmberWarn
+                        },
                         modifier = Modifier.testTag("offline_setup_blocking_reason")
                     )
 
@@ -245,7 +264,7 @@ fun OfflineSetupScreen(
 
                         Button(
                             onClick = {
-                                if (checklist.startButtonEnabled) {
+                                if (canStart) {
                                     JarvisTerminalLog.recordUiTap(
                                         action = "OFFLINE_START_TAP",
                                         screen = "OfflineSetup",
@@ -254,7 +273,7 @@ fun OfflineSetupScreen(
                                     onStartOffline()
                                 }
                             },
-                            enabled = checklist.startButtonEnabled,
+                            enabled = canStart,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldOk,
                                 contentColor = BgObsidian,
@@ -296,37 +315,27 @@ fun OfflineSetupScreen(
 
             item {
                 OfflineChecklistCard(
-                    checklist = checklist,
+                    isWifiConnected = isWifiConnected,
+                    freeBytes = freeStorageBytes,
+                    requiredFreeBytes = if (isGemmaReady) 0L else llmSpec.requiredFreeBytes,
+                    hasEnoughStorage = isGemmaReady || hasEnoughForLlm,
+                    readyCount = readyCount,
+                    totalCount = 3,
                     offlineWifiOnly = offlineWifiOnly,
                     onToggleWifiOnly = onToggleWifiOnly
                 )
             }
 
-            items(OfflineModelConfig.defaultSpecs, key = { it.id }) { spec ->
-                val state = modelStates[spec.type] ?: OfflineModelRuntimeState(
-                    type = spec.type,
-                    status = OfflineModelStatus.NOT_INSTALLED,
-                    totalBytes = spec.approxSizeBytes
-                )
-                val effectiveUrl = spec.effectiveDownloadUrl(customUrls[spec.type].orEmpty())
-                val effectiveSha = customSha256s[spec.type].orEmpty().ifBlank { spec.expectedSha256 }
-
-                OfflineComponentSetupRow(
-                    spec = spec,
-                    state = state,
-                    isBengali = isBengali,
-                    effectiveUrl = effectiveUrl,
-                    onDownload = { onDownloadModel(spec.type, effectiveUrl, effectiveSha) },
-                    onCancel = onCancelDownload,
-                    onImportFile = {
-                        pendingImportType = spec.type
-                        filePicker.launch(arrayOf("*/*"))
-                    },
-                    onDelete = { onDeleteModel(spec.type) },
-                    onOpenOfficialLink = { url ->
+            // Hugging Face Sign-In + Status Guide Panel side-by-side
+            item {
+                HuggingFaceSignInAndStatusCard(
+                    clientIdConfigured = clientIdConfigured,
+                    oauthState = hfOAuthState,
+                    onSignInClick = onHfSignInClick,
+                    onCheckAgainClick = onHfCheckAgainClick,
+                    onOpenModelPage = { url ->
                         runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                            context.startActivity(intent)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }.onFailure { err ->
                             JarvisTerminalLog.recordFailure(
                                 category = TerminalCategory.UI,
@@ -335,8 +344,62 @@ fun OfflineSetupScreen(
                                 message = "Could not open $url: ${err.message}"
                             )
                         }
+                    }
+                )
+            }
+
+            // Row 1: Phone built-in STT (experimental)
+            item {
+                PhoneBuiltInEngineRow(
+                    testTagPrefix = "stt",
+                    title = stringResource(R.string.phone_builtin_stt_title),
+                    available = phoneEngineState.sttAvailable,
+                    bnPackReady = phoneEngineState.sttBengaliPackReady,
+                    noteText = if (isBengali) {
+                        phoneEngineState.sttStatusNoteBn.ifBlank { stringResource(R.string.offline_status_not_installed_short) }
+                    } else {
+                        phoneEngineState.sttStatusNoteEn.ifBlank { stringResource(R.string.offline_status_not_installed_short) }
+                    }
+                )
+            }
+
+            // Row 2: Gemma 3 1B INT4 (Language Model)
+            item {
+                GemmaLlmSetupRow(
+                    spec = llmSpec,
+                    state = llmState,
+                    isBengali = isBengali,
+                    canDownload = canDownloadLlm,
+                    hasEnoughStorage = hasEnoughForLlm,
+                    licenseState = hfOAuthState.licenseState,
+                    runtimeLinked = phoneEngineState.runtimeLinked,
+                    onDownload = onDownloadLlm,
+                    onCancel = onCancelDownload,
+                    onImportFile = {
+                        pendingImportLlm = true
+                        filePicker.launch(arrayOf("*/*"))
                     },
-                    onEditCustomSource = { editingSourceType = spec.type }
+                    onDelete = onDeleteLlm,
+                    onOpenOfficialLink = { url ->
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
+                )
+            }
+
+            // Row 3: Phone built-in TTS (experimental)
+            item {
+                PhoneBuiltInEngineRow(
+                    testTagPrefix = "tts",
+                    title = stringResource(R.string.phone_builtin_tts_title),
+                    available = phoneEngineState.ttsAvailable,
+                    bnPackReady = phoneEngineState.ttsBengaliPackReady,
+                    noteText = if (isBengali) {
+                        phoneEngineState.ttsStatusNoteBn.ifBlank { stringResource(R.string.offline_status_not_installed_short) }
+                    } else {
+                        phoneEngineState.ttsStatusNoteEn.ifBlank { stringResource(R.string.offline_status_not_installed_short) }
+                    }
                 )
             }
 
@@ -345,54 +408,173 @@ fun OfflineSetupScreen(
             }
         }
     }
+}
 
-    val editingType = editingSourceType
-    if (editingType != null) {
-        var urlDraft by remember(editingType) { mutableStateOf(customUrls[editingType].orEmpty()) }
-        var shaDraft by remember(editingType) { mutableStateOf(customSha256s[editingType].orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { editingSourceType = null },
-            title = { Text(stringResource(R.string.offline_model_set_url)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = urlDraft,
-                        onValueChange = { urlDraft = it },
-                        label = { Text("HTTPS URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = shaDraft,
-                        onValueChange = { shaDraft = it },
-                        label = { Text("SHA-256 (64 hex)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSaveCustomSource(editingType, urlDraft.trim(), shaDraft.trim())
-                        editingSourceType = null
-                    }
+@Composable
+private fun HuggingFaceSignInAndStatusCard(
+    clientIdConfigured: Boolean,
+    oauthState: HfOAuthRuntimeState,
+    onSignInClick: () -> Unit,
+    onCheckAgainClick: () -> Unit,
+    onOpenModelPage: (String) -> Unit
+) {
+    val statusText = when (oauthState.licenseState) {
+        HfLicenseState.NOT_SIGNED_IN -> stringResource(R.string.hf_license_not_signed_in)
+        HfLicenseState.NOT_ACCEPTED -> stringResource(R.string.hf_license_not_accepted)
+        HfLicenseState.ACCEPTED -> stringResource(R.string.hf_license_accepted)
+    }
+    val statusColor = when (oauthState.licenseState) {
+        HfLicenseState.NOT_SIGNED_IN -> TextMuted
+        HfLicenseState.NOT_ACCEPTED -> AmberWarn
+        HfLicenseState.ACCEPTED -> EmeraldOk
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = SurfaceCard,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("hf_oauth_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                // Left: Sign-in button + dev setup / return failure messages
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(stringResource(R.string.offline_model_save))
+                    Button(
+                        onClick = onSignInClick,
+                        enabled = clientIdConfigured && !oauthState.isExchangingToken,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian,
+                            disabledContainerColor = BgObsidian,
+                            disabledContentColor = TextMuted
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("hf_signin_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hf_signin_button),
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+
+                    if (!clientIdConfigured) {
+                        Text(
+                            text = stringResource(R.string.hf_dev_setup_needed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            modifier = Modifier.testTag("hf_dev_setup_message")
+                        )
+                    }
+
+                    if (oauthState.returnFailed) {
+                        Text(
+                            text = stringResource(R.string.hf_return_failed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoseAlert,
+                            modifier = Modifier.testTag("hf_return_failed_message")
+                        )
+                        OutlinedButton(
+                            onClick = onSignInClick,
+                            enabled = clientIdConfigured,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("hf_retry_signin_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hf_retry_button),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingSourceType = null }) {
-                    Text(stringResource(R.string.offline_model_cancel))
+
+                // Right: Status Guide Panel with 3 states + model name/link + Check again
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BgObsidian.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .testTag("hf_status_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hf_status_panel_title),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                            modifier = Modifier.testTag("hf_status_panel_text")
+                        )
+                        Text(
+                            text = HuggingFaceOAuthConfig.GEMMA_MODEL_REPO_NAME,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = HuggingFaceOAuthConfig.GEMMA_MODEL_PAGE_URL,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                textDecoration = TextDecoration.Underline,
+                                fontSize = 10.sp
+                            ),
+                            color = CyanPulse,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onOpenModelPage(HuggingFaceOAuthConfig.GEMMA_MODEL_PAGE_URL) }
+                                .padding(vertical = 2.dp)
+                                .testTag("hf_status_model_link")
+                        )
+                        TextButton(
+                            onClick = onCheckAgainClick,
+                            enabled = oauthState.isSignedIn && !oauthState.isCheckingLicense,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("hf_check_again_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.hf_check_again_button),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 
 @Composable
 private fun OfflineChecklistCard(
-    checklist: OfflineSetupChecklistResult,
+    isWifiConnected: Boolean,
+    freeBytes: Long,
+    requiredFreeBytes: Long,
+    hasEnoughStorage: Boolean,
+    readyCount: Int,
+    totalCount: Int,
     offlineWifiOnly: Boolean,
     onToggleWifiOnly: (Boolean) -> Unit
 ) {
@@ -416,10 +598,10 @@ private fun OfflineChecklistCard(
             )
 
             ChecklistRow(
-                icon = if (checklist.isWifiConnected) Icons.Filled.CheckCircle else Icons.Filled.Info,
-                iconTint = if (checklist.isWifiConnected) EmeraldOk else AmberWarn,
+                icon = if (isWifiConnected) Icons.Filled.CheckCircle else Icons.Filled.Info,
+                iconTint = if (isWifiConnected) EmeraldOk else AmberWarn,
                 title = stringResource(R.string.offline_setup_check_wifi_optional),
-                subtitle = if (checklist.isWifiConnected) {
+                subtitle = if (isWifiConnected) {
                     stringResource(R.string.offline_setup_check_wifi_yes)
                 } else {
                     stringResource(R.string.offline_setup_check_wifi_no)
@@ -427,33 +609,33 @@ private fun OfflineChecklistCard(
             )
 
             ChecklistRow(
-                icon = if (checklist.hasEnoughStorage) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                iconTint = if (checklist.hasEnoughStorage) EmeraldOk else RoseAlert,
+                icon = if (hasEnoughStorage) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                iconTint = if (hasEnoughStorage) EmeraldOk else RoseAlert,
                 title = stringResource(R.string.offline_setup_check_storage),
-                subtitle = if (checklist.hasEnoughStorage) {
+                subtitle = if (hasEnoughStorage) {
                     stringResource(
                         R.string.offline_setup_check_storage_ok_fmt,
-                        OfflineModelConfig.formatBytes(checklist.freeBytes),
-                        OfflineModelConfig.formatBytes(checklist.requiredFreeBytesForMissing)
+                        OfflineModelConfig.formatBytes(freeBytes),
+                        OfflineModelConfig.formatBytes(requiredFreeBytes)
                     )
                 } else {
                     stringResource(
                         R.string.offline_setup_check_storage_low_fmt,
-                        OfflineModelConfig.formatBytes(checklist.freeBytes),
-                        OfflineModelConfig.formatBytes(checklist.requiredFreeBytesForMissing)
+                        OfflineModelConfig.formatBytes(freeBytes),
+                        OfflineModelConfig.formatBytes(requiredFreeBytes)
                     )
                 }
             )
 
             ChecklistRow(
-                icon = if (checklist.allReady) Icons.Filled.CheckCircle else Icons.Filled.Info,
-                iconTint = if (checklist.allReady) EmeraldOk else AmberWarn,
+                icon = if (readyCount == totalCount) Icons.Filled.CheckCircle else Icons.Filled.Info,
+                iconTint = if (readyCount == totalCount) EmeraldOk else AmberWarn,
                 title = stringResource(
                     R.string.offline_setup_check_components_fmt,
-                    checklist.readyCount,
-                    checklist.totalCount
+                    readyCount,
+                    totalCount
                 ),
-                subtitle = if (checklist.allReady) {
+                subtitle = if (readyCount == totalCount) {
                     stringResource(R.string.offline_setup_all_ready)
                 } else {
                     stringResource(R.string.offline_setup_subtitle)
@@ -533,23 +715,121 @@ private fun ChecklistRow(
 }
 
 @Composable
-private fun OfflineComponentSetupRow(
+private fun PhoneBuiltInEngineRow(
+    testTagPrefix: String,
+    title: String,
+    available: Boolean,
+    bnPackReady: Boolean,
+    noteText: String
+) {
+    val badgeText = if (available) {
+        stringResource(R.string.offline_status_ready_short)
+    } else {
+        stringResource(R.string.offline_status_not_installed_short)
+    }
+    val badgeColor = if (available) EmeraldOk else RoseAlert
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = SurfaceCard,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (available) EmeraldOk.copy(alpha = 0.45f) else BorderSubtle
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offline_setup_row_$testTagPrefix")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.phone_builtin_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanPulse
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("offline_setup_status_$testTagPrefix")
+                    )
+                }
+            }
+
+            Text(
+                text = noteText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (available) TextSecondary else RoseAlert
+            )
+
+            if (!bnPackReady) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = BgObsidian.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.phone_builtin_bn_pack_missing),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.phone_builtin_settings_path),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GemmaLlmSetupRow(
     spec: OfflineModelSpec,
     state: OfflineModelRuntimeState,
     isBengali: Boolean,
-    effectiveUrl: String,
+    canDownload: Boolean,
+    hasEnoughStorage: Boolean,
+    licenseState: HfLicenseState,
+    runtimeLinked: Boolean,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onImportFile: () -> Unit,
     onDelete: () -> Unit,
-    onOpenOfficialLink: (String) -> Unit,
-    onEditCustomSource: () -> Unit
+    onOpenOfficialLink: (String) -> Unit
 ) {
     val displayName = if (isBengali) spec.displayNameBn else spec.displayNameEn
     val licenseNote = if (isBengali) spec.licenseNoteBn else spec.licenseNoteEn
-    val sourceNote = if (isBengali) spec.sourceNoteBn else spec.sourceNoteEn
-    val hasDownloadLink = effectiveUrl.startsWith("https://", ignoreCase = true)
-
     val (statusLabel, statusColor) = when (state.status) {
         OfflineModelStatus.NOT_INSTALLED -> stringResource(R.string.offline_status_not_installed_short) to TextMuted
         OfflineModelStatus.DOWNLOADING -> stringResource(R.string.offline_status_downloading_short) to CyanPulse
@@ -561,10 +841,10 @@ private fun OfflineComponentSetupRow(
         OfflineModelStatus.INSTALLED -> stringResource(R.string.offline_status_reason_ready)
         OfflineModelStatus.DOWNLOADING -> "${state.progressPercent}% (${OfflineModelConfig.formatBytes(state.downloadedBytes)} / ${OfflineModelConfig.formatBytes(state.totalBytes)})"
         OfflineModelStatus.FAILED -> state.errorMessage?.takeIf { it.isNotBlank() } ?: stringResource(R.string.offline_status_failed_short)
-        OfflineModelStatus.NOT_INSTALLED -> if (hasDownloadLink) {
-            stringResource(R.string.offline_status_reason_missing_downloadable)
+        OfflineModelStatus.NOT_INSTALLED -> if (!canDownload) {
+            stringResource(R.string.hf_download_locked_hint)
         } else {
-            stringResource(R.string.offline_status_reason_missing_no_link)
+            stringResource(R.string.offline_status_reason_missing_downloadable)
         }
     }
 
@@ -577,7 +857,7 @@ private fun OfflineComponentSetupRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("offline_setup_row_${spec.type.id}")
+            .testTag("offline_setup_row_llm")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -616,32 +896,31 @@ private fun OfflineComponentSetupRow(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .padding(horizontal = 10.dp, vertical = 5.dp)
-                            .testTag("offline_setup_status_${spec.type.id}")
+                            .testTag("offline_setup_status_llm")
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.Top) {
-                if (state.status == OfflineModelStatus.FAILED) {
-                    Icon(
-                        imageVector = Icons.Filled.Warning,
-                        contentDescription = statusLabel,
-                        tint = RoseAlert,
-                        modifier = Modifier.size(16.dp).padding(top = 1.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
+            if (!runtimeLinked) {
                 Text(
-                    text = reasonText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when (state.status) {
-                        OfflineModelStatus.INSTALLED -> EmeraldOk
-                        OfflineModelStatus.FAILED -> RoseAlert
-                        OfflineModelStatus.DOWNLOADING -> CyanPulse
-                        OfflineModelStatus.NOT_INSTALLED -> TextSecondary
-                    }
+                    text = stringResource(R.string.offline_runtime_not_included),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberWarn,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("offline_runtime_notice")
                 )
             }
+
+            Text(
+                text = reasonText,
+                style = MaterialTheme.typography.bodySmall,
+                color = when (state.status) {
+                    OfflineModelStatus.INSTALLED -> EmeraldOk
+                    OfflineModelStatus.FAILED -> RoseAlert
+                    OfflineModelStatus.DOWNLOADING -> CyanPulse
+                    OfflineModelStatus.NOT_INSTALLED -> if (canDownload) TextSecondary else AmberWarn
+                }
+            )
 
             if (state.status == OfflineModelStatus.DOWNLOADING) {
                 LinearProgressIndicator(
@@ -652,7 +931,6 @@ private fun OfflineComponentSetupRow(
                 )
             }
 
-            // Honest source box
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = BgObsidian.copy(alpha = 0.65f),
@@ -664,57 +942,33 @@ private fun OfflineComponentSetupRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "${stringResource(R.string.offline_source_label)}: ${spec.officialPageName.ifBlank { spec.fileName }}",
+                        text = "${stringResource(R.string.offline_source_label)}: ${spec.officialPageName}",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary,
                         fontWeight = FontWeight.Medium
                     )
-                    if (spec.officialPageUrl.isNotBlank()) {
-                        Text(
-                            text = spec.officialPageUrl,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                textDecoration = TextDecoration.Underline,
-                                fontSize = 11.sp
-                            ),
-                            color = CyanPulse,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable { onOpenOfficialLink(spec.officialPageUrl) }
-                                .padding(vertical = 4.dp)
-                                .testTag("offline_setup_link_${spec.type.id}")
-                        )
-                        Text(
-                            text = stringResource(R.string.offline_tap_to_open_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                    }
-                    if (!hasDownloadLink) {
-                        Text(
-                            text = stringResource(R.string.offline_no_verified_link),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberWarn,
-                            fontWeight = FontWeight.Medium
-                        )
-                    } else {
-                        Text(
-                            text = sourceNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    if (licenseNote.isNotBlank()) {
-                        Text(
-                            text = "${stringResource(R.string.offline_license_label)}: $licenseNote",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
+                    Text(
+                        text = spec.officialPageUrl,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            textDecoration = TextDecoration.Underline,
+                            fontSize = 11.sp
+                        ),
+                        color = CyanPulse,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onOpenOfficialLink(spec.officialPageUrl) }
+                            .padding(vertical = 4.dp)
+                            .testTag("offline_setup_link_llm")
+                    )
+                    Text(
+                        text = "${stringResource(R.string.offline_license_label)}: $licenseNote",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
                 }
             }
 
-            // Actions row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -725,17 +979,24 @@ private fun OfflineComponentSetupRow(
                         onClick = onCancel,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("offline_setup_cancel_${spec.type.id}")
+                            .testTag("offline_setup_cancel_llm")
                     ) {
                         Text(stringResource(R.string.offline_model_cancel))
                     }
                 } else {
-                    if (hasDownloadLink && state.status != OfflineModelStatus.INSTALLED) {
+                    if (state.status != OfflineModelStatus.INSTALLED) {
                         Button(
                             onClick = onDownload,
+                            enabled = canDownload,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = BgObsidian,
+                                disabledContainerColor = BgObsidian,
+                                disabledContentColor = TextMuted
+                            ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .testTag("offline_setup_download_${spec.type.id}")
+                                .testTag("offline_setup_download_llm")
                         ) {
                             Text(stringResource(R.string.offline_model_download))
                         }
@@ -745,7 +1006,7 @@ private fun OfflineComponentSetupRow(
                         onClick = onImportFile,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("offline_setup_import_${spec.type.id}")
+                            .testTag("offline_setup_import_llm")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
@@ -759,23 +1020,12 @@ private fun OfflineComponentSetupRow(
 
                 Spacer(Modifier.weight(1f))
 
-                if (spec.requiresUserSource && state.status != OfflineModelStatus.DOWNLOADING) {
-                    TextButton(
-                        onClick = onEditCustomSource,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("offline_setup_set_url_${spec.type.id}")
-                    ) {
-                        Text(stringResource(R.string.offline_model_set_url))
-                    }
-                }
-
                 if (state.status == OfflineModelStatus.INSTALLED || state.status == OfflineModelStatus.FAILED) {
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("offline_setup_delete_${spec.type.id}")
+                            .testTag("offline_setup_delete_llm")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Delete,

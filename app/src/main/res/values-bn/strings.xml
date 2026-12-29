@@ -1001,6 +1001,23 @@
     <string name="offline_setup_blocking_fmt">এখনো অফলাইন শুরু করা যাবে না। নেই: %1$s। আগে তিনটি উপাদানই ইনস্টল বা ইম্পোর্ট করুন।</string>
     <string name="offline_setup_all_ready">তিনটি উপাদানই প্রস্তুত। এখন অফলাইন মোড শুরু করতে পারবেন।</string>
     <string name="offline_setup_refresh">স্ট্যাটাস রিফ্রেশ করুন</string>
+    <!-- v2.50 Hugging Face OAuth + Phone Built-in Speech/Voice -->
+    <string name="hf_signin_button">Hugging Face-এ সাইন-ইন করুন</string>
+    <string name="hf_dev_setup_needed">ডেভেলপার সেটআপ প্রয়োজন: Hugging Face client ID</string>
+    <string name="hf_return_failed">ফিরে আসা যায়নি, আবার চেষ্টা করুন</string>
+    <string name="hf_retry_button">আবার চেষ্টা করুন</string>
+    <string name="hf_check_again_button">আবার যাচাই করুন</string>
+    <string name="hf_status_panel_title">Hugging Face অনুমোদন</string>
+    <string name="hf_license_not_signed_in">সাইন-ইন হয়নি</string>
+    <string name="hf_license_not_accepted">শর্ত এখনো মানা হয়নি (Gemma)</string>
+    <string name="hf_license_accepted">অনুমোদিত, ডাউনলোড প্রস্তুত</string>
+    <string name="hf_download_locked_hint">ডাউনলোডের জন্য Gemma শর্ত মানতে হবে এবং অন্তত ~1.03 GB খালি জায়গা থাকতে হবে।</string>
+    <string name="phone_builtin_label">ফোনের বিল্ট-ইন (পরীক্ষামূলক)</string>
+    <string name="phone_builtin_stt_title">স্পিচ-টু-টেক্সট (STT)</string>
+    <string name="phone_builtin_tts_title">টেক্সট-টু-স্পিচ (TTS)</string>
+    <string name="phone_builtin_bn_pack_missing">নেই: বাংলা (bn-BD) অফলাইন ভাষা প্যাক</string>
+    <string name="phone_builtin_settings_path">সেটিংস → সিস্টেম → ভাষা ও ইনপুট → অন-ডিভাইস স্পিচ রিকগনিশন / টেক্সট-টু-স্পিচ → ভয়েস ডেটা ইনস্টল করুন</string>
+    <string name="offline_runtime_not_included">এই বিল্ডে অফলাইন রানটাইম যুক্ত নেই</string>
 </resources>
 
 

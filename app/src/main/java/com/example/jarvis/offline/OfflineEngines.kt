@@ -277,7 +277,7 @@ class MediaPipeGemmaLlmEngine(private val context: Context) : OfflineLlmEngine {
             Class.forName("com.google.mediapipe.tasks.genai.llminference.LlmInference")
         } catch (t: Throwable) {
             throw IllegalStateException(
-                "MediaPipe LLM runtime not bundled in this APK (add tasks-genai to enable local Gemma inference).",
+                "Offline runtime not included in this build",
                 t
             )
         }

@@ -656,33 +656,56 @@ fun JarvisApp(
                 }
                 composable(JarvisRoutes.OFFLINE_SETUP) {
                     val offlineStates by com.example.jarvis.offline.OfflineModelDownloadBus.states.collectAsStateWithLifecycle()
+                    val hfOAuthState by com.example.jarvis.offline.HuggingFaceOAuthBus.state.collectAsStateWithLifecycle()
+                    val pendingOAuthUri by com.example.jarvis.offline.HuggingFaceOAuthBus.pendingCallbackUri.collectAsStateWithLifecycle()
+                    val phoneEngineState by com.example.jarvis.offline.PhoneBuiltInSpeechChecker.state.collectAsStateWithLifecycle()
                     val isBengali = uiState.language == com.example.model.AppLanguage.BENGALI
                     val freeBytes = remember(offlineStates) { viewModel.currentOfflineFreeBytes() }
                     val wifiConnected = remember(offlineStates) { viewModel.isOfflineWifiConnected() }
+
+                    LaunchedEffect(pendingOAuthUri) {
+                        val uri = com.example.jarvis.offline.HuggingFaceOAuthBus.consumeCallbackUri()
+                        if (uri != null) {
+                            viewModel.handleHuggingFaceCallback(uri)
+                        }
+                    }
+
                     com.example.jarvis.offline.OfflineSetupScreen(
                         isBengali = isBengali,
                         offlineWifiOnly = uiState.offlineWifiOnly,
                         isWifiConnected = wifiConnected,
                         freeStorageBytes = freeBytes,
                         modelStates = offlineStates,
-                        customUrls = mapOf(
-                            com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrUrl,
-                            com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsUrl
-                        ),
-                        customSha256s = mapOf(
-                            com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrSha256,
-                            com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsSha256
-                        ),
+                        hfOAuthState = hfOAuthState,
+                        phoneEngineState = phoneEngineState,
                         blockingBannerMessage = uiState.errorMessage,
                         onRefresh = {
-                            viewModel.refreshOfflineModelsStatus()
+                            viewModel.recordOfflineSetupOpened()
                         },
                         onToggleWifiOnly = viewModel::setOfflineWifiOnly,
-                        onDownloadModel = viewModel::downloadOfflineModel,
+                        onHfSignInClick = viewModel::startHuggingFaceSignIn,
+                        onHfCheckAgainClick = viewModel::checkHuggingFaceLicense,
+                        onDownloadLlm = {
+                            val spec = com.example.jarvis.offline.OfflineModelConfig.specFor(
+                                com.example.jarvis.offline.OfflineComponentType.LLM
+                            )
+                            viewModel.downloadOfflineModel(
+                                com.example.jarvis.offline.OfflineComponentType.LLM,
+                                spec.downloadUrl,
+                                spec.expectedSha256
+                            )
+                        },
                         onCancelDownload = viewModel::cancelOfflineModelDownload,
-                        onDeleteModel = viewModel::deleteOfflineModel,
-                        onImportModel = viewModel::importOfflineModel,
-                        onSaveCustomSource = viewModel::saveCustomOfflineModelSource,
+                        onDeleteLlm = {
+                            viewModel.deleteOfflineModel(com.example.jarvis.offline.OfflineComponentType.LLM)
+                        },
+                        onImportLlm = { uri, sha ->
+                            viewModel.importOfflineModel(
+                                com.example.jarvis.offline.OfflineComponentType.LLM,
+                                uri,
+                                sha
+                            )
+                        },
                         onStartOffline = {
                             if (viewModel.startOfflineIfReady()) {
                                 navController.popBackStack(JarvisRoutes.TALK, inclusive = false)

@@ -7253,6 +7253,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun recordOfflineSetupOpened() {
         val ctx = getApplication<android.app.Application>()
         com.example.jarvis.offline.OfflineModelDownloadBus.refreshFromDisk(ctx)
+        com.example.jarvis.offline.PhoneBuiltInSpeechChecker.checkAll(ctx)
         val states = com.example.jarvis.offline.OfflineModelDownloadBus.states.value
         val freeBytes = currentOfflineFreeBytes()
         val wifi = isOfflineWifiConnected()
@@ -7271,8 +7272,29 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             category = com.example.diagnostics.TerminalCategory.LLM,
             stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_CHECKLIST,
             component = "JarvisViewModel",
-            message = "ready=${checklist.readyCount}/${checklist.totalCount} storageOk=${checklist.hasEnoughStorage} wifi=$wifi missing=${checklist.missingComponents.joinToString(",") { it.logName }}"
+            message = "ready=${checklist.readyCount}/${checklist.totalCount} storageOk=${checklist.hasEnoughStorage} wifi=$wifi"
         )
+        viewModelScope.launch(Dispatchers.IO) {
+            if (com.example.jarvis.offline.HuggingFaceTokenStore(ctx).hasToken()) {
+                com.example.jarvis.offline.HuggingFaceOAuthManager.checkGemmaLicenseStatus(ctx)
+            }
+        }
+    }
+
+    fun startHuggingFaceSignIn() {
+        com.example.jarvis.offline.HuggingFaceOAuthManager.startSignIn(getApplication())
+    }
+
+    fun handleHuggingFaceCallback(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.jarvis.offline.HuggingFaceOAuthManager.handleCallbackUri(getApplication(), uri)
+        }
+    }
+
+    fun checkHuggingFaceLicense() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.jarvis.offline.HuggingFaceOAuthManager.checkGemmaLicenseStatus(getApplication())
+        }
     }
 
     fun currentOfflineFreeBytes(): Long {
@@ -7296,10 +7318,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun startOfflineIfReady(): Boolean {
         val ctx = getApplication<android.app.Application>()
         val store = com.example.jarvis.offline.OfflineModelFileStore(ctx)
-        val missing = store.findFirstMissingComponent()
-        if (missing != null) {
-            val msg = AppStrings.get(uiState.value.language, missing.messageResId)
-            handleOfflineKillSwitch(msg, missing.missingType)
+        val isGemmaReady = store.isInstalled(com.example.jarvis.offline.OfflineComponentType.LLM)
+        val engineState = com.example.jarvis.offline.PhoneBuiltInSpeechChecker.state.value
+        val blocking = com.example.jarvis.offline.PhoneBuiltInSpeechChecker.firstBlockingItem(
+            isGemmaModelReady = isGemmaReady,
+            sttAvailable = engineState.sttAvailable,
+            ttsAvailable = engineState.ttsAvailable
+        )
+        if (blocking != null) {
+            val msg = AppStrings.get(uiState.value.language, R.string.offline_setup_blocking_fmt, blocking)
+            com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_START_BLOCKED,
+                component = "JarvisViewModel.startOfflineIfReady",
+                message = "missing=$blocking (mode remains offline)"
+            )
+            runtimeState.update { it.copy(errorMessage = msg, statusBanner = msg) }
+            return false
+        }
+        if (!com.example.jarvis.offline.PhoneBuiltInSpeechChecker.isMediaPipeLlmRuntimeLinked()) {
+            val msg = AppStrings.get(uiState.value.language, R.string.offline_runtime_not_included)
+            com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = "FAIL",
+                component = "JarvisViewModel.startOfflineIfReady",
+                message = msg
+            )
+            runtimeState.update { it.copy(errorMessage = msg, statusBanner = msg) }
             return false
         }
         viewModelScope.launch {

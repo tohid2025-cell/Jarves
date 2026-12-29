@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v249VersionManifestMatchesBuildConfig() {
-        assertEquals(60, BuildConfig.VERSION_CODE)
-        assertEquals("2.49", BuildConfig.VERSION_NAME)
+    fun v250VersionManifestMatchesBuildConfig() {
+        assertEquals(61, BuildConfig.VERSION_CODE)
+        assertEquals("2.50", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(60, parsed!!.versionCode)
-        assertEquals("2.49", parsed.versionName)
+        assertEquals(61, parsed!!.versionCode)
+        assertEquals("2.50", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.49"))
-        assertTrue(parsed.changelogBn.contains("v2.49"))
+        assertTrue(parsed.changelogEn.contains("v2.50"))
+        assertTrue(parsed.changelogBn.contains("v2.50"))
     }
 
     @Test
@@ -3259,6 +3259,52 @@ class ExampleUnitTest {
         assertTrue(cfg.specFor(llm).officialPageUrl.startsWith("https://"))
         assertTrue(cfg.specFor(tts).officialPageUrl.startsWith("https://"))
         assertTrue(cfg.specFor(llm).licenseNoteEn.contains("Gemma Terms of Use"))
+    }
+
+    @Test
+    fun v250HfOAuthPkceLicenseAndStartRuleUnitTests() {
+        val oauthCfg = com.example.jarvis.offline.HuggingFaceOAuthConfig
+        val oauthMgr = com.example.jarvis.offline.HuggingFaceOAuthManager
+
+        // 1. Default HF_OAUTH_CLIENT_ID is empty -> disabled
+        assertFalse(oauthCfg.isConfigured(""))
+        assertFalse(oauthCfg.isConfigured("   "))
+        assertTrue(oauthCfg.isConfigured("hf_demo_client_id"))
+        assertEquals("", oauthCfg.HF_OAUTH_CLIENT_ID)
+
+        // 2. PKCE URL targets Hugging Face authorize endpoint directly with S256 & required scope
+        val pkce = oauthMgr.generatePkcePair()
+        assertEquals(pkce.codeChallenge, oauthMgr.computeCodeChallenge(pkce.codeVerifier))
+        val url = oauthMgr.buildAuthorizationUrl(
+            clientId = "test_client_123",
+            codeChallenge = pkce.codeChallenge,
+            state = pkce.state
+        )
+        assertTrue(url.startsWith("https://huggingface.co/oauth/authorize?"))
+        assertTrue(url.contains("client_id=test_client_123"))
+        assertTrue(url.contains("redirect_uri=jarvis%3A%2F%2Foauth%2Fcallback"))
+        assertTrue(url.contains("code_challenge_method=S256"))
+        assertTrue(url.contains("read-repos"))
+        assertTrue(url.contains("openid"))
+        assertTrue(url.contains("profile"))
+
+        // 3. 401 and 403 map to NOT_ACCEPTED; 200/206 map to ACCEPTED; no token maps to NOT_SIGNED_IN
+        assertEquals(com.example.jarvis.offline.HfLicenseState.NOT_SIGNED_IN, oauthMgr.mapHttpStatusToLicenseState(200, hasToken = false))
+        assertEquals(com.example.jarvis.offline.HfLicenseState.ACCEPTED, oauthMgr.mapHttpStatusToLicenseState(200, hasToken = true))
+        assertEquals(com.example.jarvis.offline.HfLicenseState.ACCEPTED, oauthMgr.mapHttpStatusToLicenseState(206, hasToken = true))
+        assertEquals(com.example.jarvis.offline.HfLicenseState.NOT_ACCEPTED, oauthMgr.mapHttpStatusToLicenseState(401, hasToken = true))
+        assertEquals(com.example.jarvis.offline.HfLicenseState.NOT_ACCEPTED, oauthMgr.mapHttpStatusToLicenseState(403, hasToken = true))
+
+        // 4. v2.50 Start rule: Gemma Ready + both phone built-in engines required
+        val checker = com.example.jarvis.offline.PhoneBuiltInSpeechChecker
+        assertFalse(checker.canStartOfflineV250(isGemmaModelReady = false, sttAvailable = true, ttsAvailable = true))
+        assertFalse(checker.canStartOfflineV250(isGemmaModelReady = true, sttAvailable = false, ttsAvailable = true))
+        assertFalse(checker.canStartOfflineV250(isGemmaModelReady = true, sttAvailable = true, ttsAvailable = false))
+        assertTrue(checker.canStartOfflineV250(isGemmaModelReady = true, sttAvailable = true, ttsAvailable = true))
+        assertEquals("LLM(Gemma)", checker.firstBlockingItem(false, true, true))
+        assertEquals("STT(PhoneBuiltIn)", checker.firstBlockingItem(true, false, true))
+        assertEquals("TTS(PhoneBuiltIn)", checker.firstBlockingItem(true, true, false))
+        assertNull(checker.firstBlockingItem(true, true, true))
     }
 }
 
