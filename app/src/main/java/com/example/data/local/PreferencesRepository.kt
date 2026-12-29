@@ -80,7 +80,13 @@ data class JarvisPreferencesSnapshot(
     val musicPauseSeconds: Int = com.example.music.MusicUrlPolicy.DEFAULT_PAUSE_SECONDS,
     val musicMuteMicDuringAds: Boolean = false,
     val appIconChoice: com.example.model.AppIconChoice = com.example.model.AppIconChoice.CLASSIC,
-    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
+    val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP,
+    val offlineModeEnabled: Boolean = false,
+    val offlineWifiOnly: Boolean = true,
+    val offlineAsrUrl: String = "",
+    val offlineAsrSha256: String = "",
+    val offlineTtsUrl: String = "",
+    val offlineTtsSha256: String = ""
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -152,6 +158,12 @@ class PreferencesRepository(private val context: Context) {
     private val musicMuteMicDuringAdsKey = booleanPreferencesKey("music_mute_mic_during_ads")
     private val appIconChoiceKey = stringPreferencesKey("app_icon_choice")
     private val mayaBubbleSizeDpKey = floatPreferencesKey("maya_bubble_size_dp")
+    private val offlineModeEnabledKey = booleanPreferencesKey("offline_mode_enabled")
+    private val offlineWifiOnlyKey = booleanPreferencesKey("offline_wifi_only")
+    private val offlineAsrUrlKey = stringPreferencesKey("offline_asr_url")
+    private val offlineAsrSha256Key = stringPreferencesKey("offline_asr_sha256")
+    private val offlineTtsUrlKey = stringPreferencesKey("offline_tts_url")
+    private val offlineTtsSha256Key = stringPreferencesKey("offline_tts_sha256")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -288,7 +300,13 @@ class PreferencesRepository(private val context: Context) {
                 appIconChoice = com.example.model.AppIconChoice.fromId(prefs[appIconChoiceKey]),
                 mayaBubbleSizeDp = com.example.model.MayaBubbleDefaults.sanitizeSizeDp(
                     prefs[mayaBubbleSizeDpKey] ?: com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP
-                )
+                ),
+                offlineModeEnabled = prefs[offlineModeEnabledKey] ?: false,
+                offlineWifiOnly = prefs[offlineWifiOnlyKey] ?: true,
+                offlineAsrUrl = prefs[offlineAsrUrlKey].orEmpty(),
+                offlineAsrSha256 = prefs[offlineAsrSha256Key].orEmpty(),
+                offlineTtsUrl = prefs[offlineTtsUrlKey].orEmpty(),
+                offlineTtsSha256 = prefs[offlineTtsSha256Key].orEmpty()
             )
         }
 
@@ -606,6 +624,28 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setMayaBubbleSizeDp(sizeDp: Float) {
         context.jarvisPrefsDataStore.edit {
             it[mayaBubbleSizeDpKey] = com.example.model.MayaBubbleDefaults.sanitizeSizeDp(sizeDp)
+        }
+    }
+
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[offlineModeEnabledKey] = enabled }
+    }
+
+    suspend fun setOfflineWifiOnly(wifiOnly: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[offlineWifiOnlyKey] = wifiOnly }
+    }
+
+    suspend fun setOfflineAsrSource(url: String, sha256: String) {
+        context.jarvisPrefsDataStore.edit {
+            it[offlineAsrUrlKey] = url.trim()
+            it[offlineAsrSha256Key] = sha256.trim()
+        }
+    }
+
+    suspend fun setOfflineTtsSource(url: String, sha256: String) {
+        context.jarvisPrefsDataStore.edit {
+            it[offlineTtsUrlKey] = url.trim()
+            it[offlineTtsSha256Key] = sha256.trim()
         }
     }
 }

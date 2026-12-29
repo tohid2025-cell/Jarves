@@ -556,6 +556,14 @@ fun JarvisApp(
                         onSelectAppIcon = viewModel::setAppIconChoice,
                         onUpdateMayaBubbleSize = viewModel::setMayaBubbleSizeDp,
                         onOpenMemoryHub = { navigateTo(JarvisRoutes.MEMORY) },
+                        onToggleOfflineMode = viewModel::setOfflineModeEnabled,
+                        onToggleOfflineWifiOnly = viewModel::setOfflineWifiOnly,
+                        onDownloadOfflineModel = viewModel::downloadOfflineModel,
+                        onCancelOfflineModelDownload = viewModel::cancelOfflineModelDownload,
+                        onDeleteOfflineModel = viewModel::deleteOfflineModel,
+                        onImportOfflineModel = viewModel::importOfflineModel,
+                        onSaveCustomOfflineModelSource = viewModel::saveCustomOfflineModelSource,
+                        onRefreshOfflineModels = viewModel::refreshOfflineModelsStatus,
                         onBack = { navController.popBackStack() },
                         scrollToSpeakerTrigger = scrollToSpeakerTrigger
                     )

@@ -942,6 +942,32 @@
     <string name="music_mini_player_pause">বিরতি</string>
     <string name="music_mini_player_stop">গান বন্ধ করুন</string>
     <string name="music_mini_player_collapse_hint">মিনি প্লেয়ার ছোট করতে ট্যাপ করুন</string>
+    <!-- v2.47 Isolated Offline Voice Mode & Model Manager -->
+    <string name="voice_mode_online">অনলাইন</string>
+    <string name="voice_mode_offline">অফলাইন</string>
+    <string name="offline_mode_label">অফলাইন মোড</string>
+    <string name="offline_mode_desc">ইন্টারনেট ছাড়াই ফোনের ভেতর কথা, ভাষা ও ভয়েস চালাবে</string>
+    <string name="offline_could_not_start">অফলাইন চালু হয়নি</string>
+    <string name="offline_missing_stt">অফলাইন স্পিচ-টু-টেক্সট মডেল নেই</string>
+    <string name="offline_missing_llm">অফলাইন ভাষা মডেল নেই</string>
+    <string name="offline_missing_tts">অফলাইন ভয়েস মডেল নেই</string>
+    <string name="offline_models_section_title">অফলাইন মডেল</string>
+    <string name="offline_models_wifi_only_label">শুধু ওয়াই-ফাই দিয়ে ডাউনলোড</string>
+    <string name="offline_model_status_not_installed">ইনস্টল নেই</string>
+    <string name="offline_model_status_downloading">ডাউনলোড হচ্ছে</string>
+    <string name="offline_model_status_installed">ইনস্টল হয়েছে</string>
+    <string name="offline_model_status_failed">ব্যর্থ</string>
+    <string name="offline_model_download">ডাউনলোড</string>
+    <string name="offline_model_cancel">বাতিল</string>
+    <string name="offline_model_delete">মুছুন</string>
+    <string name="offline_model_import">ইম্পোর্ট</string>
+    <string name="offline_model_set_url">লিংক দিন</string>
+    <string name="offline_model_save">সংরক্ষণ</string>
+    <string name="offline_model_url_required">অনুমোদিত HTTPS লিংক দিন অথবা লোকাল ফাইল ইম্পোর্ট করুন।</string>
+    <string name="offline_model_wifi_required">ওয়াই-ফাইয়ে সংযুক্ত হন অথবা শুধু ওয়াই-ফাই অপশন বন্ধ করুন।</string>
+    <string name="offline_model_sha_mismatch">SHA-256 মেলেনি। ডাউনলোড করা ফাইল মুছে ফেলা হয়েছে।</string>
+    <string name="offline_storage_insufficient_fmt">পর্যাপ্ত জায়গা নেই। %1$s খালি জায়গা প্রয়োজন (আছে: %2$s)।</string>
+    <string name="offline_download_channel_name">অফলাইন মডেল ডাউনলোড</string>
 </resources>
 
 

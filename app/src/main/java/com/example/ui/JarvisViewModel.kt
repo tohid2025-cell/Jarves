@@ -243,7 +243,13 @@ data class JarvisUiState(
     val mayaBubbleSizeDp: Float = com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP,
     val liveTranscriptMessages: List<com.example.voice.LiveTranscriptMessage> = emptyList(),
     val liveTranscriptMissing: Boolean = false,
-    val liveTranscriptOpen: Boolean = true
+    val liveTranscriptOpen: Boolean = true,
+    val offlineModeEnabled: Boolean = false,
+    val offlineWifiOnly: Boolean = true,
+    val offlineAsrUrl: String = "",
+    val offlineAsrSha256: String = "",
+    val offlineTtsUrl: String = "",
+    val offlineTtsSha256: String = ""
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -562,6 +568,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             floatingOrbSizeDp = prefs.floatingOrbSizeDp,
             appIconChoice = prefs.appIconChoice,
             mayaBubbleSizeDp = prefs.mayaBubbleSizeDp,
+            offlineModeEnabled = prefs.offlineModeEnabled,
+            offlineWifiOnly = prefs.offlineWifiOnly,
+            offlineAsrUrl = prefs.offlineAsrUrl,
+            offlineAsrSha256 = prefs.offlineAsrSha256,
+            offlineTtsUrl = prefs.offlineTtsUrl,
+            offlineTtsSha256 = prefs.offlineTtsSha256,
             floatingOrbXFraction = prefs.floatingOrbXFraction,
             floatingOrbYOffsetDp = prefs.floatingOrbYOffsetDp,
             lastEnrolledVersionCode = prefs.lastEnrolledVersionCode,
@@ -1361,6 +1373,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     @Volatile
     private var lastLiveMusicToolHandledAtMs: Long = 0L
+
+    private val offlineVoiceController by lazy {
+        com.example.jarvis.offline.OfflineVoiceController(getApplication())
+    }
 
     private val liveVoiceController: LiveVoiceController = LiveVoiceController(
         context = application,
@@ -2260,8 +2276,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         liveTranscriptMissing = false
                     )
                 }
-                liveVoiceController.stopSession(notifyEnded = true)
-                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f) }
+                if (offlineVoiceController.isRunning()) {
+                    offlineVoiceController.stop()
+                } else {
+                    liveVoiceController.stopSession(notifyEnded = true)
+                }
+                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f, isLiveSpeaking = false) }
                 return
             }
             VoiceSessionState.SPEAKING -> {
@@ -2312,7 +2332,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         // v2.36: Enrollment sentences are optional; never block starting conversation.
 
         // Allow offline VoiceController fallback when offline; check active key when online
-        if (online && !state.hasActiveKey) {
+        if (!state.offlineModeEnabled && online && !state.hasActiveKey) {
             runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
             return
         }
@@ -2399,6 +2419,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startVoiceCapture() {
         val state = uiState.value
+        if (state.offlineModeEnabled) {
+            startOfflineVoiceCapture(state)
+            return
+        }
         val strings = AppStrings.forLanguage(state.language)
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
         refreshConnectivitySnapshot()
@@ -6881,10 +6905,304 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         bargeInListener.release()
         elevenLabsTtsClient.stop()
         wakeWordController.release()
+        offlineVoiceController.stop()
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()
         speakerVerifier.release()
+    }
+
+    private fun startOfflineVoiceCapture(state: JarvisUiState) {
+        wakeWordController.stopStandbyAndWait()
+        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+        flushAndResetAudio()
+
+        val sysPrompt = repository.buildSystemPrompt(
+            language = state.language,
+            notes = state.memoryNotes,
+            recentCrossProviderContext = state.chatMessages.takeLast(8),
+            personalItems = state.personalMemoryItems,
+            persona = state.activePersona,
+            mayaMood = state.mayaConfig.moodPreset,
+            mayaMoods = state.mayaConfig.effectiveMoods,
+            mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+            mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
+            mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+            mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+            recurringRequests = state.recurringRequests,
+            sharedMemoryEnabled = state.sharedMemoryEnabled,
+            capabilitiesBlock = currentCapabilitiesPromptBlock()
+        )
+
+        offlineVoiceController.start(
+            languageCode = state.language.code,
+            systemPrompt = sysPrompt,
+            onSessionStarted = {
+                lastStopWasUserEnd = false
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LIVE_ACTIVE,
+                        isWakeWordStandby = false,
+                        isLiveSpeaking = false,
+                        errorMessage = null,
+                        liveTranscriptMissing = false,
+                        liveTranscriptOpen = true,
+                        statusBanner = AppStrings.get(state.language, R.string.voice_mode_offline)
+                    )
+                }
+            },
+            onUserTranscript = { userText ->
+                val now = System.currentTimeMillis()
+                runtimeState.update { cur ->
+                    cur.copy(
+                        liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.finalizeTurn(
+                            current = cur.liveTranscriptMessages,
+                            isUser = true,
+                            text = userText,
+                            nowMs = now,
+                            nextId = { ++liveTranscriptSeq }
+                        )
+                    )
+                }
+            },
+            onAssistantReply = { reply ->
+                val clean = com.example.voice.LiveThoughtFilter.filterResponseText(reply).cleanedText
+                if (clean.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    runtimeState.update { cur ->
+                        cur.copy(
+                            liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.finalizeTurn(
+                                current = cur.liveTranscriptMessages,
+                                isUser = false,
+                                text = clean,
+                                nowMs = now,
+                                nextId = { ++liveTranscriptSeq }
+                            )
+                        )
+                    }
+                }
+            },
+            onSpeakingChanged = { speaking ->
+                runtimeState.update { it.copy(isLiveSpeaking = speaking) }
+            },
+            onAmplitudeChanged = { amp ->
+                runtimeState.update { it.copy(audioAmplitude = amp) }
+            },
+            onMusicCommand = { cmd ->
+                executeOfflineMusicCommand(cmd)
+            },
+            onKillSwitchFallbackToOnline = { reasonMessage, missingComponent ->
+                handleOfflineKillSwitch(reasonMessage, missingComponent)
+            },
+            onSessionEnded = {
+                runtimeState.update {
+                    if (it.voiceState == VoiceSessionState.LIVE_ACTIVE || it.voiceState == VoiceSessionState.LIVE_CONNECTING) {
+                        it.copy(voiceState = VoiceSessionState.IDLE, isLiveSpeaking = false, audioAmplitude = 0f)
+                    } else {
+                        it.copy(isLiveSpeaking = false, audioAmplitude = 0f)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun executeOfflineMusicCommand(cmd: com.example.music.MusicVoiceCommand): String? {
+        val lang = uiState.value.language
+        val localTracks = runtimeState.value.localMusicTracks.ifEmpty {
+            com.example.music.MediaPlaybackBus.state.value.playlist
+        }
+        return when (cmd) {
+            is com.example.music.MusicVoiceCommand.PlaySong -> {
+                val rejection = com.example.music.LocalMusicToolRegistry.classifyTitleRejection(cmd.query)
+                if (rejection != null) {
+                    com.example.music.LocalMusicToolRegistry.logMusicIntent("play", null, "offline", cmd.query, "OfflineVoice")
+                    AppStrings.get(lang, R.string.music_voice_which_song)
+                } else {
+                    val track = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(cmd.query, localTracks)
+                    if (track != null) {
+                        if (localTracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+                            com.example.music.MediaPlaybackBus.setPlaylist(localTracks)
+                        }
+                        playLocalMusicTrack(track, logTap = false)
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent("play", track.title, "offline", cmd.query, "OfflineVoice")
+                        AppStrings.get(lang, R.string.music_voice_playing_fmt, track.title)
+                    } else {
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent("play", null, "offline", cmd.query, "OfflineVoice")
+                        AppStrings.get(lang, R.string.music_voice_song_not_found)
+                    }
+                }
+            }
+            com.example.music.MusicVoiceCommand.Pause -> {
+                handleMusicVoiceCommand(cmd, speakReply = false, fromLiveVoice = false)
+                AppStrings.get(lang, R.string.music_voice_paused)
+            }
+            com.example.music.MusicVoiceCommand.Resume -> {
+                handleMusicVoiceCommand(cmd, speakReply = false, fromLiveVoice = false)
+                AppStrings.get(lang, R.string.music_voice_resumed)
+            }
+            com.example.music.MusicVoiceCommand.Stop -> {
+                handleMusicVoiceCommand(cmd, speakReply = false, fromLiveVoice = false)
+                AppStrings.get(lang, R.string.music_voice_stopped)
+            }
+            com.example.music.MusicVoiceCommand.Next,
+            com.example.music.MusicVoiceCommand.Previous -> {
+                handleMusicVoiceCommand(cmd, speakReply = false, fromLiveVoice = false)
+                runtimeState.value.activeTrackTitle?.let {
+                    AppStrings.get(lang, R.string.music_voice_playing_fmt, it)
+                } ?: AppStrings.get(lang, R.string.music_voice_nothing_playing)
+            }
+            is com.example.music.MusicVoiceCommand.BlockedWebAction -> {
+                AppStrings.get(lang, R.string.music_web_action_blocked_msg)
+            }
+        }
+    }
+
+    private fun handleOfflineKillSwitch(
+        reasonMessage: String,
+        missingComponent: com.example.jarvis.offline.OfflineComponentType?
+    ) {
+        val lang = uiState.value.language
+        val fallbackTitle = AppStrings.get(lang, R.string.offline_could_not_start)
+        val banner = if (missingComponent != null) {
+            "$fallbackTitle: $reasonMessage"
+        } else if (reasonMessage.isNotBlank()) {
+            "$fallbackTitle ($reasonMessage)"
+        } else {
+            fallbackTitle
+        }
+        viewModelScope.launch {
+            prefsRepo.setOfflineModeEnabled(false)
+        }
+        com.example.diagnostics.JarvisTerminalLog.recordFailure(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = "FAIL",
+            component = "JarvisViewModel.offlineKillSwitch",
+            message = "Fallback to online: ${missingComponent?.logName ?: reasonMessage}"
+        )
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.IDLE,
+                isLiveSpeaking = false,
+                audioAmplitude = 0f,
+                statusBanner = banner,
+                errorMessage = banner
+            )
+        }
+    }
+
+    fun setOfflineModeEnabled(enabled: Boolean) {
+        val current = uiState.value
+        val activeState = current.voiceState
+        val isSessionActive = activeState == VoiceSessionState.LIVE_ACTIVE ||
+            activeState == VoiceSessionState.LIVE_CONNECTING ||
+            activeState == VoiceSessionState.LISTENING ||
+            activeState == VoiceSessionState.SPEAKING ||
+            offlineVoiceController.isRunning()
+        val switchPlan = com.example.jarvis.offline.OfflineModelConfig.planModeSwitch(
+            wasOffline = current.offlineModeEnabled,
+            nextOffline = enabled,
+            isSessionActive = isSessionActive
+        ) ?: return
+
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_MODE_SWITCH,
+            component = "JarvisViewModel",
+            message = "from=${switchPlan.fromMode} to=${switchPlan.toMode} active=$isSessionActive"
+        )
+
+        if (switchPlan.shouldRestartSession) {
+            lastStopWasUserEnd = true
+            offlineVoiceController.stop()
+            liveVoiceController.stopSession(notifyEnded = false)
+            voiceController.stopListening()
+            voiceController.stopSpeaking()
+            flushAndResetAudio()
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.IDLE,
+                    isLiveSpeaking = false,
+                    audioAmplitude = 0f
+                )
+            }
+        }
+
+        val hasMicPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            getApplication(),
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        viewModelScope.launch {
+            prefsRepo.setOfflineModeEnabled(enabled)
+            if (switchPlan.shouldRestartSession && hasMicPerm) {
+                delay(180L)
+                startVoiceCapture()
+            }
+        }
+    }
+
+    fun setOfflineWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setOfflineWifiOnly(wifiOnly)
+        }
+    }
+
+    fun refreshOfflineModelsStatus() {
+        com.example.jarvis.offline.OfflineModelDownloadBus.refreshFromDisk(getApplication())
+    }
+
+    fun downloadOfflineModel(
+        type: com.example.jarvis.offline.OfflineComponentType,
+        url: String,
+        sha256: String
+    ) {
+        com.example.jarvis.offline.OfflineModelDownloadService.startDownload(
+            context = getApplication(),
+            type = type,
+            customUrl = url,
+            customSha256 = sha256,
+            wifiOnly = uiState.value.offlineWifiOnly
+        )
+    }
+
+    fun cancelOfflineModelDownload() {
+        com.example.jarvis.offline.OfflineModelDownloadService.cancelDownload(getApplication())
+    }
+
+    fun deleteOfflineModel(type: com.example.jarvis.offline.OfflineComponentType) {
+        val store = com.example.jarvis.offline.OfflineModelFileStore(getApplication())
+        store.deleteModel(type)
+        com.example.jarvis.offline.OfflineModelDownloadBus.markDeleted(getApplication(), type)
+    }
+
+    fun importOfflineModel(
+        type: com.example.jarvis.offline.OfflineComponentType,
+        uri: Uri,
+        expectedSha256: String
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val store = com.example.jarvis.offline.OfflineModelFileStore(getApplication())
+            val res = store.importFromUri(type, uri, expectedSha256)
+            if (res.isSuccess) {
+                com.example.jarvis.offline.OfflineModelDownloadBus.markInstalled(getApplication(), type)
+            } else {
+                val err = res.exceptionOrNull()?.message.orEmpty()
+                com.example.jarvis.offline.OfflineModelDownloadBus.markFailed(type, err)
+            }
+        }
+    }
+
+    fun saveCustomOfflineModelSource(
+        type: com.example.jarvis.offline.OfflineComponentType,
+        url: String,
+        sha256: String
+    ) {
+        viewModelScope.launch {
+            when (type) {
+                com.example.jarvis.offline.OfflineComponentType.ASR -> prefsRepo.setOfflineAsrSource(url, sha256)
+                com.example.jarvis.offline.OfflineComponentType.TTS -> prefsRepo.setOfflineTtsSource(url, sha256)
+                com.example.jarvis.offline.OfflineComponentType.LLM -> Unit
+            }
+        }
     }
 
     companion object {

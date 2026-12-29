@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -240,6 +241,14 @@ fun SettingsScreen(
     onSelectAppIcon: (com.example.model.AppIconChoice) -> Unit = {},
     onUpdateMayaBubbleSize: (Float) -> Unit = {},
     onOpenMemoryHub: () -> Unit = {},
+    onToggleOfflineMode: (Boolean) -> Unit = {},
+    onToggleOfflineWifiOnly: (Boolean) -> Unit = {},
+    onDownloadOfflineModel: (com.example.jarvis.offline.OfflineComponentType, String, String) -> Unit = { _, _, _ -> },
+    onCancelOfflineModelDownload: () -> Unit = {},
+    onDeleteOfflineModel: (com.example.jarvis.offline.OfflineComponentType) -> Unit = {},
+    onImportOfflineModel: (com.example.jarvis.offline.OfflineComponentType, Uri, String) -> Unit = { _, _, _ -> },
+    onSaveCustomOfflineModelSource: (com.example.jarvis.offline.OfflineComponentType, String, String) -> Unit = { _, _, _ -> },
+    onRefreshOfflineModels: () -> Unit = {},
     onBack: () -> Unit = {},
     scrollToSpeakerTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -1342,6 +1351,32 @@ fun SettingsScreen(
                             .testTag("toggle_gemini_live")
                     )
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                val offlineModelStates by com.example.jarvis.offline.OfflineModelDownloadBus.states.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { onRefreshOfflineModels() }
+                com.example.jarvis.offline.OfflineModelsSettingsCard(
+                    offlineModeEnabled = uiState.offlineModeEnabled,
+                    offlineWifiOnly = uiState.offlineWifiOnly,
+                    isBengali = uiState.language == AppLanguage.BENGALI,
+                    modelStates = offlineModelStates,
+                    customUrls = mapOf(
+                        com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrUrl,
+                        com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsUrl
+                    ),
+                    customSha256s = mapOf(
+                        com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrSha256,
+                        com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsSha256
+                    ),
+                    onToggleOfflineMode = onToggleOfflineMode,
+                    onToggleWifiOnly = onToggleOfflineWifiOnly,
+                    onDownloadModel = onDownloadOfflineModel,
+                    onCancelDownload = onCancelOfflineModelDownload,
+                    onDeleteModel = onDeleteOfflineModel,
+                    onImportModel = onImportOfflineModel,
+                    onSaveCustomSource = onSaveCustomOfflineModelSource
+                )
 
                 Spacer(Modifier.height(14.dp))
 

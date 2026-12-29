@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v246VersionManifestMatchesBuildConfig() {
-        assertEquals(57, BuildConfig.VERSION_CODE)
-        assertEquals("2.46", BuildConfig.VERSION_NAME)
+    fun v247VersionManifestMatchesBuildConfig() {
+        assertEquals(58, BuildConfig.VERSION_CODE)
+        assertEquals("2.47", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(57, parsed!!.versionCode)
-        assertEquals("2.46", parsed.versionName)
+        assertEquals(58, parsed!!.versionCode)
+        assertEquals("2.47", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.46"))
-        assertTrue(parsed.changelogBn.contains("v2.46"))
+        assertTrue(parsed.changelogEn.contains("v2.47"))
+        assertTrue(parsed.changelogBn.contains("v2.47"))
     }
 
     @Test
@@ -3101,6 +3101,79 @@ class ExampleUnitTest {
             )
         )
         assertEquals("formats: MP3=2, FLAC=1", summary)
+    }
+
+    @Test
+    fun v247OfflineModeConfigStorageAndSwitchUnitTests() {
+        val cfg = com.example.jarvis.offline.OfflineModelConfig
+
+        // 1. Mode switch planning
+        assertNull(cfg.planModeSwitch(wasOffline = false, nextOffline = false, isSessionActive = true))
+        val toOfflineActive = cfg.planModeSwitch(wasOffline = false, nextOffline = true, isSessionActive = true)
+        org.junit.Assert.assertNotNull(toOfflineActive)
+        assertEquals("online", toOfflineActive!!.fromMode)
+        assertEquals("offline", toOfflineActive.toMode)
+        assertTrue(toOfflineActive.shouldRestartSession)
+
+        val toOnlineIdle = cfg.planModeSwitch(wasOffline = true, nextOffline = false, isSessionActive = false)
+        org.junit.Assert.assertNotNull(toOnlineIdle)
+        assertEquals("offline", toOnlineIdle!!.fromMode)
+        assertEquals("online", toOnlineIdle.toMode)
+        assertFalse(toOnlineIdle.shouldRestartSession)
+
+        // 2. Missing component detection
+        val checker = com.example.jarvis.offline.OfflineMissingComponentChecker
+        assertEquals(
+            com.example.jarvis.offline.OfflineComponentType.ASR,
+            checker.check(hasAsr = false, hasLlm = true, hasTts = true)?.missingType
+        )
+        assertEquals(
+            com.example.jarvis.offline.OfflineComponentType.LLM,
+            checker.check(hasAsr = true, hasLlm = false, hasTts = true)?.missingType
+        )
+        assertEquals(
+            R.string.offline_missing_llm,
+            checker.check(hasAsr = true, hasLlm = false, hasTts = true)?.messageResId
+        )
+        assertEquals(
+            com.example.jarvis.offline.OfflineComponentType.TTS,
+            checker.check(hasAsr = true, hasLlm = true, hasTts = false)?.missingType
+        )
+        assertNull(checker.check(hasAsr = true, hasLlm = true, hasTts = true))
+
+        // 3. Free storage check (requires modelSizeBytes + 500 MB)
+        val modelBytes = 581_959_680L
+        val buffer = cfg.REQUIRED_FREE_BUFFER_BYTES
+        assertEquals(500L * 1024L * 1024L, buffer)
+        val tooLittle = cfg.checkFreeStorage(freeBytes = modelBytes + buffer - 1L, modelSizeBytes = modelBytes)
+        assertFalse(tooLittle.ok)
+        assertEquals(modelBytes + buffer, tooLittle.neededBytes)
+        val enough = cfg.checkFreeStorage(freeBytes = modelBytes + buffer, modelSizeBytes = modelBytes)
+        assertTrue(enough.ok)
+
+        // 4. SHA-256 verification helper & honest Sarvam Edge placeholders
+        val sampleBytes = "jarvis-offline-test".toByteArray(Charsets.UTF_8)
+        val expectedHash = cfg.computeSha256(sampleBytes.inputStream())
+        assertTrue(cfg.isValidSha256Format(expectedHash))
+        assertTrue(cfg.verifySha256(expectedHash, expectedHash.uppercase()))
+        assertFalse(cfg.verifySha256(expectedHash, "0".repeat(64)))
+        assertFalse(cfg.verifySha256(expectedHash, ""))
+
+        val llmSpec = cfg.specFor(com.example.jarvis.offline.OfflineComponentType.LLM)
+        assertEquals("gemma3-1b-it-int4.task", llmSpec.fileName)
+        assertTrue(cfg.isValidSha256Format(llmSpec.expectedSha256))
+        val asrSpec = cfg.specFor(com.example.jarvis.offline.OfflineComponentType.ASR)
+        val ttsSpec = cfg.specFor(com.example.jarvis.offline.OfflineComponentType.TTS)
+        assertTrue(asrSpec.requiresUserSource)
+        assertTrue(ttsSpec.requiresUserSource)
+        assertEquals("", asrSpec.downloadUrl)
+        assertEquals("", ttsSpec.downloadUrl)
+
+        // 5. 10% progress bucket throttle
+        assertEquals(10, cfg.progressBucketToLog(lastLoggedBucket = 0, downloadedBytes = 15L, totalBytes = 100L))
+        assertNull(cfg.progressBucketToLog(lastLoggedBucket = 10, downloadedBytes = 19L, totalBytes = 100L))
+        assertEquals(20, cfg.progressBucketToLog(lastLoggedBucket = 10, downloadedBytes = 20L, totalBytes = 100L))
+        assertEquals(100, cfg.progressBucketToLog(lastLoggedBucket = 90, downloadedBytes = 100L, totalBytes = 100L))
     }
 }
 

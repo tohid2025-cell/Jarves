@@ -1379,6 +1379,74 @@ class ExampleRobolectricTest {
             org.junit.Assert.assertNotEquals("BN should differ for $id", enRes.getString(id), bnRes.getString(id))
         }
     }
+
+    @Test
+    fun v247OfflineTerminalStringsAndKillSwitchTest() {
+        val log = com.example.diagnostics.JarvisTerminalLog
+        log.clear()
+        val cfg = com.example.jarvis.offline.OfflineModelConfig
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = cfg.STAGE_MODE_SWITCH, component = "Test", message = "from=online to=offline")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = cfg.STAGE_OFFLINE_SESSION_START, component = "Test", message = "mode=offline")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.STT, stage = cfg.STAGE_OFFLINE_STT_RESULT, component = "Test", message = "chars=12")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = cfg.STAGE_OFFLINE_LLM_RESULT, component = "Test", message = "elapsedMs=420")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.TTS, stage = cfg.STAGE_OFFLINE_TTS_RESULT, component = "Test", message = "elapsedMs=180")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = cfg.STAGE_MODEL_DOWNLOAD_START, component = "Test", message = "model=LLM")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = cfg.STAGE_MODEL_PROGRESS, component = "Test", message = "progress=10%")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = cfg.STAGE_MODEL_VERIFY, component = "Test", message = "model=LLM")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = cfg.STAGE_MODEL_INSTALLED, component = "Test", message = "model=LLM")
+        log.recordFailure(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = cfg.STAGE_MODEL_FAILED, component = "Test", message = "sha mismatch")
+
+        val fullLog = log.buildFullLog()
+        val expectedStages = listOf(
+            "MODE_SWITCH",
+            "OFFLINE_SESSION_START",
+            "OFFLINE_STT_RESULT",
+            "OFFLINE_LLM_RESULT",
+            "OFFLINE_TTS_RESULT",
+            "MODEL_DOWNLOAD_START",
+            "MODEL_PROGRESS",
+            "MODEL_VERIFY",
+            "MODEL_INSTALLED",
+            "MODEL_FAILED"
+        )
+        for (stage in expectedStages) {
+            org.junit.Assert.assertTrue("buildFullLog() must contain $stage", fullLog.contains(stage))
+        }
+
+        // Default preferences keep Online mode ON (offline OFF) and Wi-Fi-only ON
+        val defaults = com.example.data.local.JarvisPreferencesSnapshot()
+        assertFalse(defaults.offlineModeEnabled)
+        org.junit.Assert.assertTrue(defaults.offlineWifiOnly)
+
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Online", enRes.getString(R.string.voice_mode_online))
+        assertEquals("অনলাইন", bnRes.getString(R.string.voice_mode_online))
+        assertEquals("Offline", enRes.getString(R.string.voice_mode_offline))
+        assertEquals("অফলাইন", bnRes.getString(R.string.voice_mode_offline))
+        assertEquals("Offline could not start", enRes.getString(R.string.offline_could_not_start))
+        assertEquals("অফলাইন চালু হয়নি", bnRes.getString(R.string.offline_could_not_start))
+        assertEquals("Offline language model missing", enRes.getString(R.string.offline_missing_llm))
+        assertEquals("অফলাইন ভাষা মডেল নেই", bnRes.getString(R.string.offline_missing_llm))
+        assertEquals("Offline speech-to-text model missing", enRes.getString(R.string.offline_missing_stt))
+        assertEquals("অফলাইন স্পিচ-টু-টেক্সট মডেল নেই", bnRes.getString(R.string.offline_missing_stt))
+        assertEquals("Offline voice model missing", enRes.getString(R.string.offline_missing_tts))
+        assertEquals("অফলাইন ভয়েস মডেল নেই", bnRes.getString(R.string.offline_missing_tts))
+
+        // Verify missing model check returns ASR first when filesDir is empty
+        val store = com.example.jarvis.offline.OfflineModelFileStore(ctx)
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.ASR)
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.LLM)
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.TTS)
+        val missing = store.findFirstMissingComponent()
+        org.junit.Assert.assertNotNull(missing)
+        assertEquals(com.example.jarvis.offline.OfflineComponentType.ASR, missing!!.missingType)
+        assertEquals(R.string.offline_missing_stt, missing.messageResId)
+    }
 }
 
 

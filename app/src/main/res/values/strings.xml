@@ -942,6 +942,32 @@
     <string name="music_mini_player_pause">Pause</string>
     <string name="music_mini_player_stop">Stop music</string>
     <string name="music_mini_player_collapse_hint">Tap to collapse mini player</string>
+    <!-- v2.47 Isolated Offline Voice Mode & Model Manager -->
+    <string name="voice_mode_online">Online</string>
+    <string name="voice_mode_offline">Offline</string>
+    <string name="offline_mode_label">Offline mode</string>
+    <string name="offline_mode_desc">Run speech, language, and voice on-device with no network calls</string>
+    <string name="offline_could_not_start">Offline could not start</string>
+    <string name="offline_missing_stt">Offline speech-to-text model missing</string>
+    <string name="offline_missing_llm">Offline language model missing</string>
+    <string name="offline_missing_tts">Offline voice model missing</string>
+    <string name="offline_models_section_title">Offline models</string>
+    <string name="offline_models_wifi_only_label">Download on Wi-Fi only</string>
+    <string name="offline_model_status_not_installed">Not installed</string>
+    <string name="offline_model_status_downloading">Downloading</string>
+    <string name="offline_model_status_installed">Installed</string>
+    <string name="offline_model_status_failed">Failed</string>
+    <string name="offline_model_download">Download</string>
+    <string name="offline_model_cancel">Cancel</string>
+    <string name="offline_model_delete">Delete</string>
+    <string name="offline_model_import">Import</string>
+    <string name="offline_model_set_url">Set URL</string>
+    <string name="offline_model_save">Save</string>
+    <string name="offline_model_url_required">Configure an authorized HTTPS URL or import the local file.</string>
+    <string name="offline_model_wifi_required">Connect to Wi-Fi or turn off Wi-Fi-only downloads.</string>
+    <string name="offline_model_sha_mismatch">SHA-256 mismatch. Downloaded file was deleted.</string>
+    <string name="offline_storage_insufficient_fmt">Not enough storage. Need %1$s free (available: %2$s).</string>
+    <string name="offline_download_channel_name">Offline model downloads</string>
 </resources>
 
 

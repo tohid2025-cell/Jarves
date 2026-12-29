@@ -752,6 +752,7 @@ fun TalkScreen(
                 LiveStatusSoundBar(
                     status = liveStatusKind,
                     amplitude = uiState.audioAmplitude,
+                    isOfflineMode = uiState.offlineModeEnabled,
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
 
@@ -1160,7 +1161,8 @@ fun TalkScreen(
                 // Sound-bar status cleanly at bottom of live voice screen
                 LiveStatusSoundBar(
                     status = liveStatusKind,
-                    amplitude = uiState.audioAmplitude
+                    amplitude = uiState.audioAmplitude,
+                    isOfflineMode = uiState.offlineModeEnabled
                 )
             }
         }

@@ -77,7 +77,8 @@ private val UserBubbleBg = Color(0xFF152638)
 fun LiveStatusSoundBar(
     status: LiveStatusKind,
     amplitude: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOfflineMode: Boolean = false
 ) {
     val infinite = rememberInfiniteTransition(label = "live_status_bars")
     val phase by infinite.animateFloat(
@@ -166,8 +167,11 @@ fun LiveStatusSoundBar(
                     .clip(CircleShape)
                     .background(accentColor)
             )
+            val modeLabel = stringResource(
+                if (isOfflineMode) R.string.voice_mode_offline else R.string.voice_mode_online
+            )
             Text(
-                text = stringResource(labelRes),
+                text = "$modeLabel · ${stringResource(labelRes)}",
                 style = MaterialTheme.typography.labelLarge,
                 color = if (status == LiveStatusKind.OFF) TextSecondary else TextPrimary,
                 fontWeight = if (status == LiveStatusKind.OFF) FontWeight.Medium else FontWeight.SemiBold,
