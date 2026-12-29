@@ -206,6 +206,8 @@ fun SettingsScreen(
     onToggleAllMayaMoods: () -> Unit = {},
     onToggleMayaCustomMood: (Boolean) -> Unit = {},
     onSaveMayaCustomMoodDescription: (String, String) -> Unit = { _, _ -> },
+    onSaveMayaBehaviorInstructions: (String) -> Unit = {},
+    onResetMayaBehaviorInstructions: () -> Unit = {},
     onAddMayaCustomForbiddenItem: (String) -> Unit = {},
     onToggleMayaCustomForbiddenItem: (String, Boolean) -> Unit = { _, _ -> },
     onRemoveMayaCustomForbiddenItem: (String) -> Unit = {},
@@ -3296,6 +3298,128 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldOk
                 )
+            }
+
+            // "মায়ার আচরণ" / "Maya's Behavior" custom instructions card (max 1000 soft word limit)
+            Spacer(Modifier.height(12.dp))
+            SettingsSectionCard(
+                title = AppStrings.get(uiState.language, com.example.R.string.str_maya_behavior_title)
+            ) {
+                var behaviorDraft by remember(uiState.mayaConfig.behaviorInstructions) {
+                    mutableStateOf(uiState.mayaConfig.behaviorInstructions)
+                }
+                val wordCount = remember(behaviorDraft) {
+                    com.example.model.MayaBehaviorConfig.countWords(behaviorDraft)
+                }
+                val isOverWordLimit = wordCount > com.example.model.MayaBehaviorConfig.MAX_WORDS
+
+                Text(
+                    text = AppStrings.get(uiState.language, com.example.R.string.str_maya_behavior_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = behaviorDraft,
+                    onValueChange = { behaviorDraft = it }, // Never block typing over 1000 words
+                    label = {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_maya_behavior_field_label))
+                    },
+                    placeholder = {
+                        Text(AppStrings.get(uiState.language, com.example.R.string.str_maya_behavior_field_hint))
+                    },
+                    isError = isOverWordLimit,
+                    minLines = 5,
+                    maxLines = 12,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("maya_behavior_input")
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = com.example.model.MayaBehaviorConfig.formatWordCount(
+                            wordCount = wordCount,
+                            language = uiState.language
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isOverWordLimit) RoseAlert else TextSecondary,
+                        modifier = Modifier.testTag("maya_behavior_word_count")
+                    )
+                    if (isOverWordLimit) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_maya_behavior_max_words_warning
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RoseAlert,
+                            modifier = Modifier.testTag("maya_behavior_limit_warning")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = AppStrings.get(
+                        uiState.language,
+                        com.example.R.string.str_maya_behavior_privacy_safety_note
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberWarn
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onSaveMayaBehaviorInstructions(behaviorDraft) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanPulse,
+                            contentColor = BgObsidian
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("maya_behavior_save_button")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_maya_behavior_save_button
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            behaviorDraft = ""
+                            onResetMayaBehaviorInstructions()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("maya_behavior_reset_button")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                com.example.R.string.str_maya_behavior_reset_button
+                            ),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
                     } // end MAYA

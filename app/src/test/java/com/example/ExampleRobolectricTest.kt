@@ -2,9 +2,11 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -1761,6 +1763,40 @@ class ExampleRobolectricTest {
         assertEquals("আবার যাচাই করুন", bnRes.getString(R.string.hf_check_again_button))
         assertEquals("Phone built-in (experimental)", enRes.getString(R.string.phone_builtin_label))
         assertEquals("Offline runtime not included in this build", enRes.getString(R.string.offline_runtime_not_included))
+    }
+
+    @Test
+    fun v250MayaBehaviorPrivateStorageAndBilingualStringsTest() = kotlinx.coroutines.runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsRepo = com.example.data.local.PreferencesRepository(ctx)
+
+        // Save 1001 words -> must persist all 1001 words in app-private DataStore (no truncation/blocking)
+        val words1001 = (1..1001).joinToString(" ") { "word$it" }
+        prefsRepo.setMayaBehaviorInstructions(words1001)
+        val savedText = prefsRepo.preferencesFlow.first().mayaConfig.behaviorInstructions
+        assertEquals(1001, com.example.model.MayaBehaviorConfig.countWords(savedText))
+        assertTrue(com.example.model.MayaBehaviorConfig.isOverLimit(savedText))
+        assertTrue(savedText.endsWith("word1001"))
+
+        // Reset to default -> clears custom behavior text back to ""
+        prefsRepo.resetMayaBehaviorInstructions()
+        val afterReset = prefsRepo.preferencesFlow.first().mayaConfig.behaviorInstructions
+        assertEquals("", afterReset)
+
+        // Verify exact EN & BN strings required by user
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("মায়ার আচরণ", bnRes.getString(R.string.str_maya_behavior_title))
+        assertEquals("Maya's Behavior", enRes.getString(R.string.str_maya_behavior_title))
+        assertEquals("সর্বোচ্চ ১০০০ শব্দ", bnRes.getString(R.string.str_maya_behavior_max_words_warning))
+        assertEquals("Maximum 1000 words", enRes.getString(R.string.str_maya_behavior_max_words_warning))
+        assertEquals("সংরক্ষণ", bnRes.getString(R.string.str_maya_behavior_save_button))
+        assertEquals("Save", enRes.getString(R.string.str_maya_behavior_save_button))
+        assertEquals("ডিফল্টে ফিরুন", bnRes.getString(R.string.str_maya_behavior_reset_button))
+        assertEquals("Reset to default", enRes.getString(R.string.str_maya_behavior_reset_button))
     }
 }
 

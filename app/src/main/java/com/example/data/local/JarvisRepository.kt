@@ -283,6 +283,7 @@ class JarvisRepository(private val dao: JarvisDao) {
         mayaCustomMoodDescription: String = "",
         mayaCustomForbiddenBehaviors: String = "",
         mayaCustomForbiddenItems: List<CustomForbiddenItem> = emptyList(),
+        mayaBehaviorInstructions: String = "",
         recurringRequests: List<RecurringRequestItem> = emptyList(),
         sharedMemoryEnabled: Boolean = true,
         capabilitiesBlock: String = ""
@@ -316,7 +317,8 @@ class JarvisRepository(private val dao: JarvisDao) {
                     customMoodEnabled = mayaCustomMoodEnabled,
                     customMoodDescription = mayaCustomMoodDescription,
                     customForbiddenBehaviors = mayaCustomForbiddenBehaviors,
-                    customForbiddenItems = mayaCustomForbiddenItems
+                    customForbiddenItems = mayaCustomForbiddenItems,
+                    behaviorInstructions = mayaBehaviorInstructions
                 )
             )
         } else {

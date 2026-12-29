@@ -146,6 +146,7 @@ class PreferencesRepository(private val context: Context) {
     private val mayaCustomForbiddenBehaviorsKey = stringPreferencesKey("maya_custom_forbidden_behaviors")
     private val mayaCustomForbiddenItemsKey = stringPreferencesKey("maya_custom_forbidden_items_v1")
     private val mayaPreviousMoodsBeforeCustomKey = stringPreferencesKey("maya_previous_moods_before_custom")
+    private val mayaBehaviorInstructionsKey = stringPreferencesKey("maya_behavior_instructions")
     private val crowdModeEnabledKey = booleanPreferencesKey("crowd_mode_enabled")
     private val sharedMemoryEnabledKey = booleanPreferencesKey("shared_memory_enabled")
     private val memoryMigrationV227DoneKey = booleanPreferencesKey("memory_migration_v227_done")
@@ -280,7 +281,8 @@ class PreferencesRepository(private val context: Context) {
                         customMoodDescription = customDesc,
                         customForbiddenBehaviors = customForbidden,
                         customForbiddenItems = customForbiddenItems,
-                        previousMoodsBeforeCustom = previousMoods
+                        previousMoodsBeforeCustom = previousMoods,
+                        behaviorInstructions = prefs[mayaBehaviorInstructionsKey].orEmpty()
                     )
                 },
                 crowdModeEnabled = prefs[crowdModeEnabledKey] ?: false,
@@ -540,6 +542,18 @@ class PreferencesRepository(private val context: Context) {
             if (forbiddenBehaviors != null) {
                 prefs[mayaCustomForbiddenBehaviorsKey] = cleanedForbidden
             }
+        }
+    }
+
+    suspend fun setMayaBehaviorInstructions(instructions: String) {
+        context.jarvisPrefsDataStore.edit { prefs ->
+            prefs[mayaBehaviorInstructionsKey] = instructions
+        }
+    }
+
+    suspend fun resetMayaBehaviorInstructions() {
+        context.jarvisPrefsDataStore.edit { prefs ->
+            prefs.remove(mayaBehaviorInstructionsKey)
         }
     }
 

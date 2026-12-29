@@ -1018,6 +1018,18 @@
     <string name="phone_builtin_bn_pack_missing">Missing: Bengali (bn-BD) offline pack</string>
     <string name="phone_builtin_settings_path">Settings → System → Languages &amp; input → On-device speech recognition / Text-to-speech output → Install voice data</string>
     <string name="offline_runtime_not_included">Offline runtime not included in this build</string>
+    <!-- v2.50 Maya Behavior custom instructions (max 1000 soft word limit) -->
+    <string name="str_maya_behavior_title">Maya\'s Behavior</string>
+    <string name="str_maya_behavior_desc">Write Maya\'s behavior, speaking style, likes, and dislikes. You can type past 1000 words — a warning appears if you go over.</string>
+    <string name="str_maya_behavior_field_label">Custom behavior instructions</string>
+    <string name="str_maya_behavior_field_hint">Example: Speak gently, keep replies playful and brief, enjoy poetry and calm rain evenings...</string>
+    <string name="str_maya_behavior_max_words_warning">Maximum 1000 words</string>
+    <string name="str_maya_behavior_privacy_safety_note">Stored only in app-private storage (never in chat history or Memory, and only the word count is logged). Always placed below permanent safety rules, including emergency &amp; local help guidance (999 / 109 / 16263).</string>
+    <string name="str_maya_behavior_save_button">Save</string>
+    <string name="str_maya_behavior_reset_button">Reset to default</string>
+    <string name="str_maya_behavior_saved_fmt">Maya\'s behavior saved (%1$s).</string>
+    <string name="str_maya_behavior_saved_over_limit_fmt">Saved (%1$s). Warning: Maximum 1000 words.</string>
+    <string name="str_maya_behavior_reset_done">Maya\'s behavior reset to default.</string>
 </resources>
 
 

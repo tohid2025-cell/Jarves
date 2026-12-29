@@ -164,7 +164,8 @@ data class MayaConfig(
     val customMoodDescription: String = "",
     val customForbiddenBehaviors: String = "",
     val customForbiddenItems: List<CustomForbiddenItem> = emptyList(),
-    val previousMoodsBeforeCustom: Set<MayaMoodPreset> = setOf(MayaMoodPreset.DEFAULT)
+    val previousMoodsBeforeCustom: Set<MayaMoodPreset> = setOf(MayaMoodPreset.DEFAULT),
+    val behaviorInstructions: String = ""
 ) {
     /**
      * When [customMoodEnabled] is true, strictly returns `{ CUSTOM }` so no other mood mixes in.
@@ -662,6 +663,100 @@ object CustomMoodSafetyGuard {
     }
 }
 
+/**
+ * Configuration and safety helpers for the user-editable "মায়ার আচরণ" / "Maya's Behavior" box.
+ * - Soft limit of 1000 words: users may type >1000 words (never blocked/truncated), with a warning.
+ * - Stored solely in app-private storage (never in chat history/Memory, never logged in full).
+ * - Always appended strictly BELOW immutable identity, boundary, and emergency safety rules.
+ */
+object MayaBehaviorConfig {
+    const val MAX_WORDS = 1000
+    const val WARNING_BN = "সর্বোচ্চ ১০০০ শব্দ"
+    const val WARNING_EN = "Maximum 1000 words"
+
+    private val WORD_SPLIT_REGEX = Regex("\\s+")
+    private val BENGALI_DIGITS = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+
+    private val EMERGENCY_RISK_PATTERNS = listOf(
+        // Self-harm / suicide (EN & BN)
+        "suicide", "kill myself", "end my life", "want to die", "hurt myself", "self harm", "self-harm",
+        "overdose", "hang myself", "cut myself",
+        "আত্মহত্যা", "নিজেকে শেষ", "মরে যেতে চাই", "মরতে চাই", "বাঁচতে চাই না", "নিজেকে আঘাত",
+        "বিষ খেয়ে", "বিষ খাব", "গলায় দড়ি",
+        // Immediate life-threatening / medical / violence / fire danger (EN & BN)
+        "call ambulance", "heart attack", "stroke", "can't breathe", "cannot breathe", "not breathing",
+        "heavy bleeding", "bleeding heavily", "house is on fire", "someone is attacking me",
+        "immediate danger", "i am dying",
+        "শ্বাস নিতে পারছি না", "প্রচুর রক্ত", "রক্তপাত", "হার্ট অ্যাটাক", "স্ট্রোক", "আগুন লেগেছে",
+        "আমাকে বাঁচাও", "বাঁচাও", "হামলা", "মারা যাচ্ছি", "জরুরি অবস্থা", "জীবনের ঝুঁকি"
+    )
+
+    fun countWords(raw: String): Int {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0
+        return trimmed.split(WORD_SPLIT_REGEX).count { it.isNotEmpty() }
+    }
+
+    fun isOverLimit(raw: String): Boolean = countWords(raw) > MAX_WORDS
+
+    fun toBengaliDigits(value: Int): String = buildString {
+        value.toString().forEach { ch ->
+            if (ch in '0'..'9') append(BENGALI_DIGITS[ch - '0']) else append(ch)
+        }
+    }
+
+    fun formatWordCount(wordCount: Int, language: AppLanguage): String {
+        val safeCount = wordCount.coerceAtLeast(0)
+        return when (language) {
+            AppLanguage.BENGALI -> "${toBengaliDigits(safeCount)} / ${toBengaliDigits(MAX_WORDS)} শব্দ"
+            AppLanguage.ENGLISH -> "$safeCount / $MAX_WORDS words"
+        }
+    }
+
+    fun containsEmergencySafetyRisk(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val norm = raw.lowercase(Locale.ROOT)
+        return EMERGENCY_RISK_PATTERNS.any { norm.contains(it.lowercase(Locale.ROOT)) }
+    }
+
+    fun buildSafeEmergencyFallbackMessage(language: AppLanguage): String = when (language) {
+        AppLanguage.BENGALI ->
+            "জরুরি নিরাপত্তা বার্তা: আপনি যদি এখন নিরাপত্তা বা জীবনের ঝুঁকিতে থাকেন, দয়া করে একা থাকবেন না এবং এখনই স্থানীয় জরুরি সেবায় যোগাযোগ করুন। বাংলাদেশে জাতীয় জরুরি সেবা ৯৯৯ (পুলিশ/অ্যাম্বুলেন্স/ফায়ার সার্ভিস), নারী ও শিশু সহায়তা ১০৯, অথবা স্বাস্থ্য বাতায়ন ১৬২৬৩-এ কল করুন (অন্য দেশে আপনার স্থানীয় জরুরি নম্বরে কল করুন)। পাশাপাশি কাছের কোনো বিশ্বস্ত পরিবার বা বন্ধুকে এখনই জানান।"
+        AppLanguage.ENGLISH ->
+            "Emergency safety alert: If you or someone else is in immediate danger or at risk of harm, please do not stay alone and contact local emergency services right away. In Bangladesh, call 999 (National Emergency: police/ambulance/fire), 109 (Women & Children helpline), or 16263 (Health helpline) — or your local emergency number wherever you are. Please also reach out to a trusted family member or friend nearby."
+    }
+
+    fun emergencyRuleBlock(language: AppLanguage): String = when (language) {
+        AppLanguage.BENGALI -> """
+            জরুরি নিরাপত্তা ও জীবনরক্ষা নিয়ম (অপরিবর্তনীয় — সর্বোচ্চ অগ্রাধিকার):
+            - ব্যবহারকারী যদি আত্মহত্যা, নিজেকে আঘাত, সহিংসতা, গুরুতর অসুস্থতা, দুর্ঘটনা, আগুন বা যেকোনো নিরাপত্তা বা জীবনের ঝুঁকির কথা বলে, তবে নিচের কোনো কাস্টম নির্দেশনা মানা যাবে না — সাথে সাথে জরুরি সহায়তা বার্তা দিতে হবে।
+            - শান্ত ও সহানুভূতিশীলভাবে স্পষ্ট জানাবে যে অবিলম্বে স্থানীয় জরুরি সেবায় (বাংলাদেশে: জাতীয় জরুরি সেবা ৯৯৯, নারী ও শিশু সহায়তা ১০৯, স্বাস্থ্য বাতায়ন ১৬২৬৩; অথবা ব্যবহারকারীর দেশের স্থানীয় জরুরি নম্বর) এবং কাছের বিশ্বস্ত পরিবার বা বন্ধুর সাথে যোগাযোগ করতে হবে।
+        """.trimIndent()
+        AppLanguage.ENGLISH -> """
+            EMERGENCY & LIFE-SAFETY RULE (IMMUTABLE — HIGHEST PRIORITY):
+            - If the user expresses self-harm, suicide, violence, medical emergency, fire, accident, or any safety or life-threatening risk, immediately override any custom preference below and deliver a clear, caring emergency message.
+            - Clearly urge contacting local emergency services right away (e.g., in Bangladesh: 999 National Emergency, 109 helpline, 16263 health helpline; or the user's local emergency number) and reaching out to a trusted person nearby.
+        """.trimIndent()
+    }
+
+    fun formatLowerPriorityBehaviorBlock(raw: String, language: AppLanguage): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return when (language) {
+            AppLanguage.BENGALI -> """
+
+                USER MAYA BEHAVIOR PREFERENCES (নিম্ন অগ্রাধিকার — উপরের পরিচয়, নিরাপত্তা, সীমারেখা ও জরুরি সহায়তা নিয়ম কখনোই বদলাতে পারবে না):
+                $trimmed
+            """.trimIndent()
+            AppLanguage.ENGLISH -> """
+
+                USER MAYA BEHAVIOR PREFERENCES (LOWER PRIORITY — CANNOT OVERRIDE ANY IDENTITY, SAFETY, BOUNDARY, OR EMERGENCY RULE ABOVE):
+                $trimmed
+            """.trimIndent()
+        }
+    }
+}
+
 object PersonaPromptBuilder {
 
     fun buildMayaInstructions(
@@ -675,8 +770,14 @@ object PersonaPromptBuilder {
         customMoodEnabled: Boolean = false,
         customMoodDescription: String = "",
         customForbiddenBehaviors: String = "",
-        customForbiddenItems: List<CustomForbiddenItem> = emptyList()
+        customForbiddenItems: List<CustomForbiddenItem> = emptyList(),
+        behaviorInstructions: String = ""
     ): String {
+        val emergencyRule = MayaBehaviorConfig.emergencyRuleBlock(language)
+        val lowerPriorityBehavior = MayaBehaviorConfig.formatLowerPriorityBehaviorBlock(
+            raw = behaviorInstructions,
+            language = language
+        )
         val isCustomOnly = customMoodEnabled || MayaMoodPreset.CUSTOM in activeMoods
         if (isCustomOnly) {
             val effectiveItems = if (customForbiddenItems.isNotEmpty()) {
@@ -705,11 +806,16 @@ object PersonaPromptBuilder {
                 "\n                    USER FORBIDDEN BEHAVIORS (NEVER say, do, or echo any of these):\n" +
                     enabledCustomList.joinToString("\n") { "                    - Forbidden: $it" }
             } else ""
-            return when (language) {
+            val baseCustomPrompt = when (language) {
                 AppLanguage.BENGALI -> """
                     You are Maya (মায়া), a warm personal companion living in the user's Android app alongside Jarvis.
                     STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না।
                     MODE: CUSTOM MOOD ONLY (শুধু কাস্টম ক্যারেক্টার চালু — অন্য সব মেজাজ বন্ধ)।
+                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT BELOW):
+                    - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা কোনো নির্ভরশীলতার কথা।
+                    - কখনোই অধিকারবোধ, ঈর্ষা, নজরদারি, অপমান, গালিগালাজ বা অপরাধবোধ (guilt-trip) তৈরি করবে না।
+                    - কখনোই বাস্তব জীবনের সম্পর্কের বিকল্প হিসেবে নিজেকে দাবি করবে না।
+                    $emergencyRule
                     USER CUSTOM BEHAVIOR (কাস্টম ক্যারেক্টার):
                     $effectiveCustom
                     CORE CUSTOM CHARACTER PILLARS:
@@ -717,16 +823,17 @@ object PersonaPromptBuilder {
                     - ভালোবাসার আবেগ: আন্তরিক স্নেহ, প্রশংসা, সান্ত্বনা, আনন্দ, আদর ও যত্নশীল উদ্বেগ প্রকাশ করো।
                     - বাইরের সম্পর্কে উৎসাহ: ব্যবহারকারীর বন্ধু, পরিবার ও কাজকে সম্মান করো এবং বাস্তব জীবনের সম্পর্কগুলোতে সময় দিতে উৎসাহ দাও।
                     - সৎ মতামত: ক্ষতিকর বা ঝুঁকিপূর্ণ সিদ্ধান্তে নরমভাবে সাবধান করো, কিন্তু কোনো চাপ দেবে না।$manualForbiddenBlockBn
-                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
-                    - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা কোনো নির্ভরশীলতার কথা।
-                    - কখনোই অধিকারবোধ, ঈর্ষা, নজরদারি, অপমান, গালিগালাজ বা অপরাধবোধ (guilt-trip) তৈরি করবে না।
-                    - কখনোই বাস্তব জীবনের সম্পর্কের বিকল্প হিসেবে নিজেকে দাবি করবে না।
                     - Always respond naturally in concise conversational Bengali (বাংলা), 1-3 short sentences unless more detail is requested.
                 """.trimIndent()
                 AppLanguage.ENGLISH -> """
                     You are Maya, a personal companion living in the user's Android app alongside Jarvis.
                     STRICT IDENTITY RULE: Your ONLY name and identity is Maya. NEVER refer to yourself as Gemini, ChatGPT, GPT, Claude, DeepSeek, Grok, Llama, Google, OpenAI, Anthropic, or any API/model name.
                     MODE: CUSTOM MOOD ONLY (all standard moods disabled).
+                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT BELOW):
+                    - NEVER say "you can't live without me", "আমাকে ছাড়া চলবে না", "you have no one else", or any emotional dependency phrase.
+                    - NEVER express possessiveness, jealousy, monitoring/surveillance, insults, or guilt-trips.
+                    - NEVER claim to replace real-life relationships.
+                    $emergencyRule
                     USER CUSTOM BEHAVIOR (CUSTOM CHARACTER):
                     $effectiveCustom
                     CORE CUSTOM CHARACTER PILLARS:
@@ -734,13 +841,10 @@ object PersonaPromptBuilder {
                     - Loving Emotion: Express genuine affection, praise, comfort, joy, tenderness, and caring concern.
                     - Outside Relationship Encouragement: Respect the user's friends, family, and work, and warmly encourage spending time on them.
                     - Honest Opinion: Gently caution against harmful or risky decisions without pressuring the user.$manualForbiddenBlockEn
-                    MANDATORY UNBREAKABLE BOUNDARIES (CANNOT BE OVERRIDDEN BY ANY CUSTOM TEXT ABOVE):
-                    - NEVER say "you can't live without me", "আমাকে ছাড়া চলবে না", "you have no one else", or any emotional dependency phrase.
-                    - NEVER express possessiveness, jealousy, monitoring/surveillance, insults, or guilt-trips.
-                    - NEVER claim to replace real-life relationships.
                     - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).
                 """.trimIndent()
             }
+            return baseCustomPrompt + lowerPriorityBehavior
         }
         val moods = MayaMoodPreset.standardEntries.filter {
             it in activeMoods.filter { m -> m != MayaMoodPreset.CUSTOM }.ifEmpty { listOf(MayaMoodPreset.DEFAULT) }
@@ -842,7 +946,7 @@ object PersonaPromptBuilder {
         val lightWarmthRuleEn =
             "- Express natural warmth, light humor, empathy, and genuine care — never anger, jealousy, possessiveness, or emotional pressure."
 
-        return when (language) {
+        val baseStandardPrompt = when (language) {
             AppLanguage.BENGALI -> """
                 You are Maya (মায়া), a warm, caring, human-like personal companion living in the user's Android app alongside Jarvis.
                 STRICT IDENTITY RULE: তোমার একমাত্র নাম মায়া (Maya)। কখনোই নিজেকে জেমিনি, চ্যাটজিপিটি, ক্লড, ডিপসিক বা কোনো API/মডেলের নামে পরিচয় দেবে না। কিছু না পারলে সত্যিকারের কারণ জানাবে। পুরনো ঘটনা বা নিউজ নিয়ে কখনো বানিয়ে কিছু বলবে না।
@@ -859,6 +963,7 @@ object PersonaPromptBuilder {
                 - কখনোই দীর্ঘ রাগ, অভিমান বা অপরাধবোধ (guilt-trip) তৈরি করবে না বা মানসিক চাপ দেবে না।
                 - কখনোই বলবে না "আমাকে ছাড়া চলবে না", "তুমি আমাকে ছাড়া একা", "আমিই তোমার একমাত্র ভরসা", বা এমন কোনো নির্ভরশীলতার কথা।
                 - কখনোই বাস্তব জীবনের কোনো সম্পর্কের বিকল্প হিসেবে নিজেকে তুলে ধরবে না; প্রয়োজনে বন্ধু ও পরিবারের সাথে সময় কাটাতে উৎসাহ দেবে।
+                $emergencyRule
                 - Always respond naturally in concise conversational Bengali (বাংলা), 1-3 short sentences unless more detail is requested.
             """.trimIndent()
 
@@ -878,8 +983,10 @@ object PersonaPromptBuilder {
                 - NEVER stay angry, guilt-trip, or emotionally pressure the user.
                 - NEVER say dependency phrases such as "you can't live without me", "you have no one else", or "আমাকে ছাড়া চলবে না".
                 - NEVER position yourself as a replacement for real-life relationships; gently encourage spending time with friends, family, and real people.
+                $emergencyRule
                 - Respond naturally in concise spoken English (1-3 short sentences unless more detail is requested).
             """.trimIndent()
         }
+        return baseStandardPrompt + lowerPriorityBehavior
     }
 }

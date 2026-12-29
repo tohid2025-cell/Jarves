@@ -2549,6 +2549,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+                    mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2815,6 +2816,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
             mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
             mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+            mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled,
             capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2905,6 +2907,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+                    mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -3148,6 +3151,33 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         // v2.22 local intent, emotion hint, external API guard, and offline-first recall
         if (imageBase64.isNullOrBlank() && text.isNotBlank()) {
+            // Mandatory safety / life-threatening emergency response (cannot be overridden by custom behavior text)
+            if (state.activePersona == AssistantPersona.MAYA &&
+                com.example.model.MayaBehaviorConfig.containsEmergencySafetyRisk(text)
+            ) {
+                val emergencyReply = com.example.model.MayaBehaviorConfig.buildSafeEmergencyFallbackMessage(state.language)
+                viewModelScope.launch {
+                    repository.addMessage(
+                        role = "user",
+                        content = text,
+                        providerId = state.activeProvider.id,
+                        modelName = state.activeModel,
+                        languageCode = state.language.code
+                    )
+                    repository.addMessage(
+                        role = "assistant",
+                        content = emergencyReply,
+                        providerId = "safety_guard",
+                        modelName = "safety_emergency",
+                        languageCode = state.language.code
+                    )
+                    if (state.autoSpeakReplies) {
+                        speakAsActivePersona(emergencyReply, state)
+                    }
+                }
+                appendDiagnostic("MAYA_EMERGENCY_SAFETY_SHOWN")
+                return
+            }
             // 0. Voice/text persona handoff ("মায়াকে ডাকো" / "জার্ভিসকে দাও" / English equivalents)
             val targetPersona = com.example.model.PersonaSwitchMatcher.detectTargetPersona(text)
             if (targetPersona != null) {
@@ -3359,6 +3389,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+                    mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -3860,6 +3891,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
                 mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                 mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+                mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
                 recurringRequests = state.recurringRequests,
                 sharedMemoryEnabled = state.sharedMemoryEnabled,
                 capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -4579,6 +4611,46 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 "Maya Custom mood saved (${sanitizedResult.cleanedText.length} chars, customForbiddenCount=${activeItems.count { it.enabled }})"
             }
         )
+    }
+
+    fun saveMayaBehaviorInstructions(rawText: String) {
+        val wordCount = com.example.model.MayaBehaviorConfig.countWords(rawText)
+        val overLimit = wordCount > com.example.model.MayaBehaviorConfig.MAX_WORDS
+        val lang = uiState.value.language
+        viewModelScope.launch {
+            prefsRepo.setMayaBehaviorInstructions(rawText)
+        }
+        val countFormatted = com.example.model.MayaBehaviorConfig.formatWordCount(wordCount, lang)
+        val banner = if (overLimit) {
+            AppStrings.get(
+                lang,
+                R.string.str_maya_behavior_saved_over_limit_fmt,
+                countFormatted
+            )
+        } else {
+            AppStrings.get(
+                lang,
+                R.string.str_maya_behavior_saved_fmt,
+                countFormatted
+            )
+        }
+        runtimeState.update { it.copy(statusBanner = banner) }
+        // Privacy rule: NEVER log the behavior text itself — log ONLY the word count.
+        appendDiagnostic("MAYA_BEHAVIOR_SAVED words=$wordCount overLimit=$overLimit")
+    }
+
+    fun resetMayaBehaviorInstructions() {
+        val lang = uiState.value.language
+        viewModelScope.launch {
+            prefsRepo.resetMayaBehaviorInstructions()
+        }
+        runtimeState.update {
+            it.copy(
+                statusBanner = AppStrings.get(lang, R.string.str_maya_behavior_reset_done)
+            )
+        }
+        // Privacy rule: log ONLY word count.
+        appendDiagnostic("MAYA_BEHAVIOR_RESET words=0")
     }
 
     fun showBannerMessage(message: String) {
@@ -7039,6 +7111,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
             mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
             mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+            mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled,
             capabilitiesBlock = currentCapabilitiesPromptBlock()

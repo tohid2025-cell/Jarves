@@ -1018,6 +1018,18 @@
     <string name="phone_builtin_bn_pack_missing">নেই: বাংলা (bn-BD) অফলাইন ভাষা প্যাক</string>
     <string name="phone_builtin_settings_path">সেটিংস → সিস্টেম → ভাষা ও ইনপুট → অন-ডিভাইস স্পিচ রিকগনিশন / টেক্সট-টু-স্পিচ → ভয়েস ডেটা ইনস্টল করুন</string>
     <string name="offline_runtime_not_included">এই বিল্ডে অফলাইন রানটাইম যুক্ত নেই</string>
+    <!-- v2.50 Maya Behavior custom instructions (max 1000 soft word limit) -->
+    <string name="str_maya_behavior_title">মায়ার আচরণ</string>
+    <string name="str_maya_behavior_desc">মায়ার আচার-আচরণ, কথা বলার ধরন, পছন্দ ও অপছন্দ লিখুন। ১০০০ শব্দের বেশি লেখা যাবে — পার হলে সতর্কবার্তা দেখাবে।</string>
+    <string name="str_maya_behavior_field_label">নিজের নির্দেশনা লিখুন</string>
+    <string name="str_maya_behavior_field_hint">যেমন: নরম ও প্রাণবন্ত সুরে কথা বলো, সংক্ষিপ্ত উত্তর দাও, কবিতা ও বৃষ্টির সন্ধ্যা পছন্দ করো...</string>
+    <string name="str_maya_behavior_max_words_warning">সর্বোচ্চ ১০০০ শব্দ</string>
+    <string name="str_maya_behavior_privacy_safety_note">শুধু অ্যাপের ব্যক্তিগত স্টোরেজে সংরক্ষিত থাকে (চ্যাট ইতিহাস বা মেমোরিতে যায় না, এবং লগে শুধু শব্দ সংখ্যা থাকে)। এটি সবসময় স্থায়ী নিরাপত্তা ও জরুরি সহায়তা নিয়মের (৯৯৯ / ১০৯ / ১৬২৬৩) নিচে থাকবে।</string>
+    <string name="str_maya_behavior_save_button">সংরক্ষণ</string>
+    <string name="str_maya_behavior_reset_button">ডিফল্টে ফিরুন</string>
+    <string name="str_maya_behavior_saved_fmt">মায়ার আচরণ সংরক্ষণ করা হয়েছে (%1$s)।</string>
+    <string name="str_maya_behavior_saved_over_limit_fmt">সংরক্ষিত হয়েছে (%1$s)। সতর্কতা: সর্বোচ্চ ১০০০ শব্দ।</string>
+    <string name="str_maya_behavior_reset_done">মায়ার আচরণ ডিফল্টে ফিরিয়ে আনা হয়েছে।</string>
 </resources>
 
 

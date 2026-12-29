@@ -528,6 +528,8 @@ fun JarvisApp(
                         onSaveMayaCustomMoodDescription = { desc, forbidden ->
                             viewModel.saveMayaCustomMoodDescription(desc, forbidden)
                         },
+                        onSaveMayaBehaviorInstructions = viewModel::saveMayaBehaviorInstructions,
+                        onResetMayaBehaviorInstructions = viewModel::resetMayaBehaviorInstructions,
                         onAddMayaCustomForbiddenItem = viewModel::addMayaCustomForbiddenItem,
                         onToggleMayaCustomForbiddenItem = viewModel::toggleMayaCustomForbiddenItem,
                         onRemoveMayaCustomForbiddenItem = viewModel::removeMayaCustomForbiddenItem,
