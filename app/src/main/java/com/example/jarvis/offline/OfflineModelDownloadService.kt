@@ -46,7 +46,7 @@ object OfflineModelDownloadBus {
         _states.update { it + (state.type to state) }
     }
 
-    fun markInstalled(context: Context, type: OfflineComponentType) {
+    fun markInstalled(context: Context, type: OfflineComponentType, verifiedSha256: String? = null) {
         val store = OfflineModelFileStore(context.applicationContext)
         val file = store.modelFile(type)
         updateState(
@@ -56,7 +56,8 @@ object OfflineModelDownloadBus {
                 downloadedBytes = file.length(),
                 totalBytes = file.length(),
                 localFileSizeBytes = file.length(),
-                errorMessage = null
+                errorMessage = null,
+                verifiedSha256 = verifiedSha256
             )
         )
     }
@@ -207,136 +208,165 @@ class OfflineModelDownloadService : Service() {
 
         val partFile = store.partialFile(type)
         val finalFile = store.modelFile(type)
-        val existingOffset = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+        var attempt = 0
+        val maxAttempts = 3
+        while (!cancelled && attempt < maxAttempts) {
+            attempt++
+            val existingOffset = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+            if (attempt == 1) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_DOWNLOAD_START,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} resumeOffset=$existingOffset wifiOnly=$wifiOnly"
+                )
+            } else {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_DOWNLOAD_START,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} resumeAttempt=$attempt resumeOffset=$existingOffset"
+                )
+            }
 
-        JarvisTerminalLog.recordOk(
-            category = TerminalCategory.SERVICE,
-            stage = OfflineModelConfig.STAGE_MODEL_DOWNLOAD_START,
-            component = "OfflineModelDownloadService",
-            message = "model=${type.logName} resumeOffset=$existingOffset wifiOnly=$wifiOnly"
-        )
-
-        OfflineModelDownloadBus.updateState(
-            OfflineModelRuntimeState(
-                type = type,
-                status = OfflineModelStatus.DOWNLOADING,
-                downloadedBytes = existingOffset,
-                totalBytes = spec.approxSizeBytes
+            OfflineModelDownloadBus.updateState(
+                OfflineModelRuntimeState(
+                    type = type,
+                    status = OfflineModelStatus.DOWNLOADING,
+                    downloadedBytes = existingOffset,
+                    totalBytes = spec.approxSizeBytes
+                )
             )
-        )
 
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-                if (existingOffset > 0L) {
-                    setRequestProperty("Range", "bytes=$existingOffset-")
-                }
-            }
-            val code = conn.responseCode
-            if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
-                throw IllegalStateException("HTTP $code")
-            }
-
-            val resuming = (code == HttpURLConnection.HTTP_PARTIAL && existingOffset > 0L)
-            val contentLength = conn.contentLengthLong.coerceAtLeast(0L)
-            val totalBytes = when {
-                resuming && contentLength > 0L -> existingOffset + contentLength
-                contentLength > 0L -> contentLength
-                else -> spec.approxSizeBytes
-            }
-
-            var downloaded = if (resuming) existingOffset else 0L
-            var lastLoggedBucket = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt() / 10 * 10 else -1
-
-            conn.inputStream.buffered().use { input ->
-                FileOutputStream(partFile, resuming).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (!cancelled) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        OfflineModelDownloadBus.updateState(
-                            OfflineModelRuntimeState(
-                                type = type,
-                                status = OfflineModelStatus.DOWNLOADING,
-                                downloadedBytes = downloaded,
-                                totalBytes = totalBytes
-                            )
-                        )
-                        val nextBucket = OfflineModelConfig.progressBucketToLog(lastLoggedBucket, downloaded, totalBytes)
-                        if (nextBucket != null) {
-                            lastLoggedBucket = nextBucket
-                            JarvisTerminalLog.recordOk(
-                                category = TerminalCategory.SERVICE,
-                                stage = OfflineModelConfig.STAGE_MODEL_PROGRESS,
-                                component = "OfflineModelDownloadService",
-                                message = "model=${type.logName} progress=$nextBucket% ($downloaded/$totalBytes)"
-                            )
-                            updateNotification(buildProgressNotification(type, nextBucket, indeterminate = false))
-                        }
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = true
+                    if (existingOffset > 0L) {
+                        setRequestProperty("Range", "bytes=$existingOffset-")
                     }
-                    output.flush()
                 }
-            }
+                val code = conn.responseCode
+                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                    throw IllegalStateException("HTTP $code")
+                }
 
-            if (cancelled) {
-                OfflineModelDownloadBus.markFailed(type, getString(R.string.offline_model_status_failed))
-                return
-            }
+                val resuming = (code == HttpURLConnection.HTTP_PARTIAL && existingOffset > 0L)
+                val contentLength = conn.contentLengthLong.coerceAtLeast(0L)
+                val totalBytes = when {
+                    resuming && contentLength > 0L -> existingOffset + contentLength
+                    contentLength > 0L -> contentLength
+                    else -> spec.approxSizeBytes
+                }
 
-            JarvisTerminalLog.recordOk(
-                category = TerminalCategory.SERVICE,
-                stage = OfflineModelConfig.STAGE_MODEL_VERIFY,
-                component = "OfflineModelDownloadService",
-                message = "model=${type.logName} bytes=${partFile.length()}"
-            )
+                var downloaded = if (resuming) existingOffset else 0L
+                var lastLoggedBucket = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt() / 10 * 10 else -1
 
-            if (expectedSha.isNotBlank()) {
-                val actualSha = OfflineModelConfig.computeSha256(partFile)
-                if (!OfflineModelConfig.verifySha256(actualSha, expectedSha)) {
-                    partFile.delete()
-                    val msg = getString(R.string.offline_model_sha_mismatch)
-                    OfflineModelDownloadBus.markFailed(type, msg)
-                    JarvisTerminalLog.recordFailure(
-                        category = TerminalCategory.SERVICE,
-                        stage = OfflineModelConfig.STAGE_MODEL_FAILED,
-                        component = "OfflineModelDownloadService",
-                        message = "model=${type.logName} SHA-256 mismatch; deleted file"
-                    )
+                conn.inputStream.buffered().use { input ->
+                    FileOutputStream(partFile, resuming).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (!cancelled) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            OfflineModelDownloadBus.updateState(
+                                OfflineModelRuntimeState(
+                                    type = type,
+                                    status = OfflineModelStatus.DOWNLOADING,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = totalBytes
+                                )
+                            )
+                            val nextBucket = OfflineModelConfig.progressBucketToLog(lastLoggedBucket, downloaded, totalBytes)
+                            if (nextBucket != null) {
+                                lastLoggedBucket = nextBucket
+                                JarvisTerminalLog.recordOk(
+                                    category = TerminalCategory.SERVICE,
+                                    stage = OfflineModelConfig.STAGE_MODEL_PROGRESS,
+                                    component = "OfflineModelDownloadService",
+                                    message = "model=${type.logName} progress=$nextBucket% ($downloaded/$totalBytes)"
+                                )
+                                updateNotification(buildProgressNotification(type, nextBucket, indeterminate = false))
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (cancelled) {
+                    OfflineModelDownloadBus.markFailed(type, getString(R.string.offline_model_status_failed))
                     return
                 }
-            }
 
-            if (finalFile.exists()) finalFile.delete()
-            if (!partFile.renameTo(finalFile)) {
-                partFile.copyTo(finalFile, overwrite = true)
-                partFile.delete()
-            }
-            OfflineModelDownloadBus.markInstalled(applicationContext, type)
-            JarvisTerminalLog.recordOk(
-                category = TerminalCategory.SERVICE,
-                stage = OfflineModelConfig.STAGE_MODEL_INSTALLED,
-                component = "OfflineModelDownloadService",
-                message = "model=${type.logName} size=${OfflineModelConfig.formatBytes(finalFile.length())}"
-            )
-        } catch (t: Throwable) {
-            val msg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-            OfflineModelDownloadBus.markFailed(type, msg)
-            JarvisTerminalLog.recordFailure(
-                category = TerminalCategory.SERVICE,
-                stage = OfflineModelConfig.STAGE_MODEL_FAILED,
-                component = "OfflineModelDownloadService",
-                message = "model=${type.logName} download failed: $msg",
-                throwable = t
-            )
-        } finally {
-            try {
-                conn?.disconnect()
-            } catch (_: Throwable) {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_VERIFY,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} bytes=${partFile.length()}"
+                )
+
+                val actualSha = OfflineModelConfig.computeSha256(partFile)
+                if (expectedSha.isNotBlank()) {
+                    if (!OfflineModelConfig.verifySha256(actualSha, expectedSha)) {
+                        partFile.delete()
+                        val msg = getString(R.string.offline_model_sha_mismatch)
+                        OfflineModelDownloadBus.markFailed(type, msg)
+                        JarvisTerminalLog.recordFailure(
+                            category = TerminalCategory.SERVICE,
+                            stage = OfflineModelConfig.STAGE_MODEL_FAILED,
+                            component = "OfflineModelDownloadService",
+                            message = "model=${type.logName} SHA-256 mismatch; deleted file"
+                        )
+                        return
+                    }
+                }
+
+                if (finalFile.exists()) finalFile.delete()
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+                OfflineModelDownloadBus.markInstalled(applicationContext, type, actualSha)
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_READY,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} size=${OfflineModelConfig.formatBytes(finalFile.length())} sha256=${actualSha.take(12)}..."
+                )
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_INSTALLED,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} size=${OfflineModelConfig.formatBytes(finalFile.length())}"
+                )
+                return
+            } catch (t: Throwable) {
+                val isTransient = t is java.io.IOException && !cancelled && attempt < maxAttempts
+                if (isTransient) {
+                    try {
+                        Thread.sleep(1_500L * attempt)
+                    } catch (_: InterruptedException) {
+                    }
+                    continue
+                }
+                val msg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                OfflineModelDownloadBus.markFailed(type, msg)
+                JarvisTerminalLog.recordFailure(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_FAILED,
+                    component = "OfflineModelDownloadService",
+                    message = "model=${type.logName} download failed: $msg",
+                    throwable = t
+                )
+                return
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
             }
         }
     }

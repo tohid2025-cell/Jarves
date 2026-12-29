@@ -84,6 +84,7 @@ object JarvisRoutes {
     const val PHONE_CONTROL = "phone_control"
     const val DIAGNOSTICS = "diagnostics"
     const val TERMINAL = "terminal"
+    const val OFFLINE_SETUP = "offline_setup"
     const val PERSONAL_LIST = "personal_list/{listType}"
     fun personalListRoute(listType: PersonalMemoryListType): String =
         "personal_list/${listType.storageKey}"
@@ -118,6 +119,7 @@ fun JarvisApp(
     LaunchedEffect(currentRoute, uiState.activePersona, uiState.voiceState) {
         val feature = when {
             currentRoute == JarvisRoutes.TERMINAL -> "Terminal"
+            currentRoute == JarvisRoutes.OFFLINE_SETUP -> "OfflineSetup"
             currentRoute == JarvisRoutes.DIAGNOSTICS -> "Diagnostics"
             currentRoute == JarvisRoutes.SETTINGS -> "Settings"
             currentRoute == JarvisRoutes.MEMORY -> "Memory"
@@ -357,7 +359,13 @@ fun JarvisApp(
                         onOpenTerminal = { navController.navigate(JarvisRoutes.TERMINAL) },
                         hasLastCrashNotice = hasLastCrashNotice,
                         onDismissCrashNotice = JarvisTerminalLog::dismissLastCrashNotice,
-                        onToggleOfflineMode = viewModel::setOfflineModeEnabled,
+                        onToggleOfflineMode = { enabled ->
+                            viewModel.setOfflineModeEnabled(enabled)
+                            if (enabled) {
+                                viewModel.recordOfflineSetupOpened()
+                                navController.navigate(JarvisRoutes.OFFLINE_SETUP)
+                            }
+                        },
                         onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
                         onOpenEnrollment = {
                             viewModel.pauseVoiceForEnrollment()
@@ -557,7 +565,13 @@ fun JarvisApp(
                         onSelectAppIcon = viewModel::setAppIconChoice,
                         onUpdateMayaBubbleSize = viewModel::setMayaBubbleSizeDp,
                         onOpenMemoryHub = { navigateTo(JarvisRoutes.MEMORY) },
-                        onToggleOfflineMode = viewModel::setOfflineModeEnabled,
+                        onToggleOfflineMode = { enabled ->
+                            viewModel.setOfflineModeEnabled(enabled)
+                            if (enabled) {
+                                viewModel.recordOfflineSetupOpened()
+                                navController.navigate(JarvisRoutes.OFFLINE_SETUP)
+                            }
+                        },
                         onToggleOfflineWifiOnly = viewModel::setOfflineWifiOnly,
                         onDownloadOfflineModel = viewModel::downloadOfflineModel,
                         onCancelOfflineModelDownload = viewModel::cancelOfflineModelDownload,
@@ -637,6 +651,47 @@ fun JarvisApp(
                 }
                 composable(JarvisRoutes.TERMINAL) {
                     TerminalScreen(
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(JarvisRoutes.OFFLINE_SETUP) {
+                    val offlineStates by com.example.jarvis.offline.OfflineModelDownloadBus.states.collectAsStateWithLifecycle()
+                    val isBengali = uiState.language == com.example.model.AppLanguage.BENGALI
+                    val freeBytes = remember(offlineStates) { viewModel.currentOfflineFreeBytes() }
+                    val wifiConnected = remember(offlineStates) { viewModel.isOfflineWifiConnected() }
+                    com.example.jarvis.offline.OfflineSetupScreen(
+                        isBengali = isBengali,
+                        offlineWifiOnly = uiState.offlineWifiOnly,
+                        isWifiConnected = wifiConnected,
+                        freeStorageBytes = freeBytes,
+                        modelStates = offlineStates,
+                        customUrls = mapOf(
+                            com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrUrl,
+                            com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsUrl
+                        ),
+                        customSha256s = mapOf(
+                            com.example.jarvis.offline.OfflineComponentType.ASR to uiState.offlineAsrSha256,
+                            com.example.jarvis.offline.OfflineComponentType.TTS to uiState.offlineTtsSha256
+                        ),
+                        blockingBannerMessage = uiState.errorMessage,
+                        onRefresh = {
+                            viewModel.refreshOfflineModelsStatus()
+                        },
+                        onToggleWifiOnly = viewModel::setOfflineWifiOnly,
+                        onDownloadModel = viewModel::downloadOfflineModel,
+                        onCancelDownload = viewModel::cancelOfflineModelDownload,
+                        onDeleteModel = viewModel::deleteOfflineModel,
+                        onImportModel = viewModel::importOfflineModel,
+                        onSaveCustomSource = viewModel::saveCustomOfflineModelSource,
+                        onStartOffline = {
+                            if (viewModel.startOfflineIfReady()) {
+                                navController.popBackStack(JarvisRoutes.TALK, inclusive = false)
+                            }
+                        },
+                        onSwitchToOnline = {
+                            viewModel.setOfflineModeEnabled(false)
+                            navController.popBackStack()
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }

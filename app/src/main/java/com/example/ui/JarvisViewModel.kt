@@ -7180,14 +7180,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             fallbackTitle
         }
-        viewModelScope.launch {
-            prefsRepo.setOfflineModeEnabled(false)
-        }
+        // v2.49: Never fall back to Online silently. Mode stays Offline until the user chooses Online.
         com.example.diagnostics.JarvisTerminalLog.recordFailure(
             category = com.example.diagnostics.TerminalCategory.LLM,
-            stage = "FAIL",
-            component = "JarvisViewModel.offlineKillSwitch",
-            message = "Fallback to online: ${missingComponent?.logName ?: reasonMessage}"
+            stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_START_BLOCKED,
+            component = "JarvisViewModel.offlineBlock",
+            message = "missing=${missingComponent?.logName ?: "UNKNOWN"} reason=$reasonMessage (mode remains offline)"
         )
         runtimeState.update {
             it.copy(
@@ -7209,16 +7207,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             activeState == VoiceSessionState.LISTENING ||
             activeState == VoiceSessionState.SPEAKING ||
             (activeOffline != null && activeOffline.isRunning())
-        if (current.offlineModeEnabled == enabled) return
+        if (current.offlineModeEnabled == enabled && !isSessionActive) return
         val fromMode = if (current.offlineModeEnabled) "offline" else "online"
         val toMode = if (enabled) "offline" else "online"
 
-        com.example.diagnostics.JarvisTerminalLog.recordOk(
-            category = com.example.diagnostics.TerminalCategory.LLM,
-            stage = "MODE_SWITCH",
-            component = "JarvisViewModel",
-            message = "from=$fromMode to=$toMode active=$isSessionActive"
-        )
+        if (current.offlineModeEnabled != enabled) {
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = "MODE_SWITCH",
+                component = "JarvisViewModel",
+                message = "from=$fromMode to=$toMode active=$isSessionActive"
+            )
+        }
 
         if (isSessionActive) {
             lastStopWasUserEnd = true
@@ -7242,11 +7242,71 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         viewModelScope.launch {
             prefsRepo.setOfflineModeEnabled(enabled)
-            if (isSessionActive && hasMicPerm) {
+            // v2.49: When switching to Offline, do NOT auto-start — Offline Setup screen gates start.
+            if (!enabled && isSessionActive && hasMicPerm) {
                 delay(180L)
                 startVoiceCapture()
             }
         }
+    }
+
+    fun recordOfflineSetupOpened() {
+        val ctx = getApplication<android.app.Application>()
+        com.example.jarvis.offline.OfflineModelDownloadBus.refreshFromDisk(ctx)
+        val states = com.example.jarvis.offline.OfflineModelDownloadBus.states.value
+        val freeBytes = currentOfflineFreeBytes()
+        val wifi = isOfflineWifiConnected()
+        val checklist = com.example.jarvis.offline.OfflineModelConfig.evaluateSetupChecklist(
+            modelStates = states,
+            freeBytes = freeBytes,
+            isWifiConnected = wifi
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_SETUP_OPEN,
+            component = "JarvisViewModel",
+            message = "offlineMode=${uiState.value.offlineModeEnabled} wifi=$wifi free=${com.example.jarvis.offline.OfflineModelConfig.formatBytes(freeBytes)}"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_OFFLINE_CHECKLIST,
+            component = "JarvisViewModel",
+            message = "ready=${checklist.readyCount}/${checklist.totalCount} storageOk=${checklist.hasEnoughStorage} wifi=$wifi missing=${checklist.missingComponents.joinToString(",") { it.logName }}"
+        )
+    }
+
+    fun currentOfflineFreeBytes(): Long {
+        return com.example.jarvis.offline.OfflineModelFileStore(getApplication()).availableFreeBytes()
+    }
+
+    fun isOfflineWifiConnected(): Boolean {
+        return try {
+            val cm = getApplication<android.app.Application>()
+                .getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun startOfflineIfReady(): Boolean {
+        val ctx = getApplication<android.app.Application>()
+        val store = com.example.jarvis.offline.OfflineModelFileStore(ctx)
+        val missing = store.findFirstMissingComponent()
+        if (missing != null) {
+            val msg = AppStrings.get(uiState.value.language, missing.messageResId)
+            handleOfflineKillSwitch(msg, missing.missingType)
+            return false
+        }
+        viewModelScope.launch {
+            prefsRepo.setOfflineModeEnabled(true)
+        }
+        startVoiceCapture()
+        return true
     }
 
     fun setOfflineWifiOnly(wifiOnly: Boolean) {
@@ -7292,7 +7352,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             val store = com.example.jarvis.offline.OfflineModelFileStore(getApplication())
             val res = store.importFromUri(type, uri, expectedSha256)
             if (res.isSuccess) {
-                com.example.jarvis.offline.OfflineModelDownloadBus.markInstalled(getApplication(), type)
+                val sha = runCatching {
+                    com.example.jarvis.offline.OfflineModelConfig.computeSha256(res.getOrThrow())
+                }.getOrNull()
+                com.example.jarvis.offline.OfflineModelDownloadBus.markInstalled(getApplication(), type, sha)
             } else {
                 val err = res.exceptionOrNull()?.message.orEmpty()
                 com.example.jarvis.offline.OfflineModelDownloadBus.markFailed(type, err)

@@ -970,6 +970,37 @@
     <string name="offline_download_channel_name">অফলাইন মডেল ডাউনলোড</string>
     <!-- v2.48 Live Start Crash Fix & Home Mode Switch -->
     <string name="live_could_not_start">লাইভ চালু হয়নি</string>
+    <!-- v2.49 Offline Setup Page -->
+    <string name="offline_setup_title">অফলাইন সেটআপ</string>
+    <string name="offline_setup_subtitle">অফলাইন মোড শুরু করার আগে তিনটি উপাদানই প্রস্তুত থাকতে হবে। আপনি অনলাইনে না যাওয়া পর্যন্ত মোড অফলাইনেই থাকবে।</string>
+    <string name="offline_setup_checklist_title">সেটআপ চেকলিস্ট</string>
+    <string name="offline_setup_check_wifi_optional">ওয়াই-ফাই সংযুক্ত (ঐচ্ছিক)</string>
+    <string name="offline_setup_check_wifi_yes">ওয়াই-ফাই সংযুক্ত আছে</string>
+    <string name="offline_setup_check_wifi_no">ওয়াই-ফাই নেই — শুধু ওয়াই-ফাই চালু থাকলে ডাউনলোড অপেক্ষা করবে</string>
+    <string name="offline_setup_check_storage">বাকি উপাদানের জন্য খালি জায়গা</string>
+    <string name="offline_setup_check_storage_ok_fmt">আছে: %1$s · প্রয়োজন: %2$s</string>
+    <string name="offline_setup_check_storage_low_fmt">আছে: %1$s · অন্তত %2$s খালি জায়গা প্রয়োজন</string>
+    <string name="offline_setup_check_components_fmt">প্রস্তুত উপাদান: %1$d / %2$d</string>
+    <string name="offline_setup_check_internet_off">সেটআপের পর ইন্টারনেট বন্ধ রাখা যাবে</string>
+    <string name="offline_setup_check_internet_off_desc">কোনো ক্লাউড কল ছাড়াই অ্যাপের প্রাইভেট স্টোরেজে চলবে</string>
+    <string name="offline_status_not_installed_short">নেই</string>
+    <string name="offline_status_downloading_short">ডাউনলোড হচ্ছে</string>
+    <string name="offline_status_ready_short">প্রস্তুত</string>
+    <string name="offline_status_failed_short">ব্যর্থ</string>
+    <string name="offline_status_reason_ready">যাচাইকৃত ও অ্যাপের প্রাইভেট ফাইলে সংরক্ষিত</string>
+    <string name="offline_status_reason_missing_no_link">ফাইল নেই · এখনো যাচাইকৃত ডাউনলোড লিংক নেই</string>
+    <string name="offline_status_reason_missing_downloadable">ফাইল নেই · ডাউনলোড করুন বা ফাইল যোগ করুন</string>
+    <string name="offline_import_file">ফাইল থেকে যোগ করুন</string>
+    <string name="offline_start_button">শুরু করুন</string>
+    <string name="offline_switch_to_online">অনলাইনে যান</string>
+    <string name="offline_no_verified_link">এখনো যাচাইকৃত ডাউনলোড লিংক নেই</string>
+    <string name="offline_size_and_required_fmt">আকার: %1$s · প্রয়োজন: %2$s খালি জায়গা (আকার + ৫০০ এমবি)</string>
+    <string name="offline_source_label">উৎস</string>
+    <string name="offline_license_label">লাইসেন্স নোট</string>
+    <string name="offline_tap_to_open_hint">অফিসিয়াল পেজ খুলতে লিংকে ট্যাপ করুন</string>
+    <string name="offline_setup_blocking_fmt">এখনো অফলাইন শুরু করা যাবে না। নেই: %1$s। আগে তিনটি উপাদানই ইনস্টল বা ইম্পোর্ট করুন।</string>
+    <string name="offline_setup_all_ready">তিনটি উপাদানই প্রস্তুত। এখন অফলাইন মোড শুরু করতে পারবেন।</string>
+    <string name="offline_setup_refresh">স্ট্যাটাস রিফ্রেশ করুন</string>
 </resources>
 
 

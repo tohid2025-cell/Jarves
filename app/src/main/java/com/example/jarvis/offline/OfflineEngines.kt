@@ -174,25 +174,33 @@ class OfflineModelFileStore(private val context: Context) {
                 return Result.failure(IllegalStateException("Selected file is empty"))
             }
 
+            val actualSha = OfflineModelConfig.computeSha256(part)
             val cleanExpected = expectedSha256.trim().lowercase(Locale.US)
+                .ifEmpty { OfflineModelConfig.specFor(type).expectedSha256.trim().lowercase(Locale.US) }
             if (cleanExpected.isNotEmpty()) {
                 JarvisTerminalLog.recordOk(
                     category = TerminalCategory.SERVICE,
                     stage = OfflineModelConfig.STAGE_MODEL_VERIFY,
                     component = "OfflineModelFileStore",
-                    message = "Verifying imported ${type.logName} model SHA-256"
+                    message = "model=${type.logName} verifying SHA-256 actual=${actualSha.take(12)}..."
                 )
-                val actual = OfflineModelConfig.computeSha256(part)
-                if (!OfflineModelConfig.verifySha256(actual, cleanExpected)) {
+                if (!OfflineModelConfig.verifySha256(actualSha, cleanExpected)) {
                     part.delete()
                     JarvisTerminalLog.recordFailure(
                         category = TerminalCategory.SERVICE,
                         stage = OfflineModelConfig.STAGE_MODEL_FAILED,
                         component = "OfflineModelFileStore",
-                        message = "Imported ${type.logName} model SHA-256 mismatch; file deleted"
+                        message = "model=${type.logName} imported SHA-256 mismatch; file deleted"
                     )
                     return Result.failure(IllegalStateException("SHA-256 verification failed"))
                 }
+            } else {
+                JarvisTerminalLog.recordOk(
+                    category = TerminalCategory.SERVICE,
+                    stage = OfflineModelConfig.STAGE_MODEL_VERIFY,
+                    component = "OfflineModelFileStore",
+                    message = "model=${type.logName} computed SHA-256=${actualSha.take(12)}... (no vendor hash published)"
+                )
             }
 
             if (target.exists()) target.delete()
@@ -200,6 +208,12 @@ class OfflineModelFileStore(private val context: Context) {
                 part.copyTo(target, overwrite = true)
                 part.delete()
             }
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.SERVICE,
+                stage = OfflineModelConfig.STAGE_MODEL_READY,
+                component = "OfflineModelFileStore",
+                message = "model=${type.logName} imported (${OfflineModelConfig.formatBytes(target.length())}) sha256=${actualSha.take(12)}..."
+            )
             JarvisTerminalLog.recordOk(
                 category = TerminalCategory.SERVICE,
                 stage = OfflineModelConfig.STAGE_MODEL_INSTALLED,

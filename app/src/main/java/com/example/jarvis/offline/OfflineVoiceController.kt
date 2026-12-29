@@ -78,9 +78,9 @@ class OfflineVoiceController(
                     val localizedMsg = context.getString(missing.messageResId)
                     JarvisTerminalLog.recordFailure(
                         category = TerminalCategory.LLM,
-                        stage = "FAIL",
+                        stage = OfflineModelConfig.STAGE_OFFLINE_START_BLOCKED,
                         component = "OfflineVoiceController",
-                        message = "Offline start blocked: missing component=${missing.missingType.logName}"
+                        message = "missing=${missing.missingType.logName} reason=$localizedMsg"
                     )
                     running.set(false)
                     withContext(Dispatchers.Main) {

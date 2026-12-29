@@ -35,10 +35,28 @@ data class OfflineModelSpec(
     val expectedSha256: String,
     val requiresUserSource: Boolean,
     val sourceNoteEn: String,
-    val sourceNoteBn: String
+    val sourceNoteBn: String,
+    val officialPageName: String = "",
+    val officialPageUrl: String = "",
+    val licenseNoteEn: String = "",
+    val licenseNoteBn: String = ""
 ) {
     val sizeLabel: String
         get() = OfflineModelConfig.formatBytes(approxSizeBytes)
+
+    val requiredFreeBytes: Long
+        get() = approxSizeBytes + OfflineModelConfig.REQUIRED_FREE_BUFFER_BYTES
+
+    val requiredFreeLabel: String
+        get() = OfflineModelConfig.formatBytes(requiredFreeBytes)
+
+    fun effectiveDownloadUrl(customUrl: String = ""): String =
+        customUrl.trim().ifBlank { downloadUrl.trim() }
+
+    fun hasVerifiedDownloadUrl(customUrl: String = ""): Boolean {
+        val url = effectiveDownloadUrl(customUrl)
+        return url.startsWith("https://", ignoreCase = true)
+    }
 }
 
 data class OfflineModelRuntimeState(
@@ -47,13 +65,31 @@ data class OfflineModelRuntimeState(
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val errorMessage: String? = null,
-    val localFileSizeBytes: Long = 0L
+    val localFileSizeBytes: Long = 0L,
+    val verifiedSha256: String? = null
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
     val progressPercent: Int
         get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+}
+
+data class OfflineSetupChecklistResult(
+    val isWifiConnected: Boolean,
+    val freeBytes: Long,
+    val requiredFreeBytesForMissing: Long,
+    val hasEnoughStorage: Boolean,
+    val readyCount: Int,
+    val totalCount: Int,
+    val missingComponents: List<OfflineComponentType>,
+    val allReady: Boolean
+) {
+    val startButtonEnabled: Boolean
+        get() = allReady
+
+    val firstMissing: OfflineComponentType?
+        get() = missingComponents.firstOrNull()
 }
 
 data class StorageCheckResult(
@@ -74,7 +110,8 @@ data class ModeSwitchEvent(
  * Update model names, URLs, sizes, and SHA-256 hashes here without touching controllers or UI.
  *
  * Security & honesty notes:
- * - Gemma 3 1B INT4 uses the real published MediaPipe LiteRT task artifact & SHA-256.
+ * - Gemma 3 1B INT4 has an official Hugging Face page (litert-community/Gemma3-1B-IT) governed
+ *   by Google's Gemma Terms of Use, plus a verified SHA-256 direct mirror URL.
  * - Sarvam Edge mobile ASR/TTS binaries are NOT publicly hosted without enterprise access,
  *   so their default download URLs and SHA-256 hashes are intentionally left empty rather
  *   than fabricating fake URLs or checksums. Users can supply an authorized URL + SHA-256
@@ -90,6 +127,9 @@ object OfflineModelConfig {
 
     // Terminal event stages (all appear in Copy Full Log under 500-event cap)
     const val STAGE_MODE_SWITCH = "MODE_SWITCH"
+    const val STAGE_OFFLINE_SETUP_OPEN = "OFFLINE_SETUP_OPEN"
+    const val STAGE_OFFLINE_CHECKLIST = "OFFLINE_CHECKLIST"
+    const val STAGE_OFFLINE_START_BLOCKED = "OFFLINE_START_BLOCKED"
     const val STAGE_OFFLINE_SESSION_START = "OFFLINE_SESSION_START"
     const val STAGE_OFFLINE_STT_RESULT = "OFFLINE_STT_RESULT"
     const val STAGE_OFFLINE_LLM_RESULT = "OFFLINE_LLM_RESULT"
@@ -97,6 +137,7 @@ object OfflineModelConfig {
     const val STAGE_MODEL_DOWNLOAD_START = "MODEL_DOWNLOAD_START"
     const val STAGE_MODEL_PROGRESS = "MODEL_PROGRESS"
     const val STAGE_MODEL_VERIFY = "MODEL_VERIFY"
+    const val STAGE_MODEL_READY = "MODEL_READY"
     const val STAGE_MODEL_INSTALLED = "MODEL_INSTALLED"
     const val STAGE_MODEL_FAILED = "MODEL_FAILED"
 
@@ -111,8 +152,12 @@ object OfflineModelConfig {
             downloadUrl = "",
             expectedSha256 = "",
             requiresUserSource = true,
-            sourceNoteEn = "No public binary URL yet. Add your authorized Sarvam Edge URL + SHA-256 or import the file.",
-            sourceNoteBn = "পাবলিক ডাউনলোড লিংক নেই। অনুমোদিত সার্ভাম এজ লিংক + SHA-256 দিন অথবা ফাইল ইম্পোর্ট করুন।"
+            sourceNoteEn = "No verified download link yet. Import an authorized file or add a verified HTTPS URL + SHA-256.",
+            sourceNoteBn = "এখনো যাচাইকৃত ডাউনলোড লিংক নেই। অনুমোদিত ফাইল যোগ করুন অথবা HTTPS লিংক + SHA-256 দিন।",
+            officialPageName = "Sarvam AI – Sarvam Edge",
+            officialPageUrl = "https://www.sarvam.ai",
+            licenseNoteEn = "Distributed via Sarvam AI enterprise/developer access; no public direct download exists.",
+            licenseNoteBn = "সার্ভাম এআই এন্টারপ্রাইজ/ডেভেলপার অনুমোদনের মাধ্যমে পাওয়া যায়; পাবলিক সরাসরি ডাউনলোড নেই।"
         ),
         OfflineModelSpec(
             id = "gemma3_1b_it_int4",
@@ -124,8 +169,12 @@ object OfflineModelConfig {
             downloadUrl = "https://huggingface.co/naughtyeth/gemma3-1b-it-int4/resolve/main/gemma3-1b-it-int4.task",
             expectedSha256 = "e3d981c01aeaaac69a84ffa0d4be13281b3176731063f1bea1c9fe6887bd9dee",
             requiresUserSource = false,
-            sourceNoteEn = "LiteRT / MediaPipe task bundle stored privately in app files.",
-            sourceNoteBn = "অ্যাপের প্রাইভেট স্টোরেজে সংরক্ষিত LiteRT / MediaPipe মডেল ফাইল।"
+            sourceNoteEn = "Direct mirror download (SHA-256 verified) saved to app-private storage.",
+            sourceNoteBn = "সরাসরি মিরর ডাউনলোড (SHA-256 যাচাইকৃত), অ্যাপের প্রাইভেট স্টোরেজে সংরক্ষিত।",
+            officialPageName = "Hugging Face – litert-community/Gemma3-1B-IT",
+            officialPageUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
+            licenseNoteEn = "Official weights require accepting Google's Gemma Terms of Use on Hugging Face before downloading.",
+            licenseNoteBn = "অফিসিয়াল মডেল ডাউনলোডের আগে Hugging Face পেজে Google-এর Gemma Terms of Use গ্রহণ করতে হবে।"
         ),
         OfflineModelSpec(
             id = "sarvam_edge_tts_bn_en",
@@ -137,8 +186,12 @@ object OfflineModelConfig {
             downloadUrl = "",
             expectedSha256 = "",
             requiresUserSource = true,
-            sourceNoteEn = "No public binary URL yet. Add your authorized Sarvam Edge URL + SHA-256 or import the file.",
-            sourceNoteBn = "পাবলিক ডাউনলোড লিংক নেই। অনুমোদিত সার্ভাম এজ লিংক + SHA-256 দিন অথবা ফাইল ইম্পোর্ট করুন।"
+            sourceNoteEn = "No verified download link yet. Import an authorized file or add a verified HTTPS URL + SHA-256.",
+            sourceNoteBn = "এখনো যাচাইকৃত ডাউনলোড লিংক নেই। অনুমোদিত ফাইল যোগ করুন অথবা HTTPS লিংক + SHA-256 দিন।",
+            officialPageName = "Sarvam AI – Sarvam Edge",
+            officialPageUrl = "https://www.sarvam.ai",
+            licenseNoteEn = "Distributed via Sarvam AI enterprise/developer access; no public direct download exists.",
+            licenseNoteBn = "সার্ভাম এআই এন্টারপ্রাইজ/ডেভেলপার অনুমোদনের মাধ্যমে পাওয়া যায়; পাবলিক সরাসরি ডাউনলোড নেই।"
         )
     )
 
@@ -149,6 +202,39 @@ object OfflineModelConfig {
         OfflineComponentType.ASR -> R.string.offline_missing_stt
         OfflineComponentType.LLM -> R.string.offline_missing_llm
         OfflineComponentType.TTS -> R.string.offline_missing_tts
+    }
+
+    /**
+     * Pure evaluator for the Offline setup checklist and Start button gating.
+     */
+    fun evaluateSetupChecklist(
+        modelStates: Map<OfflineComponentType, OfflineModelRuntimeState>,
+        freeBytes: Long,
+        isWifiConnected: Boolean
+    ): OfflineSetupChecklistResult {
+        val orderedTypes = listOf(
+            OfflineComponentType.ASR,
+            OfflineComponentType.LLM,
+            OfflineComponentType.TTS
+        )
+        val missing = orderedTypes.filter { type ->
+            modelStates[type]?.status != OfflineModelStatus.INSTALLED
+        }
+        val missingModelBytes = missing.sumOf { specFor(it).approxSizeBytes }
+        val requiredFreeForMissing = if (missing.isEmpty()) 0L else missingModelBytes + REQUIRED_FREE_BUFFER_BYTES
+        val safeFree = freeBytes.coerceAtLeast(0L)
+        val hasEnoughStorage = missing.isEmpty() || safeFree >= requiredFreeForMissing
+        val readyCount = orderedTypes.size - missing.size
+        return OfflineSetupChecklistResult(
+            isWifiConnected = isWifiConnected,
+            freeBytes = safeFree,
+            requiredFreeBytesForMissing = requiredFreeForMissing,
+            hasEnoughStorage = hasEnoughStorage,
+            readyCount = readyCount,
+            totalCount = orderedTypes.size,
+            missingComponents = missing,
+            allReady = missing.isEmpty()
+        )
     }
 
     /**

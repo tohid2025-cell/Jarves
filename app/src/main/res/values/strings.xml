@@ -970,6 +970,37 @@
     <string name="offline_download_channel_name">Offline model downloads</string>
     <!-- v2.48 Live Start Crash Fix & Home Mode Switch -->
     <string name="live_could_not_start">Live could not start</string>
+    <!-- v2.49 Offline Setup Page -->
+    <string name="offline_setup_title">Offline setup</string>
+    <string name="offline_setup_subtitle">All three on-device components must be Ready before starting offline mode. Mode stays Offline until you switch to Online.</string>
+    <string name="offline_setup_checklist_title">Setup checklist</string>
+    <string name="offline_setup_check_wifi_optional">Wi-Fi connected (optional)</string>
+    <string name="offline_setup_check_wifi_yes">Connected to Wi-Fi</string>
+    <string name="offline_setup_check_wifi_no">Not on Wi-Fi — downloads wait if Wi-Fi-only is on</string>
+    <string name="offline_setup_check_storage">Free storage for missing components</string>
+    <string name="offline_setup_check_storage_ok_fmt">Available: %1$s · Needed: %2$s</string>
+    <string name="offline_setup_check_storage_low_fmt">Available: %1$s · Need at least %2$s</string>
+    <string name="offline_setup_check_components_fmt">Components Ready: %1$d / %2$d</string>
+    <string name="offline_setup_check_internet_off">Internet off allowed after setup</string>
+    <string name="offline_setup_check_internet_off_desc">Runs locally in app-private storage with zero cloud calls</string>
+    <string name="offline_status_not_installed_short">Not installed</string>
+    <string name="offline_status_downloading_short">Downloading</string>
+    <string name="offline_status_ready_short">Ready</string>
+    <string name="offline_status_failed_short">Failed</string>
+    <string name="offline_status_reason_ready">Verified and stored in app-private files</string>
+    <string name="offline_status_reason_missing_no_link">File not present · No verified download link yet</string>
+    <string name="offline_status_reason_missing_downloadable">File not present · Download or import a file</string>
+    <string name="offline_import_file">Import file</string>
+    <string name="offline_start_button">Start offline</string>
+    <string name="offline_switch_to_online">Switch to Online</string>
+    <string name="offline_no_verified_link">No verified download link yet</string>
+    <string name="offline_size_and_required_fmt">Size: %1$s · Required free: %2$s (size + 500 MB)</string>
+    <string name="offline_source_label">Source</string>
+    <string name="offline_license_label">Licence note</string>
+    <string name="offline_tap_to_open_hint">Tap link to open official page</string>
+    <string name="offline_setup_blocking_fmt">Cannot start offline yet. Missing: %1$s. Install or import all three components first.</string>
+    <string name="offline_setup_all_ready">All three components are Ready. You can start offline mode now.</string>
+    <string name="offline_setup_refresh">Refresh status</string>
 </resources>
 
 

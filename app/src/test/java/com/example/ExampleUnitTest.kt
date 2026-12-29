@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v248VersionManifestMatchesBuildConfig() {
-        assertEquals(59, BuildConfig.VERSION_CODE)
-        assertEquals("2.48", BuildConfig.VERSION_NAME)
+    fun v249VersionManifestMatchesBuildConfig() {
+        assertEquals(60, BuildConfig.VERSION_CODE)
+        assertEquals("2.49", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(59, parsed!!.versionCode)
-        assertEquals("2.48", parsed.versionName)
+        assertEquals(60, parsed!!.versionCode)
+        assertEquals("2.49", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.48"))
-        assertTrue(parsed.changelogBn.contains("v2.48"))
+        assertTrue(parsed.changelogEn.contains("v2.49"))
+        assertTrue(parsed.changelogBn.contains("v2.49"))
     }
 
     @Test
@@ -3203,6 +3203,62 @@ class ExampleUnitTest {
         assertEquals(10, frames.size)
         assertTrue(frames.first().contains("Fake0.method0"))
         assertTrue(frames.last().contains("Fake9.method9"))
+    }
+
+    @Test
+    fun v249OfflineSetupChecklistAndSourceUnitTests() {
+        val cfg = com.example.jarvis.offline.OfflineModelConfig
+        val asr = com.example.jarvis.offline.OfflineComponentType.ASR
+        val llm = com.example.jarvis.offline.OfflineComponentType.LLM
+        val tts = com.example.jarvis.offline.OfflineComponentType.TTS
+
+        // 1. Start button disabled whenever ANY component is missing
+        val ready = { t: com.example.jarvis.offline.OfflineComponentType ->
+            com.example.jarvis.offline.OfflineModelRuntimeState(
+                type = t,
+                status = com.example.jarvis.offline.OfflineModelStatus.INSTALLED
+            )
+        }
+        val noneReady = cfg.evaluateSetupChecklist(emptyMap(), freeBytes = 5_000_000_000L, isWifiConnected = true)
+        assertFalse(noneReady.startButtonEnabled)
+        assertEquals(0, noneReady.readyCount)
+        assertEquals(listOf(asr, llm, tts), noneReady.missingComponents)
+
+        val missingTts = cfg.evaluateSetupChecklist(
+            mapOf(asr to ready(asr), llm to ready(llm)),
+            freeBytes = 5_000_000_000L,
+            isWifiConnected = false
+        )
+        assertFalse(missingTts.startButtonEnabled)
+        assertEquals(2, missingTts.readyCount)
+        assertEquals(listOf(tts), missingTts.missingComponents)
+
+        val allReady = cfg.evaluateSetupChecklist(
+            mapOf(asr to ready(asr), llm to ready(llm), tts to ready(tts)),
+            freeBytes = 0L,
+            isWifiConnected = false
+        )
+        assertTrue(allReady.startButtonEnabled)
+        assertEquals(3, allReady.readyCount)
+        assertTrue(allReady.missingComponents.isEmpty())
+
+        // 2. Storage calculation includes size + 500 MB buffer for all missing models
+        val expectedNeeded = cfg.specFor(asr).approxSizeBytes +
+            cfg.specFor(llm).approxSizeBytes +
+            cfg.specFor(tts).approxSizeBytes +
+            cfg.REQUIRED_FREE_BUFFER_BYTES
+        assertEquals(expectedNeeded, noneReady.requiredFreeBytesForMissing)
+        val lowStorage = cfg.evaluateSetupChecklist(emptyMap(), freeBytes = expectedNeeded - 1L, isWifiConnected = true)
+        assertFalse(lowStorage.hasEnoughStorage)
+
+        // 3. Honest source metadata
+        assertFalse(cfg.specFor(asr).hasVerifiedDownloadUrl())
+        assertFalse(cfg.specFor(tts).hasVerifiedDownloadUrl())
+        assertTrue(cfg.specFor(llm).hasVerifiedDownloadUrl())
+        assertTrue(cfg.specFor(asr).officialPageUrl.startsWith("https://"))
+        assertTrue(cfg.specFor(llm).officialPageUrl.startsWith("https://"))
+        assertTrue(cfg.specFor(tts).officialPageUrl.startsWith("https://"))
+        assertTrue(cfg.specFor(llm).licenseNoteEn.contains("Gemma Terms of Use"))
     }
 }
 

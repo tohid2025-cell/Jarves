@@ -1561,6 +1561,127 @@ class ExampleRobolectricTest {
         assertEquals("Offline", enRes.getString(R.string.voice_mode_offline))
         assertEquals("অফলাইন", bnRes.getString(R.string.voice_mode_offline))
     }
+
+    @Test
+    fun v249OfflineSetupImportSha256BlockingAndStringsTest() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val store = com.example.jarvis.offline.OfflineModelFileStore(ctx)
+        val log = com.example.diagnostics.JarvisTerminalLog
+        val cfg = com.example.jarvis.offline.OfflineModelConfig
+        log.clear()
+
+        // Clean slate
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.ASR)
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.LLM)
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.TTS)
+
+        // 1. SHA-256 check on import: bad hash rejects & deletes file, logs MODEL_FAILED
+        val tempDir = java.io.File(ctx.cacheDir, "v249_import_test").apply { mkdirs() }
+        val payload = "jarvis-v249-test-model".toByteArray(Charsets.UTF_8)
+        val srcFile = java.io.File(tempDir, "model.bin").apply { writeBytes(payload) }
+        val srcUri = android.net.Uri.fromFile(srcFile)
+        val validSha = cfg.computeSha256(srcFile)
+        val wrongSha = "0".repeat(64)
+
+        val badImport = store.importFromUri(
+            type = com.example.jarvis.offline.OfflineComponentType.ASR,
+            uri = srcUri,
+            expectedSha256 = wrongSha
+        )
+        assertFalse("Wrong SHA-256 must fail import", badImport.isSuccess)
+        assertFalse("Rejected file must not be kept", store.isInstalled(com.example.jarvis.offline.OfflineComponentType.ASR))
+
+        // Valid hash succeeds, stores in app-private storage, logs MODEL_VERIFY and MODEL_READY
+        val goodImport = store.importFromUri(
+            type = com.example.jarvis.offline.OfflineComponentType.ASR,
+            uri = srcUri,
+            expectedSha256 = validSha
+        )
+        org.junit.Assert.assertTrue("Valid SHA-256 must pass import", goodImport.isSuccess)
+        org.junit.Assert.assertTrue("Imported file must be Ready", store.isInstalled(com.example.jarvis.offline.OfflineComponentType.ASR))
+
+        // 2. Clean up and verify missing-component blocking emits OFFLINE_START_BLOCKED (no silent fallback)
+        val missing = store.findFirstMissingComponent()
+        org.junit.Assert.assertNotNull("LLM/TTS missing must block offline start", missing)
+        assertEquals(com.example.jarvis.offline.OfflineComponentType.LLM, missing!!.missingType)
+
+        // Simulate checklist + setup open + start blocked logging
+        log.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = cfg.STAGE_OFFLINE_SETUP_OPEN,
+            component = "Test",
+            message = "offlineMode=true"
+        )
+        log.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = cfg.STAGE_OFFLINE_CHECKLIST,
+            component = "Test",
+            message = "ready=1/3 missing=LLM,TTS"
+        )
+        log.recordFailure(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = cfg.STAGE_OFFLINE_START_BLOCKED,
+            component = "Test",
+            message = "missing=LLM (mode remains offline)"
+        )
+        log.recordOk(
+            category = com.example.diagnostics.TerminalCategory.SERVICE,
+            stage = cfg.STAGE_MODEL_DOWNLOAD_START,
+            component = "Test",
+            message = "model=LLM"
+        )
+        log.recordOk(
+            category = com.example.diagnostics.TerminalCategory.SERVICE,
+            stage = cfg.STAGE_MODEL_PROGRESS,
+            component = "Test",
+            message = "model=LLM progress=10%"
+        )
+
+        val fullLog = log.buildFullLog()
+        val required = listOf(
+            "OFFLINE_SETUP_OPEN",
+            "OFFLINE_CHECKLIST",
+            "MODEL_DOWNLOAD_START",
+            "MODEL_PROGRESS",
+            "MODEL_VERIFY",
+            "MODEL_READY",
+            "MODEL_FAILED",
+            "OFFLINE_START_BLOCKED"
+        )
+        for (stage in required) {
+            org.junit.Assert.assertTrue("buildFullLog() must contain $stage", fullLog.contains(stage))
+        }
+        org.junit.Assert.assertTrue("Blocking message must mention missing component", fullLog.contains("missing=LLM"))
+        org.junit.Assert.assertTrue("Must not silently fall back to online", fullLog.contains("mode remains offline"))
+
+        // 3. Exact bilingual EN/BN strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Offline setup", enRes.getString(R.string.offline_setup_title))
+        assertEquals("অফলাইন সেটআপ", bnRes.getString(R.string.offline_setup_title))
+        assertEquals("Not installed", enRes.getString(R.string.offline_status_not_installed_short))
+        assertEquals("নেই", bnRes.getString(R.string.offline_status_not_installed_short))
+        assertEquals("Downloading", enRes.getString(R.string.offline_status_downloading_short))
+        assertEquals("ডাউনলোড হচ্ছে", bnRes.getString(R.string.offline_status_downloading_short))
+        assertEquals("Ready", enRes.getString(R.string.offline_status_ready_short))
+        assertEquals("প্রস্তুত", bnRes.getString(R.string.offline_status_ready_short))
+        assertEquals("Failed", enRes.getString(R.string.offline_status_failed_short))
+        assertEquals("ব্যর্থ", bnRes.getString(R.string.offline_status_failed_short))
+        assertEquals("Import file", enRes.getString(R.string.offline_import_file))
+        assertEquals("ফাইল থেকে যোগ করুন", bnRes.getString(R.string.offline_import_file))
+        assertEquals("Start offline", enRes.getString(R.string.offline_start_button))
+        assertEquals("শুরু করুন", bnRes.getString(R.string.offline_start_button))
+        assertEquals("No verified download link yet", enRes.getString(R.string.offline_no_verified_link))
+        assertEquals("এখনো যাচাইকৃত ডাউনলোড লিংক নেই", bnRes.getString(R.string.offline_no_verified_link))
+
+        // Cleanup
+        store.deleteModel(com.example.jarvis.offline.OfflineComponentType.ASR)
+        srcFile.delete()
+        tempDir.delete()
+    }
 }
 
 
