@@ -91,6 +91,7 @@ enum class SettingsCategory(
     LANGUAGE(R.string.settings_cat_language, R.string.settings_cat_language_desc, "settings_cat_language"),
     VOICE(R.string.settings_cat_voice, R.string.settings_cat_voice_desc, "settings_cat_voice"),
     MAYA(R.string.settings_cat_maya, R.string.settings_cat_maya_desc, "settings_cat_maya"),
+    SKILLS(R.string.settings_cat_skills, R.string.settings_cat_skills_desc, "settings_cat_skills"),
     MEMORY(R.string.settings_cat_memory, R.string.settings_cat_memory_desc, "settings_cat_memory"),
     MUSIC(R.string.settings_cat_music, R.string.settings_cat_music_desc, "settings_cat_music"),
     PHONE_CONTROL(R.string.settings_cat_phone_control, R.string.settings_cat_phone_control_desc, "settings_cat_phone_control"),
@@ -105,6 +106,7 @@ fun SettingsCategory.icon(): ImageVector = when (this) {
     SettingsCategory.LANGUAGE -> Icons.Default.Info
     SettingsCategory.VOICE -> Icons.Default.PlayArrow
     SettingsCategory.MAYA -> Icons.Default.Face
+    SettingsCategory.SKILLS -> Icons.Default.Build
     SettingsCategory.MEMORY -> Icons.Default.CheckCircle
     SettingsCategory.MUSIC -> Icons.Default.PlayArrow
     SettingsCategory.PHONE_CONTROL -> Icons.Default.Call

@@ -452,6 +452,8 @@ fun JarvisApp(
                     )
                 }
                 composable(JarvisRoutes.SETTINGS) {
+                    val installedSkills by viewModel.installedSkills.collectAsStateWithLifecycle()
+                    val skillDownloadState by viewModel.skillDownloadState.collectAsStateWithLifecycle()
                     SettingsScreen(
                         uiState = uiState,
                         onSelectLanguage = viewModel::setLanguage,
@@ -530,6 +532,13 @@ fun JarvisApp(
                         },
                         onSaveMayaBehaviorInstructions = viewModel::saveMayaBehaviorInstructions,
                         onResetMayaBehaviorInstructions = viewModel::resetMayaBehaviorInstructions,
+                        installedSkills = installedSkills,
+                        skillDownloadState = skillDownloadState,
+                        onDownloadCatalogSkill = viewModel::downloadCatalogSkill,
+                        onDownloadCustomSkill = viewModel::downloadCustomSkill,
+                        onCancelSkillDownload = viewModel::cancelSkillDownload,
+                        onToggleSkillEnabled = viewModel::setSkillEnabled,
+                        onDeleteSkill = viewModel::deleteSkill,
                         onAddMayaCustomForbiddenItem = viewModel::addMayaCustomForbiddenItem,
                         onToggleMayaCustomForbiddenItem = viewModel::toggleMayaCustomForbiddenItem,
                         onRemoveMayaCustomForbiddenItem = viewModel::removeMayaCustomForbiddenItem,

@@ -284,6 +284,7 @@ class JarvisRepository(private val dao: JarvisDao) {
         mayaCustomForbiddenBehaviors: String = "",
         mayaCustomForbiddenItems: List<CustomForbiddenItem> = emptyList(),
         mayaBehaviorInstructions: String = "",
+        activeSkillsBlock: String = "",
         recurringRequests: List<RecurringRequestItem> = emptyList(),
         sharedMemoryEnabled: Boolean = true,
         capabilitiesBlock: String = ""
@@ -337,8 +338,14 @@ class JarvisRepository(private val dao: JarvisDao) {
             builder.appendLine("You are Jarvis, a fast real-time multimodal voice assistant on the user's Android phone.")
             builder.appendLine(identityRule)
             builder.appendLine(langInstruction)
+            builder.appendLine(com.example.model.AssistantBehaviorRules.sharedRulesBlock(language))
+            builder.appendLine(com.example.model.MayaBehaviorConfig.emergencyRuleBlock(language))
         }
         builder.appendLine("When camera or screen frames are shared, look at them carefully—read visible text accurately and answer directly about what is on the camera or screen.")
+        if (activeSkillsBlock.isNotBlank()) {
+            builder.appendLine()
+            builder.appendLine(activeSkillsBlock)
+        }
         if (capabilitiesBlock.isNotBlank()) {
             builder.appendLine()
             builder.appendLine(capabilitiesBlock)

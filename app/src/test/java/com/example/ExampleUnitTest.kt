@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(61, BuildConfig.VERSION_CODE)
-        assertEquals("2.50", BuildConfig.VERSION_NAME)
+        assertEquals(62, BuildConfig.VERSION_CODE)
+        assertEquals("2.51", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(61, parsed!!.versionCode)
-        assertEquals("2.50", parsed.versionName)
+        assertEquals(62, parsed!!.versionCode)
+        assertEquals("2.51", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.50"))
-        assertTrue(parsed.changelogBn.contains("v2.50"))
+        assertTrue(parsed.changelogEn.contains("v2.51"))
+        assertTrue(parsed.changelogBn.contains("v2.51"))
     }
 
     @Test
@@ -1895,10 +1895,11 @@ class ExampleUnitTest {
     @Test
     fun v231SettingsHubCategoriesCoverAllSections() {
         val cats = com.example.ui.screens.SettingsCategory.entries
-        assertEquals(11, cats.size)
+        assertEquals(12, cats.size)
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.LANGUAGE))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.VOICE))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MAYA))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.SKILLS))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MEMORY))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MUSIC))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.PHONE_CONTROL))
@@ -3385,6 +3386,102 @@ class ExampleUnitTest {
         val msgEn = cfg.buildSafeEmergencyFallbackMessage(com.example.model.AppLanguage.ENGLISH)
         assertTrue(msgBn.contains("৯৯৯") && msgBn.contains("১০৯") && msgBn.contains("১৬২৬৩"))
         assertTrue(msgEn.contains("999") && msgEn.contains("109") && msgEn.contains("16263"))
+    }
+
+    @Test
+    fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
+        // 1. Version bump check (v2.51 / 62)
+        assertEquals(62, BuildConfig.VERSION_CODE)
+        assertEquals("2.51", BuildConfig.VERSION_NAME)
+
+        // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
+        val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
+        val rulesBn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.BENGALI)
+        assertTrue(rulesEn.contains("Recognize serious moments") && rulesEn.contains("zero joking"))
+        assertTrue(rulesEn.contains("Understand playfulness") && rulesEn.contains("extra humor"))
+        assertTrue(rulesEn.contains("never claim to be that person"))
+        assertTrue(rulesEn.contains("state clearly that you are an AI"))
+        assertTrue(rulesBn.contains("সিরিয়াস মুহূর্ত চিনবে") && rulesBn.contains("কোনো ঠাট্টা নয়"))
+        assertTrue(rulesBn.contains("অতিরিক্ত মজা") && rulesBn.contains("নিজেকে দাবি করবে না"))
+
+        val mayaEn = com.example.model.PersonaPromptBuilder.buildMayaInstructions(
+            language = com.example.model.AppLanguage.ENGLISH,
+            activeMoods = setOf(com.example.model.MayaMoodPreset.WARM_CARING),
+            behaviorInstructions = "USER_CUSTOM_TAIL_MARKER"
+        )
+        assertTrue(mayaEn.indexOf("SHARED BEHAVIOR RULES") < mayaEn.indexOf("USER_CUSTOM_TAIL_MARKER"))
+        assertTrue(mayaEn.indexOf("EMERGENCY & LIFE-SAFETY RULE") < mayaEn.indexOf("USER_CUSTOM_TAIL_MARKER"))
+
+        val jarvisPrompt = JarvisRepository(FakeJarvisDao()).buildSystemPrompt(
+            language = com.example.model.AppLanguage.BENGALI,
+            notes = emptyList(),
+            persona = com.example.model.AssistantPersona.JARVIS,
+            activeSkillsBlock = "ACTIVE SKILL GUIDES TEST"
+        )
+        assertTrue(jarvisPrompt.contains("SHARED BEHAVIOR RULES"))
+        assertTrue(jarvisPrompt.contains("জরুরি নিরাপত্তা ও জীবনরক্ষা নিয়ম"))
+        assertTrue(jarvisPrompt.contains("ACTIVE SKILL GUIDES TEST"))
+
+        // 3. Fix 3 Skills search availability, source metadata, security, and on-demand matching
+        val foundStudy = com.example.skills.SkillCatalog.search("পড়া")
+        assertTrue(foundStudy.found && foundStudy.matches.any { it.id == "study_tutor" })
+        val notFound = com.example.skills.SkillCatalog.search("zzzz_no_such_skill_999")
+        assertFalse(notFound.found)
+        assertTrue(notFound.matches.isEmpty())
+        assertTrue(com.example.skills.SkillCatalog.recommended().isNotEmpty())
+        com.example.skills.SkillCatalog.entries.forEach { entry ->
+            org.junit.Assert.assertNotNull(entry.sourceRating)
+            org.junit.Assert.assertNotNull(entry.sourceReviewCount)
+            assertTrue(com.example.skills.SkillFileSecurity.isAllowedDownloadUrl(entry.downloadUrl))
+        }
+        assertFalse(com.example.skills.SkillFileSecurity.isAllowedDownloadUrl("http://example.com/skill.md"))
+        val fakeRoot = java.io.File("/tmp/jarvis_skills_test_root")
+        assertNull(com.example.skills.SkillFileSecurity.resolveSafeSkillFile(fakeRoot, "../evil.md"))
+        assertNull(com.example.skills.SkillFileSecurity.resolveSafeSkillFile(fakeRoot, "a/b.md"))
+
+        val installed = listOf(
+            com.example.skills.InstalledSkillRecord(
+                id = "cooking_guide",
+                name = "Cooking & Recipes",
+                fileName = "cooking_guide.md",
+                localPath = "/tmp/cooking_guide.md",
+                sourceUrl = "https://example.com/cooking.md",
+                downloadedAtMs = 1L,
+                byteSize = 120L,
+                enabled = true,
+                keywords = listOf("cooking", "recipe", "রান্না")
+            )
+        )
+        assertTrue(com.example.skills.SkillPromptInjector.findRelevantSkills(installed, "What is the weather today?").isEmpty())
+        assertEquals(1, com.example.skills.SkillPromptInjector.findRelevantSkills(installed, "আজকে বিরিয়ানি রান্না করব").size)
+
+        // 4. Fix 5 Terminal 500-event cap and required log stages appear in Copy Full Log format
+        assertEquals(500, com.example.diagnostics.TerminalLogFormatter.MAX_EVENTS)
+        val overflow = (1..520).map { i ->
+            com.example.diagnostics.TerminalEvent(
+                id = i.toLong(),
+                timestampMillis = 1_700_000_000_000L + i,
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = when (i) {
+                    516 -> com.example.skills.SkillStages.STAGE_MAYA_PERSONA_FILTERED
+                    517 -> com.example.skills.SkillStages.STAGE_SKILL_SELECT
+                    518 -> com.example.skills.SkillStages.STAGE_SKILL_DOWNLOAD
+                    519 -> com.example.skills.SkillStages.STAGE_SKILL_ACTIVE
+                    520 -> com.example.jarvis.offline.HuggingFaceOAuthConfig.STAGE_HF_SIGNIN_START
+                    else -> "OTHER"
+                },
+                status = com.example.diagnostics.TerminalStatus.OK,
+                message = "evt_$i"
+            )
+        }
+        val capped = com.example.diagnostics.TerminalLogFormatter.capEvents(overflow)
+        assertEquals(500, capped.size)
+        val stages = capped.map { it.stage }.toSet()
+        assertTrue("MAYA_PERSONA_FILTERED" in stages)
+        assertTrue("SKILL_SELECT" in stages)
+        assertTrue("SKILL_DOWNLOAD" in stages)
+        assertTrue("SKILL_ACTIVE" in stages)
+        assertTrue("HF_SIGNIN_START" in stages)
     }
 }
 

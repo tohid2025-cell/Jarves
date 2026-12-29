@@ -286,6 +286,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = JarvisRepository(database.jarvisDao())
     private val prefsRepo = PreferencesRepository(application)
     private val keyVault = SecureKeyVault(application)
+    private val skillManager = com.example.skills.SkillManager(application)
+    val installedSkills: StateFlow<List<com.example.skills.InstalledSkillRecord>> = skillManager.installedSkills
+    val skillDownloadState: StateFlow<com.example.skills.SkillDownloadState> = skillManager.downloadState
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
     private val apkUpdater = InAppApkUpdater(application)
@@ -3151,10 +3154,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         // v2.22 local intent, emotion hint, external API guard, and offline-first recall
         if (imageBase64.isNullOrBlank() && text.isNotBlank()) {
-            // Mandatory safety / life-threatening emergency response (cannot be overridden by custom behavior text)
-            if (state.activePersona == AssistantPersona.MAYA &&
-                com.example.model.MayaBehaviorConfig.containsEmergencySafetyRisk(text)
-            ) {
+            // Mandatory safety / life-threatening emergency response for BOTH Maya and Jarvis (Fix 1.1)
+            if (com.example.model.MayaBehaviorConfig.containsEmergencySafetyRisk(text)) {
                 val emergencyReply = com.example.model.MayaBehaviorConfig.buildSafeEmergencyFallbackMessage(state.language)
                 viewModelScope.launch {
                     repository.addMessage(
@@ -3390,6 +3391,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
+                    activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(promptText, state.language),
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -4611,6 +4613,40 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 "Maya Custom mood saved (${sanitizedResult.cleanedText.length} chars, customForbiddenCount=${activeItems.count { it.enabled }})"
             }
         )
+        if (sanitizedResult.hadAnyRemoval) {
+            com.example.diagnostics.JarvisTerminalLog.record(
+                category = com.example.diagnostics.TerminalCategory.LLM,
+                stage = com.example.skills.SkillStages.STAGE_MAYA_PERSONA_FILTERED,
+                status = com.example.diagnostics.TerminalStatus.WARN,
+                component = "MayaPersona",
+                screen = "Settings",
+                message = "MAYA_PERSONA_FILTERED removedCount=${reasonParts.size} permanent=${sanitizedResult.removedPermanentCategories.size} custom=${sanitizedResult.removedCustomEntries.size}"
+            )
+        }
+    }
+
+    fun downloadCatalogSkill(entry: com.example.skills.SkillCatalogEntry) {
+        viewModelScope.launch {
+            skillManager.downloadCatalogSkill(entry)
+        }
+    }
+
+    fun downloadCustomSkill(rawUrl: String, customName: String) {
+        viewModelScope.launch {
+            skillManager.downloadCustomSkill(rawUrl, customName)
+        }
+    }
+
+    fun cancelSkillDownload(skillId: String?) {
+        skillManager.cancelDownload(skillId)
+    }
+
+    fun setSkillEnabled(skillId: String, enabled: Boolean) {
+        skillManager.setSkillEnabled(skillId, enabled)
+    }
+
+    fun deleteSkill(skillId: String) {
+        skillManager.deleteSkill(skillId)
     }
 
     fun saveMayaBehaviorInstructions(rawText: String) {

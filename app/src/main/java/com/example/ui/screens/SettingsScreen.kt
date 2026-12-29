@@ -208,6 +208,13 @@ fun SettingsScreen(
     onSaveMayaCustomMoodDescription: (String, String) -> Unit = { _, _ -> },
     onSaveMayaBehaviorInstructions: (String) -> Unit = {},
     onResetMayaBehaviorInstructions: () -> Unit = {},
+    installedSkills: List<com.example.skills.InstalledSkillRecord> = emptyList(),
+    skillDownloadState: com.example.skills.SkillDownloadState = com.example.skills.SkillDownloadState.Idle,
+    onDownloadCatalogSkill: (com.example.skills.SkillCatalogEntry) -> Unit = {},
+    onDownloadCustomSkill: (String, String) -> Unit = { _, _ -> },
+    onCancelSkillDownload: (String?) -> Unit = {},
+    onToggleSkillEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSkill: (String) -> Unit = {},
     onAddMayaCustomForbiddenItem: (String) -> Unit = {},
     onToggleMayaCustomForbiddenItem: (String, Boolean) -> Unit = { _, _ -> },
     onRemoveMayaCustomForbiddenItem: (String) -> Unit = {},
@@ -739,6 +746,7 @@ fun SettingsScreen(
                         val badge = when (category) {
                             SettingsCategory.DIAGNOSTICS -> if (crashAnrEventCount > 0) "$crashAnrEventCount" else null
                             SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
+                            SettingsCategory.SKILLS -> if (installedSkills.any { it.enabled }) "${installedSkills.count { it.enabled }}" else null
                             SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
                             else -> null
                         }
@@ -3424,6 +3432,19 @@ fun SettingsScreen(
 
                     } // end MAYA
 
+                    if (activeCategory == SettingsCategory.SKILLS) {
+                        SkillsSettingsSection(
+                            language = uiState.language,
+                            installedSkills = installedSkills,
+                            downloadState = skillDownloadState,
+                            onDownloadCatalogSkill = onDownloadCatalogSkill,
+                            onDownloadCustomSkill = onDownloadCustomSkill,
+                            onCancelDownload = onCancelSkillDownload,
+                            onToggleSkillEnabled = onToggleSkillEnabled,
+                            onDeleteSkill = onDeleteSkill
+                        )
+                    }
+
                     if (activeCategory == SettingsCategory.MEMORY) {
             // 5b-1c. Persistent Memory File (memory.json) Export / Import
             SettingsSectionCard(
@@ -4612,7 +4633,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
+internal fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {

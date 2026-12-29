@@ -1030,6 +1030,31 @@
     <string name="str_maya_behavior_saved_fmt">মায়ার আচরণ সংরক্ষণ করা হয়েছে (%1$s)।</string>
     <string name="str_maya_behavior_saved_over_limit_fmt">সংরক্ষিত হয়েছে (%1$s)। সতর্কতা: সর্বোচ্চ ১০০০ শব্দ।</string>
     <string name="str_maya_behavior_reset_done">মায়ার আচরণ ডিফল্টে ফিরিয়ে আনা হয়েছে।</string>
+    <!-- v2.51 Skills Page -->
+    <string name="settings_cat_skills">স্কিল</string>
+    <string name="settings_cat_skills_desc">স্কিল খুঁজুন, উৎসের বিবরণ দেখুন, ডাউনলোড ও চালু/বন্ধ করুন</string>
+    <string name="skills_page_title">স্কিল</string>
+    <string name="skills_page_desc">স্কিল সিলেক্ট, সার্চ, সুপারিশ ও ডাউনলোড করুন। চালু থাকা স্কিল ফাইল শুধু প্রয়োজনের সময় মডেলের কাছে লোড হবে।</string>
+    <string name="skills_search_label">স্কিল খুঁজুন</string>
+    <string name="skills_search_hint">যেমন: পড়া, লেখা, রান্না, কোড...</string>
+    <string name="skills_search_found_fmt">পাওয়া গেছে: %1$dটি স্কিল</string>
+    <string name="skills_search_not_found">স্কিলটি পাওয়া যায়নি</string>
+    <string name="skills_source_disclaimer">রেটিং, রিভিউ ও বিবরণ শুধু উৎস থেকে নেওয়া — অ্যাপ নিজে \"কতটা কার্যকর\" বলে রায় দেয় না। কোনো স্কিল নিরাপত্তা বা ফিক্স ১ নিয়ম বদলাতে পারবে না।</string>
+    <string name="skills_recommended_title">সুপারিশকৃত স্কিল</string>
+    <string name="skills_catalog_title">উপলব্ধ স্কিল</string>
+    <string name="skills_installed_custom_title">ডাউনলোড করা কাস্টম স্কিল</string>
+    <string name="skills_custom_url_title">কাস্টম স্কিল ডাউনলোড (HTTPS)</string>
+    <string name="skills_custom_name_label">স্কিলের নাম</string>
+    <string name="skills_custom_url_label">HTTPS .md বা .txt লিংক</string>
+    <string name="skills_source_meta_fmt">%1$s · ★ %2$.1f (%3$dটি রিভিউ)</string>
+    <string name="skills_download_button">ডাউনলোড</string>
+    <string name="skills_cancel_button">বাতিল</string>
+    <string name="skills_delete_button">স্কিল মুছুন</string>
+    <string name="skills_downloading_fmt">%1$s ডাউনলোড হচ্ছে (%2$d%%)</string>
+    <string name="skills_download_cancelled">ডাউনলোড বাতিল করা হয়েছে।</string>
+    <string name="skills_download_failed_fmt">ডাউনলোড ব্যর্থ: %1$s</string>
+    <string name="skills_status_active">চালু (প্রয়োজনে লোড হবে)</string>
+    <string name="skills_status_downloaded">ডাউনলোড হয়েছে (বন্ধ)</string>
 </resources>
 
 

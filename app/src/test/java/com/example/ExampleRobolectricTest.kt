@@ -1798,6 +1798,53 @@ class ExampleRobolectricTest {
         assertEquals("ডিফল্টে ফিরুন", bnRes.getString(R.string.str_maya_behavior_reset_button))
         assertEquals("Reset to default", enRes.getString(R.string.str_maya_behavior_reset_button))
     }
+
+    @Test
+    fun v251SkillsOnDemandReadLoggingAndHfDisabledTest() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+
+        // 1. Empty HF client ID keeps sign-in disabled
+        assertFalse(com.example.jarvis.offline.HuggingFaceOAuthConfig.isConfigured())
+
+        // 2. SkillManager saves file locally, reads ONLY when needed, and logs SKILL_SELECT + SKILL_ACTIVE
+        val mgr = com.example.skills.SkillManager(ctx)
+        val rec = mgr.saveSkillFileLocally(
+            skillId = "study_tutor",
+            displayName = "Study Tutor",
+            markdownContent = "Always explain math step by step with one tiny quiz question.",
+            keywords = listOf("math", "অংক"),
+            enabled = false
+        )
+        assertNotNull(rec)
+        mgr.setSkillEnabled("study_tutor", true)
+        assertTrue(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_SELECT" })
+
+        // Irrelevant prompt -> skill file NOT injected, no SKILL_ACTIVE
+        val irrelevant = mgr.resolveActiveSkillsPromptBlock("Play music please", com.example.model.AppLanguage.ENGLISH)
+        assertEquals("", irrelevant)
+        assertFalse(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_ACTIVE" })
+
+        // Matching prompt -> skill file read from disk, injected, and SKILL_ACTIVE logged
+        val relevant = mgr.resolveActiveSkillsPromptBlock("Help me with math homework", com.example.model.AppLanguage.ENGLISH)
+        assertTrue(relevant.contains("explain math step by step"))
+        assertTrue(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_ACTIVE" })
+
+        // Clean up local test file
+        mgr.deleteSkill("study_tutor")
+
+        // 3. Exact EN & BN Skills strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("স্কিল", bnRes.getString(R.string.skills_page_title))
+        assertEquals("Skills", enRes.getString(R.string.skills_page_title))
+        assertEquals("স্কিলটি পাওয়া যায়নি", bnRes.getString(R.string.skills_search_not_found))
+        assertEquals("ডাউনলোড", bnRes.getString(R.string.skills_download_button))
+        assertEquals("বাতিল", bnRes.getString(R.string.skills_cancel_button))
+    }
 }
 
 
