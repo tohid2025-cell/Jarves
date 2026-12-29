@@ -1617,9 +1617,9 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v247VersionManifestMatchesBuildConfig() {
-        assertEquals(58, BuildConfig.VERSION_CODE)
-        assertEquals("2.47", BuildConfig.VERSION_NAME)
+    fun v248VersionManifestMatchesBuildConfig() {
+        assertEquals(59, BuildConfig.VERSION_CODE)
+        assertEquals("2.48", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(58, parsed!!.versionCode)
-        assertEquals("2.47", parsed.versionName)
+        assertEquals(59, parsed!!.versionCode)
+        assertEquals("2.48", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.47"))
-        assertTrue(parsed.changelogBn.contains("v2.47"))
+        assertTrue(parsed.changelogEn.contains("v2.48"))
+        assertTrue(parsed.changelogBn.contains("v2.48"))
     }
 
     @Test
@@ -3174,6 +3174,35 @@ class ExampleUnitTest {
         assertNull(cfg.progressBucketToLog(lastLoggedBucket = 10, downloadedBytes = 19L, totalBytes = 100L))
         assertEquals(20, cfg.progressBucketToLog(lastLoggedBucket = 10, downloadedBytes = 20L, totalBytes = 100L))
         assertEquals(100, cfg.progressBucketToLog(lastLoggedBucket = 90, downloadedBytes = 100L, totalBytes = 100L))
+    }
+
+    @Test
+    fun v248StartSafetyAndStackFrameUnitTests() {
+        val log = com.example.diagnostics.JarvisTerminalLog
+        log.clear()
+
+        var cleanedUp = false
+        val caught = com.example.ui.JarvisViewModel.runLiveStartSafely(
+            onCleanup = { cleanedUp = true }
+        ) {
+            throw IllegalStateException("Simulated start crash")
+        }
+        org.junit.Assert.assertNotNull("Exception must be caught and returned", caught)
+        assertTrue("Cleanup must run on start failure", cleanedUp)
+        val fullLog = log.buildFullLog()
+        assertTrue("Log must contain LIVE_START_FAILED", fullLog.contains("LIVE_START_FAILED"))
+        assertTrue("Log must contain exception class", fullLog.contains("IllegalStateException"))
+        assertTrue("Log must contain exception message", fullLog.contains("Simulated start crash"))
+
+        // Verify extractAppStackFrames supports limit = 10 for crash file persistence
+        val synthetic = RuntimeException("stack test")
+        synthetic.stackTrace = Array(14) { i ->
+            StackTraceElement("com.example.voice.Fake$i", "method$i", "Fake$i.kt", i + 10)
+        }
+        val frames = com.example.diagnostics.TerminalLogFormatter.extractAppStackFrames(synthetic, limit = 10)
+        assertEquals(10, frames.size)
+        assertTrue(frames.first().contains("Fake0.method0"))
+        assertTrue(frames.last().contains("Fake9.method9"))
     }
 }
 

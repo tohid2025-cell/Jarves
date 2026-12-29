@@ -905,7 +905,7 @@
     <string name="terminal_filter_crash">Crash</string>
     <string name="terminal_filter_debug">Debug</string>
     <string name="home_terminal_button_desc">Open Terminal live log</string>
-    <string name="crash_notice_banner">A crash was recorded last time, open Terminal to copy it.</string>
+    <string name="crash_notice_banner">The app crashed last time, copy it from Terminal</string>
 
     <!-- v2.41 Broken Local Download Filtering & Auto-Next -->
     <string name="music_file_unplayable_skipped">This file cannot be played, skipped</string>
@@ -968,6 +968,8 @@
     <string name="offline_model_sha_mismatch">SHA-256 mismatch. Downloaded file was deleted.</string>
     <string name="offline_storage_insufficient_fmt">Not enough storage. Need %1$s free (available: %2$s).</string>
     <string name="offline_download_channel_name">Offline model downloads</string>
+    <!-- v2.48 Live Start Crash Fix & Home Mode Switch -->
+    <string name="live_could_not_start">Live could not start</string>
 </resources>
 
 

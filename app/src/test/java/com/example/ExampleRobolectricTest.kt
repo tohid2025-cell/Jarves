@@ -1447,6 +1447,120 @@ class ExampleRobolectricTest {
         assertEquals(com.example.jarvis.offline.OfflineComponentType.ASR, missing!!.missingType)
         assertEquals(R.string.offline_missing_stt, missing.messageResId)
     }
+
+    @Test
+    fun v248PostMainRmsGuardCrashFileAndStagesTest() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        var lastRms = -1f
+        val controller = com.example.voice.VoiceController(
+            context = ctx,
+            onPartialResult = {},
+            onFinalResult = {},
+            onRmsChanged = { lastRms = it },
+            onRecognitionError = {},
+            onSpeakingStateChanged = {}
+        )
+
+        // 1. postMain NEVER runs inline even on the main thread
+        val postedQueue = mutableListOf<() -> Unit>()
+        controller.asyncMainPoster = { block ->
+            postedQueue.add(block)
+            true
+        }
+        var ranInline = false
+        controller.postMain { ranInline = true }
+        assertFalse("postMain must NEVER execute inline on main thread", ranInline)
+        assertEquals(1, postedQueue.size)
+        postedQueue.removeAt(0).invoke()
+        org.junit.Assert.assertTrue("Queued block must execute when Handler drains", ranInline)
+
+        // 2. onRmsChanged updates RMS value and refuses re-entrant self-call
+        var reentrantAccepted = true
+        var innerDeliveries = 0
+        val accepted = controller.handleRecognizerRms(rmsdB = 6f, isStale = false) { normalized ->
+            innerDeliveries++
+            assertEquals(normalized, controller.currentRms(), 0.001f)
+            // Attempt re-entrant call during the same callback
+            reentrantAccepted = controller.handleRecognizerRms(rmsdB = 10f, isStale = false) {
+                innerDeliveries++
+            }
+        }
+        org.junit.Assert.assertTrue("Outer RMS callback should succeed", accepted)
+        assertFalse("Re-entrant RMS callback must be blocked", reentrantAccepted)
+        assertEquals("Only outer callback may deliver", 1, innerDeliveries)
+        org.junit.Assert.assertTrue("currentRms must be updated", controller.currentRms() > 0f)
+        assertFalse("Stale callback must be dropped", controller.handleRecognizerRms(4f, isStale = true) {})
+        assertEquals(lastRms, -1f, 0.001f)
+        controller.release()
+
+        // 3. Crash file writes exception class, message, and first 10 app frames, and restores as CRASH
+        val log = com.example.diagnostics.JarvisTerminalLog
+        log.clear()
+        val crash = StackOverflowError("stack full test")
+        crash.stackTrace = Array(12) { i ->
+            StackTraceElement("com.example.voice.VoiceController", "frame$i", "VoiceController.kt", 100 + i)
+        }
+        com.example.diagnostics.CrashAndAnrMonitor.saveLastCrashFile(
+            context = ctx,
+            threadName = "main",
+            activeFeature = "TalkScreen",
+            throwable = crash,
+            fullStackTrace = "StackOverflowError: stack full test"
+        )
+        val loaded = com.example.diagnostics.CrashAndAnrMonitor.loadLastCrashIntoTerminalIfPresent(ctx)
+        org.junit.Assert.assertTrue("Crash file must be loaded on next launch", loaded)
+        org.junit.Assert.assertTrue("lastCrashNoticePending must be true", log.lastCrashNoticePending.value)
+
+        // 4. All required start/crash/mode stages appear in Copy Full Log
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = "START_BEGIN", component = "Test", message = "begin")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = "OFFLINE_CHECK", component = "Test", message = "mode=online")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.SERVICE, stage = "SERVICE_START", component = "Test", message = "service")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.MIC, stage = "MIC_ACQUIRE", component = "Test", message = "mic")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.NETWORK, stage = "WS_START", component = "Test", message = "ws")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.NETWORK, stage = "SETUP_SEND", component = "Test", message = "setup")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = "SETUP_COMPLETE", component = "Test", message = "ready")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = "START_DONE", component = "Test", message = "done")
+        log.recordFailure(category = com.example.diagnostics.TerminalCategory.LLM, stage = "LIVE_START_FAILED", component = "Test", message = "boom")
+        log.recordOk(category = com.example.diagnostics.TerminalCategory.LLM, stage = "MODE_SWITCH", component = "Test", message = "from=online to=offline")
+
+        val fullLog = log.buildFullLog()
+        val requiredStages = listOf(
+            "CRASH",
+            "StackOverflowError",
+            "stack full test",
+            "VoiceController.frame0",
+            "VoiceController.frame9",
+            "START_BEGIN",
+            "OFFLINE_CHECK",
+            "SERVICE_START",
+            "MIC_ACQUIRE",
+            "WS_START",
+            "SETUP_SEND",
+            "SETUP_COMPLETE",
+            "START_DONE",
+            "LIVE_START_FAILED",
+            "MODE_SWITCH"
+        )
+        for (stage in requiredStages) {
+            org.junit.Assert.assertTrue("buildFullLog() must contain $stage", fullLog.contains(stage))
+        }
+        com.example.diagnostics.CrashAndAnrMonitor.clearLastCrashFile(ctx)
+
+        // 5. Exact bilingual strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Live could not start", enRes.getString(R.string.live_could_not_start))
+        assertEquals("লাইভ চালু হয়নি", bnRes.getString(R.string.live_could_not_start))
+        assertEquals("The app crashed last time, copy it from Terminal", enRes.getString(R.string.crash_notice_banner))
+        assertEquals("আগের বার একটি ক্র্যাশ হয়েছে, Terminal থেকে কপি করুন", bnRes.getString(R.string.crash_notice_banner))
+        assertEquals("Online", enRes.getString(R.string.voice_mode_online))
+        assertEquals("অনলাইন", bnRes.getString(R.string.voice_mode_online))
+        assertEquals("Offline", enRes.getString(R.string.voice_mode_offline))
+        assertEquals("অফলাইন", bnRes.getString(R.string.voice_mode_offline))
+    }
 }
 
 

@@ -442,7 +442,7 @@ object CrashAndAnrMonitor {
 
     fun saveLastCrashFile(context: Context, threadName: String, activeFeature: String, throwable: Throwable, fullStackTrace: String, timestampMillis: Long = System.currentTimeMillis()) {
         try {
-            val frames = TerminalLogFormatter.extractAppStackFrames(throwable, limit = 3).joinToString(" -> ")
+            val frames = TerminalLogFormatter.extractAppStackFrames(throwable, limit = 10).joinToString(" -> ")
             val obj = JSONObject()
                 .put("timestampMillis", timestampMillis)
                 .put("threadName", threadName)

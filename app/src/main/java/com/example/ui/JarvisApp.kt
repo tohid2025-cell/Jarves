@@ -357,6 +357,7 @@ fun JarvisApp(
                         onOpenTerminal = { navController.navigate(JarvisRoutes.TERMINAL) },
                         hasLastCrashNotice = hasLastCrashNotice,
                         onDismissCrashNotice = JarvisTerminalLog::dismissLastCrashNotice,
+                        onToggleOfflineMode = viewModel::setOfflineModeEnabled,
                         onOpenMemory = { navigateTo(JarvisRoutes.MEMORY) },
                         onOpenEnrollment = {
                             viewModel.pauseVoiceForEnrollment()

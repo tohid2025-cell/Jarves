@@ -905,7 +905,7 @@
     <string name="terminal_filter_crash">ক্র্যাশ</string>
     <string name="terminal_filter_debug">ডিবাগ</string>
     <string name="home_terminal_button_desc">টার্মিনাল লাইভ লগ খুলুন</string>
-    <string name="crash_notice_banner">আগেরবার একটি ক্র্যাশ রেকর্ড হয়েছে, কপি করতে টার্মিনাল খুলুন।</string>
+    <string name="crash_notice_banner">আগের বার একটি ক্র্যাশ হয়েছে, Terminal থেকে কপি করুন</string>
 
     <!-- v2.41 Broken Local Download Filtering & Auto-Next -->
     <string name="music_file_unplayable_skipped">এই ফাইলটি চালানো যায়নি, বাদ দেওয়া হয়েছে</string>
@@ -968,6 +968,8 @@
     <string name="offline_model_sha_mismatch">SHA-256 মেলেনি। ডাউনলোড করা ফাইল মুছে ফেলা হয়েছে।</string>
     <string name="offline_storage_insufficient_fmt">পর্যাপ্ত জায়গা নেই। %1$s খালি জায়গা প্রয়োজন (আছে: %2$s)।</string>
     <string name="offline_download_channel_name">অফলাইন মডেল ডাউনলোড</string>
+    <!-- v2.48 Live Start Crash Fix & Home Mode Switch -->
+    <string name="live_could_not_start">লাইভ চালু হয়নি</string>
 </resources>
 
 

@@ -207,7 +207,7 @@ object TerminalLogFormatter {
             " reason=${sanitizeMessage(event.reason, MAX_REASON_CHARS)}"
         } else ""
         val framesPart = if (event.appFrames.isNotBlank()) {
-            " frames=[${sanitizeMessage(event.appFrames, 300)}]"
+            " frames=[${sanitizeMessage(event.appFrames, 1200)}]"
         } else ""
         val stackPart = if (event.fullStackTrace.isNotBlank()) {
             " stack=[${flattenStackTrace(event.fullStackTrace)}]"
@@ -435,7 +435,7 @@ object JarvisTerminalLog {
             message = TerminalLogFormatter.sanitizeMessage(message),
             exceptionClass = exceptionClass.trim().take(80),
             reason = if (reason.isBlank()) "" else TerminalLogFormatter.sanitizeMessage(reason, TerminalLogFormatter.MAX_REASON_CHARS),
-            appFrames = appFrames.trim().take(320),
+            appFrames = appFrames.trim().take(1200),
             fullStackTrace = if (fullStackTrace.isBlank()) "" else TerminalLogFormatter.flattenStackTrace(fullStackTrace),
             httpStatusOrCloseCode = httpStatusOrCloseCode,
             retryNumber = retryNumber

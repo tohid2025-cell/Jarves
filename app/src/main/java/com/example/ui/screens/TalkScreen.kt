@@ -93,6 +93,7 @@ import com.example.ui.components.LiveStatusSoundBar
 import com.example.ui.components.LiveTranscriptPanel
 import com.example.ui.components.MayaAvatarBubble
 import com.example.ui.components.PersonaSwipeSwitch
+import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
@@ -136,6 +137,7 @@ fun TalkScreen(
     onOpenTerminal: () -> Unit = {},
     hasLastCrashNotice: Boolean = false,
     onDismissCrashNotice: () -> Unit = {},
+    onToggleOfflineMode: (Boolean) -> Unit = {},
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -748,13 +750,57 @@ fun TalkScreen(
                     }
                 }
 
-                // v2.46 PART 7: Sound-bar active status sits cleanly ABOVE the Memory button with spacing
-                LiveStatusSoundBar(
-                    status = liveStatusKind,
-                    amplitude = uiState.audioAmplitude,
-                    isOfflineMode = uiState.offlineModeEnabled,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
+                // v2.48: Sound-bar active status and compact Online/Offline switch sit cleanly ABOVE the Memory button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .testTag("home_status_and_mode_row")
+                ) {
+                    LiveStatusSoundBar(
+                        status = liveStatusKind,
+                        amplitude = uiState.audioAmplitude,
+                        isOfflineMode = uiState.offlineModeEnabled
+                    )
+                    Surface(
+                        onClick = {
+                            val nextOffline = !uiState.offlineModeEnabled
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MODE_SWITCH_TAP",
+                                screen = "Home",
+                                source = "Home > Online/Offline Pill",
+                                detail = "to=${if (nextOffline) "offline" else "online"}"
+                            )
+                            onToggleOfflineMode(nextOffline)
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.22f) else CyanPulse.copy(alpha = 0.16f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.72f) else CyanPulse.copy(alpha = 0.62f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .testTag("home_mode_switch_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (uiState.offlineModeEnabled) R.string.voice_mode_offline else R.string.voice_mode_online
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (uiState.offlineModeEnabled) AmberWarn else CyanPulse,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 // 9. Bottom: single "মেমোরি" (Memory) button opening the Memory Hub
                 Button(
@@ -1158,12 +1204,55 @@ fun TalkScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Sound-bar status cleanly at bottom of live voice screen
-                LiveStatusSoundBar(
-                    status = liveStatusKind,
-                    amplitude = uiState.audioAmplitude,
-                    isOfflineMode = uiState.offlineModeEnabled
-                )
+                // Sound-bar status + compact Online/Offline switch cleanly at bottom of live voice screen
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.testTag("live_status_and_mode_row")
+                ) {
+                    LiveStatusSoundBar(
+                        status = liveStatusKind,
+                        amplitude = uiState.audioAmplitude,
+                        isOfflineMode = uiState.offlineModeEnabled
+                    )
+                    Surface(
+                        onClick = {
+                            val nextOffline = !uiState.offlineModeEnabled
+                            JarvisTerminalLog.recordUiTap(
+                                action = "MODE_SWITCH_TAP",
+                                screen = "LiveVoice",
+                                source = "LiveVoice > Online/Offline Pill",
+                                detail = "to=${if (nextOffline) "offline" else "online"}"
+                            )
+                            onToggleOfflineMode(nextOffline)
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.22f) else CyanPulse.copy(alpha = 0.16f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.72f) else CyanPulse.copy(alpha = 0.62f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
+                            .testTag("live_mode_switch_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (uiState.offlineModeEnabled) R.string.voice_mode_offline else R.string.voice_mode_online
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (uiState.offlineModeEnabled) AmberWarn else CyanPulse,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
 

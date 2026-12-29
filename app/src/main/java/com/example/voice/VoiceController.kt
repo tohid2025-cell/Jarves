@@ -134,9 +134,17 @@ class VoiceController(
     private var readyWatchdogRunnable: Runnable? = null
     private var ttsWatchdogRunnable: Runnable? = null
 
+    private val latestRmsValue = java.util.concurrent.atomic.AtomicReference(0f)
+    private val rmsCallbackGuard = AtomicBoolean(false)
+
+    @Volatile
+    internal var asyncMainPoster: ((() -> Unit) -> Boolean) = { block -> mainHandler.post(block) }
+
     fun isSpeaking(): Boolean = isTtsSpeaking.get()
 
     fun getLastCapturedSamples(): FloatArray? = lastCapturedSamples
+
+    fun currentRms(): Float = latestRmsValue.get()
 
     init {
         MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
@@ -145,11 +153,32 @@ class VoiceController(
         initTts()
     }
 
-    private fun postMain(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
-        } else {
-            mainHandler.post(block)
+    internal fun postMain(block: () -> Unit) {
+        // Always post asynchronously to the main Handler — never execute inline on the main thread.
+        asyncMainPoster {
+            try {
+                block()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    internal fun handleRecognizerRms(
+        rmsdB: Float,
+        isStale: Boolean,
+        deliverToListener: (Float) -> Unit
+    ): Boolean {
+        if (isStale) return false
+        if (!rmsCallbackGuard.compareAndSet(false, true)) return false
+        return try {
+            val normalized = normalizeSpeechRecognizerRms(rmsdB)
+            latestRmsValue.set(normalized)
+            deliverToListener(normalized)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            rmsCallbackGuard.set(false)
         }
     }
 
@@ -1084,111 +1113,139 @@ class VoiceController(
         try {
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    if (captureSeq.get() != seq) return
-                    postMain {
-                        if (captureSeq.get() != seq) return@postMain
-                        cancelReadyWatchdog()
-                        onListeningReady()
-                        if (muteBeeps) {
-                            beepMuter.restoreAfterReady(220L)
+                    try {
+                        if (captureSeq.get() != seq) return
+                        postMain {
+                            if (captureSeq.get() != seq) return@postMain
+                            cancelReadyWatchdog()
+                            onListeningReady()
+                            if (muteBeeps) {
+                                beepMuter.restoreAfterReady(220L)
+                            }
+                            startPipeWriteOnce()
                         }
-                        startPipeWriteOnce()
+                    } catch (_: Throwable) {
                     }
                 }
 
                 override fun onBeginningOfSpeech() {
-                    postMain { cancelReadyWatchdog() }
+                    try {
+                        postMain { cancelReadyWatchdog() }
+                    } catch (_: Throwable) {
+                    }
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
-                    if (captureSeq.get() != seq) return
-                    val normalized = normalizeSpeechRecognizerRms(rmsdB)
-                    postMain {
-                        if (captureSeq.get() != seq) return@postMain
-                        cancelReadyWatchdog()
-                        onRmsChanged(normalized)
+                    handleRecognizerRms(
+                        rmsdB = rmsdB,
+                        isStale = captureSeq.get() != seq
+                    ) { normalized ->
+                        postMain {
+                            if (captureSeq.get() != seq) return@postMain
+                            cancelReadyWatchdog()
+                            this@VoiceController.onRmsChanged(normalized)
+                        }
                     }
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
                 override fun onEndOfSpeech() {
-                    postMain {
-                        beepMuter.restoreNow()
-                        onRmsChanged(0f)
+                    try {
+                        latestRmsValue.set(0f)
+                        postMain {
+                            beepMuter.restoreNow()
+                            this@VoiceController.onRmsChanged(0f)
+                        }
+                    } catch (_: Throwable) {
                     }
                 }
 
                 override fun onError(error: Int) {
-                    if (captureSeq.get() != seq) return
                     try {
-                        writeFdRef.getAndSet(null)?.close()
-                    } catch (_: Throwable) {
-                    }
-                    postMain {
-                        if (captureSeq.get() != seq) return@postMain
-                        cancelReadyWatchdog()
-                        cancelListeningWatchdog()
-                        beepMuter.restoreNow()
-                        destroyRecognizer()
-                        MicOwnershipManager.release(MIC_OWNER_ID)
-                        onRmsChanged(0f)
-                        val msg = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try again."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to speak."
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
-                            SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error (mic may be held by another app)."
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy — retrying shortly."
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs network connectivity."
-                            else -> "Voice capture stopped (code $error)."
+                        if (captureSeq.get() != seq) return
+                        try {
+                            writeFdRef.getAndSet(null)?.close()
+                        } catch (_: Throwable) {
                         }
-                        onRecognitionError(msg)
+                        latestRmsValue.set(0f)
+                        postMain {
+                            if (captureSeq.get() != seq) return@postMain
+                            cancelReadyWatchdog()
+                            cancelListeningWatchdog()
+                            beepMuter.restoreNow()
+                            destroyRecognizer()
+                            MicOwnershipManager.release(MIC_OWNER_ID)
+                            this@VoiceController.onRmsChanged(0f)
+                            val msg = when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected. Please try again."
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap mic to speak."
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                                SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error (mic may be held by another app)."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy — retrying shortly."
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech recognition needs network connectivity."
+                                else -> "Voice capture stopped (code $error)."
+                            }
+                            onRecognitionError(msg)
+                        }
+                    } catch (t: Throwable) {
+                        MicOwnershipManager.release(MIC_OWNER_ID)
+                        onRecognitionError("Voice capture error: ${t.javaClass.simpleName}")
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
-                    if (captureSeq.get() != seq) return
-                    val transcript = try {
-                        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                    } catch (_: Throwable) {
-                        ""
-                    }
-                    postMain {
-                        if (captureSeq.get() != seq) return@postMain
-                        cancelReadyWatchdog()
-                        cancelListeningWatchdog()
-                        beepMuter.restoreNow()
-                        destroyRecognizer()
-                        MicOwnershipManager.release(MIC_OWNER_ID)
-                        onRmsChanged(0f)
-                        if (transcript.isEmpty()) {
-                            onRecognitionError("No speech recognized.")
-                        } else {
-                            onFinalResult(transcript)
+                    try {
+                        if (captureSeq.get() != seq) return
+                        val transcript = try {
+                            results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                        } catch (_: Throwable) {
+                            ""
                         }
+                        latestRmsValue.set(0f)
+                        postMain {
+                            if (captureSeq.get() != seq) return@postMain
+                            cancelReadyWatchdog()
+                            cancelListeningWatchdog()
+                            beepMuter.restoreNow()
+                            destroyRecognizer()
+                            MicOwnershipManager.release(MIC_OWNER_ID)
+                            this@VoiceController.onRmsChanged(0f)
+                            if (transcript.isEmpty()) {
+                                onRecognitionError("No speech recognized.")
+                            } else {
+                                onFinalResult(transcript)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        MicOwnershipManager.release(MIC_OWNER_ID)
+                        onRecognitionError("Voice result error: ${t.javaClass.simpleName}")
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    if (captureSeq.get() != seq) return
-                    val partial = try {
-                        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                    } catch (_: Throwable) {
-                        ""
-                    }
-                    if (partial.isNotEmpty()) {
-                        postMain {
-                            if (captureSeq.get() == seq) {
-                                onPartialResult(partial)
+                    try {
+                        if (captureSeq.get() != seq) return
+                        val partial = try {
+                            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                        } catch (_: Throwable) {
+                            ""
+                        }
+                        if (partial.isNotEmpty()) {
+                            postMain {
+                                if (captureSeq.get() == seq) {
+                                    onPartialResult(partial)
+                                }
                             }
                         }
+                    } catch (_: Throwable) {
                     }
                 }
 

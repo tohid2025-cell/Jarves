@@ -1374,8 +1374,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var lastLiveMusicToolHandledAtMs: Long = 0L
 
-    private val offlineVoiceController by lazy {
-        com.example.jarvis.offline.OfflineVoiceController(getApplication())
+    @Volatile
+    private var offlineVoiceController: com.example.jarvis.offline.OfflineVoiceController? = null
+
+    private fun getOrCreateOfflineController(): com.example.jarvis.offline.OfflineVoiceController {
+        val existing = offlineVoiceController
+        if (existing != null) return existing
+        return synchronized(this) {
+            offlineVoiceController ?: com.example.jarvis.offline.OfflineVoiceController(getApplication()).also {
+                offlineVoiceController = it
+            }
+        }
     }
 
     private val liveVoiceController: LiveVoiceController = LiveVoiceController(
@@ -1387,6 +1396,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 voiceStartupWatchdogJob?.cancel()
                 LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
                 LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = "SETUP_COMPLETE",
+                    component = "JarvisViewModel.onSetupReady",
+                    message = "Live setup ready"
+                )
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = "START_DONE",
+                    component = "JarvisViewModel.onSetupReady",
+                    message = "mode=online status=LIVE_ACTIVE"
+                )
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
@@ -2276,8 +2297,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         liveTranscriptMissing = false
                     )
                 }
-                if (offlineVoiceController.isRunning()) {
-                    offlineVoiceController.stop()
+                val activeOffline = offlineVoiceController
+                if (activeOffline != null && activeOffline.isRunning()) {
+                    activeOffline.stop()
                 } else {
                     liveVoiceController.stopSession(notifyEnded = true)
                 }
@@ -2419,104 +2441,192 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startVoiceCapture() {
         val state = uiState.value
+        val strings = AppStrings.forLanguage(state.language)
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = "START_BEGIN",
+            component = "JarvisViewModel.startVoiceCapture",
+            message = "provider=${state.activeProvider.id} live=${state.useGeminiLive}"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = "OFFLINE_CHECK",
+            component = "JarvisViewModel.startVoiceCapture",
+            message = if (state.offlineModeEnabled) "mode=offline" else "mode=online"
+        )
         if (state.offlineModeEnabled) {
             startOfflineVoiceCapture(state)
             return
         }
-        val strings = AppStrings.forLanguage(state.language)
-        val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
-        refreshConnectivitySnapshot()
-        val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
-        val useLiveVoice = !state.weakInternetClearVoiceEnabled && LiveVoiceController.shouldUseLiveVoice(
-            liveSwitchEnabled = state.useGeminiLive,
-            isInternetAvailable = online,
-            hasGeminiKey = geminiKey.isNotBlank()
-        ) && state.activeProvider == AiProvider.GEMINI
 
-        wakeWordController.stopStandbyAndWait()
-        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
-        flushAndResetAudio()
+        val failed = runLiveStartSafely(
+            onCleanup = {
+                try {
+                    voiceStartupWatchdogJob?.cancel()
+                } catch (_: Throwable) {
+                }
+                try {
+                    liveVoiceController.stopSession(notifyEnded = false)
+                } catch (_: Throwable) {
+                }
+                try {
+                    voiceController.stopListening()
+                } catch (_: Throwable) {
+                }
+                try {
+                    flushAndResetAudio()
+                } catch (_: Throwable) {
+                }
+                try {
+                    MicOwnershipManager.releaseAllBlocking(settleDelayMs = 0L)
+                } catch (_: Throwable) {
+                }
+                try {
+                    val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                    am?.abandonAudioFocus(null)
+                } catch (_: Throwable) {
+                }
+                val errMsg = AppStrings.get(state.language, R.string.live_could_not_start)
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        isLiveSpeaking = false,
+                        audioAmplitude = 0f,
+                        partialTranscript = "",
+                        isHandsFreeSession = false,
+                        statusBanner = errMsg,
+                        errorMessage = errMsg
+                    )
+                }
+            }
+        ) {
+            val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+            refreshConnectivitySnapshot()
+            val geminiKey = keyVault.getApiKey(AiProvider.GEMINI)
+            val useLiveVoice = !state.weakInternetClearVoiceEnabled && LiveVoiceController.shouldUseLiveVoice(
+                liveSwitchEnabled = state.useGeminiLive,
+                isInternetAvailable = online,
+                hasGeminiKey = geminiKey.isNotBlank()
+            ) && state.activeProvider == AiProvider.GEMINI
 
-        if (useLiveVoice) {
-            LiveVoiceServiceBus.startIfPermitted(getApplication())
-            LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
-            runtimeState.update {
-                it.copy(
-                    voiceState = VoiceSessionState.LIVE_CONNECTING,
-                    activeVoiceMode = com.example.voice.ActiveVoiceMode.LiveRetrying(
-                        attempt = 1,
-                        maxAttempts = com.example.voice.LiveRetryPolicy.MAX_ATTEMPTS,
-                        timeoutSeconds = com.example.voice.LiveRetryPolicy.TIMEOUT_SCHEDULE_SEC.first()
-                    ),
-                    isWakeWordStandby = false,
-                    errorMessage = null,
-                    statusBanner = strings.connectingLive
+            wakeWordController.stopStandbyAndWait()
+            LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+            flushAndResetAudio()
+
+            if (useLiveVoice) {
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.SERVICE,
+                    stage = "SERVICE_START",
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "Starting LiveVoiceService"
+                )
+                LiveVoiceServiceBus.startIfPermitted(getApplication())
+                LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = true)
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LIVE_CONNECTING,
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.LiveRetrying(
+                            attempt = 1,
+                            maxAttempts = com.example.voice.LiveRetryPolicy.MAX_ATTEMPTS,
+                            timeoutSeconds = com.example.voice.LiveRetryPolicy.TIMEOUT_SCHEDULE_SEC.first()
+                        ),
+                        isWakeWordStandby = false,
+                        errorMessage = null,
+                        statusBanner = strings.connectingLive
+                    )
+                }
+                FloatingOrbBus.setMutedState(getApplication(), muted = false)
+                scheduleVoiceStartupWatchdog()
+                val baseSysPrompt = repository.buildSystemPrompt(
+                    language = state.language,
+                    notes = state.memoryNotes,
+                    recentCrossProviderContext = state.chatMessages.takeLast(12),
+                    personalItems = state.personalMemoryItems,
+                    persona = state.activePersona,
+                    mayaMood = state.mayaConfig.moodPreset,
+                    mayaMoods = state.mayaConfig.effectiveMoods,
+                    mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
+                    mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
+                    mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
+                    mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
+                    recurringRequests = state.recurringRequests,
+                    sharedMemoryEnabled = state.sharedMemoryEnabled,
+                    capabilitiesBlock = currentCapabilitiesPromptBlock()
+                )
+                val wakeHint = if (state.wakeWordEnabled) {
+                    "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
+                } else {
+                    ""
+                }
+                val voiceLockHint = "\nIf user asks 'শুধু আমার কথায় উত্তর দাও' or 'Only respond to my voice', respond with '[ENABLE_ONLY_MY_VOICE]'. " +
+                    "If user asks 'সবার কথায় উত্তর দাও' or 'Respond to everyone', respond with '[DISABLE_ONLY_MY_VOICE]'."
+                val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint
+                val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
+                    persona = state.activePersona,
+                    jarvisVoice = state.selectedVoice,
+                    mayaConfig = state.mayaConfig
+                )
+                val liveLocalTracks = runtimeState.value.localMusicTracks.ifEmpty {
+                    com.example.music.MediaPlaybackBus.state.value.playlist
+                }
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.MIC,
+                    stage = "MIC_ACQUIRE",
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "Handing mic to liveVoiceController owner=${MicOwnershipManager.activeOwner() ?: "none"}"
+                )
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.NETWORK,
+                    stage = "WS_START",
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "Starting Gemini Live session model=${state.activeModel}"
+                )
+                liveVoiceController.startSession(
+                    apiKey = geminiKey,
+                    preferredModel = state.activeModel,
+                    systemInstruction = sysPrompt,
+                    voiceName = resolvedVoice.apiVoiceName,
+                    localTrackTitles = com.example.music.LocalMusicToolRegistry.buildCleanTrackList(liveLocalTracks)
+                )
+            } else {
+                val offlineBanner = if (state.useGeminiLive && !online) {
+                    appendDiagnostic("Offline detected -> VoiceController fallback")
+                    strings.offlineFallbackActive
+                } else {
+                    null
+                }
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.MIC,
+                    stage = "MIC_ACQUIRE",
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "Starting VoiceController fallback"
+                )
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.LISTENING,
+                        activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerManual,
+                        isWakeWordStandby = false,
+                        partialTranscript = "",
+                        statusBanner = offlineBanner ?: it.statusBanner,
+                        errorMessage = null
+                    )
+                }
+                FloatingOrbBus.setMutedState(getApplication(), muted = false)
+                scheduleVoiceStartupWatchdog()
+                voiceController.startListening(
+                    state.language,
+                    muteBeeps = runtimeState.value.isHandsFreeSession || state.wakeWordEnabled
+                )
+                com.example.diagnostics.JarvisTerminalLog.recordOk(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = "START_DONE",
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "mode=online fallback=VoiceController"
                 )
             }
-            FloatingOrbBus.setMutedState(getApplication(), muted = false)
-            scheduleVoiceStartupWatchdog()
-            val baseSysPrompt = repository.buildSystemPrompt(
-                language = state.language,
-                notes = state.memoryNotes,
-                recentCrossProviderContext = state.chatMessages.takeLast(12),
-                personalItems = state.personalMemoryItems,
-                persona = state.activePersona,
-                mayaMood = state.mayaConfig.moodPreset,
-                mayaMoods = state.mayaConfig.effectiveMoods,
-                mayaCustomMoodEnabled = state.mayaConfig.customMoodEnabled,
-                mayaCustomMoodDescription = state.mayaConfig.customMoodDescription,
-                mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
-                mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
-                recurringRequests = state.recurringRequests,
-                sharedMemoryEnabled = state.sharedMemoryEnabled,
-                capabilitiesBlock = currentCapabilitiesPromptBlock()
-            )
-            val wakeHint = if (state.wakeWordEnabled) {
-                "\nIf the user says 'Bye Jarvis' or 'বাই জারভিস' to end the conversation, reply briefly with goodbye and append [BYE_JARVIS]."
-            } else {
-                ""
-            }
-            val voiceLockHint = "\nIf user asks 'শুধু আমার কথায় উত্তর দাও' or 'Only respond to my voice', respond with '[ENABLE_ONLY_MY_VOICE]'. " +
-                "If user asks 'সবার কথায় উত্তর দাও' or 'Respond to everyone', respond with '[DISABLE_ONLY_MY_VOICE]'."
-            val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint
-            val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
-                persona = state.activePersona,
-                jarvisVoice = state.selectedVoice,
-                mayaConfig = state.mayaConfig
-            )
-            val liveLocalTracks = runtimeState.value.localMusicTracks.ifEmpty {
-                com.example.music.MediaPlaybackBus.state.value.playlist
-            }
-            liveVoiceController.startSession(
-                apiKey = geminiKey,
-                preferredModel = state.activeModel,
-                systemInstruction = sysPrompt,
-                voiceName = resolvedVoice.apiVoiceName,
-                localTrackTitles = com.example.music.LocalMusicToolRegistry.buildCleanTrackList(liveLocalTracks)
-            )
-        } else {
-            val offlineBanner = if (state.useGeminiLive && !online) {
-                appendDiagnostic("Offline detected -> VoiceController fallback")
-                strings.offlineFallbackActive
-            } else {
-                null
-            }
-            runtimeState.update {
-                it.copy(
-                    voiceState = VoiceSessionState.LISTENING,
-                    activeVoiceMode = com.example.voice.ActiveVoiceMode.VoiceControllerManual,
-                    isWakeWordStandby = false,
-                    partialTranscript = "",
-                    statusBanner = offlineBanner ?: it.statusBanner,
-                    errorMessage = null
-                )
-            }
-            FloatingOrbBus.setMutedState(getApplication(), muted = false)
-            scheduleVoiceStartupWatchdog()
-            voiceController.startListening(
-                state.language,
-                muteBeeps = runtimeState.value.isHandsFreeSession || state.wakeWordEnabled
-            )
+        }
+        if (failed != null) {
+            appendDiagnostic("Live start failed: ${failed.javaClass.simpleName}: ${failed.message.orEmpty()}")
         }
     }
 
@@ -6905,7 +7015,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         bargeInListener.release()
         elevenLabsTtsClient.stop()
         wakeWordController.release()
-        offlineVoiceController.stop()
+        offlineVoiceController?.stop()
         liveVoiceController.release()
         LiveVoiceServiceBus.stop(getApplication())
         voiceController.release()
@@ -6934,7 +7044,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             capabilitiesBlock = currentCapabilitiesPromptBlock()
         )
 
-        offlineVoiceController.start(
+        getOrCreateOfflineController().start(
             languageCode = state.language.code,
             systemPrompt = sysPrompt,
             onSessionStarted = {
@@ -7093,27 +7203,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun setOfflineModeEnabled(enabled: Boolean) {
         val current = uiState.value
         val activeState = current.voiceState
+        val activeOffline = offlineVoiceController
         val isSessionActive = activeState == VoiceSessionState.LIVE_ACTIVE ||
             activeState == VoiceSessionState.LIVE_CONNECTING ||
             activeState == VoiceSessionState.LISTENING ||
             activeState == VoiceSessionState.SPEAKING ||
-            offlineVoiceController.isRunning()
-        val switchPlan = com.example.jarvis.offline.OfflineModelConfig.planModeSwitch(
-            wasOffline = current.offlineModeEnabled,
-            nextOffline = enabled,
-            isSessionActive = isSessionActive
-        ) ?: return
+            (activeOffline != null && activeOffline.isRunning())
+        if (current.offlineModeEnabled == enabled) return
+        val fromMode = if (current.offlineModeEnabled) "offline" else "online"
+        val toMode = if (enabled) "offline" else "online"
 
         com.example.diagnostics.JarvisTerminalLog.recordOk(
             category = com.example.diagnostics.TerminalCategory.LLM,
-            stage = com.example.jarvis.offline.OfflineModelConfig.STAGE_MODE_SWITCH,
+            stage = "MODE_SWITCH",
             component = "JarvisViewModel",
-            message = "from=${switchPlan.fromMode} to=${switchPlan.toMode} active=$isSessionActive"
+            message = "from=$fromMode to=$toMode active=$isSessionActive"
         )
 
-        if (switchPlan.shouldRestartSession) {
+        if (isSessionActive) {
             lastStopWasUserEnd = true
-            offlineVoiceController.stop()
+            activeOffline?.stop()
             liveVoiceController.stopSession(notifyEnded = false)
             voiceController.stopListening()
             voiceController.stopSpeaking()
@@ -7133,7 +7242,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         viewModelScope.launch {
             prefsRepo.setOfflineModeEnabled(enabled)
-            if (switchPlan.shouldRestartSession && hasMicPerm) {
+            if (isSessionActive && hasMicPerm) {
                 delay(180L)
                 startVoiceCapture()
             }
@@ -7207,5 +7316,31 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         const val ELEVENLABS_KEY_SLOT = "elevenlabs"
+        const val STAGE_LIVE_START_FAILED = "LIVE_START_FAILED"
+
+        internal fun runLiveStartSafely(
+            onCleanup: () -> Unit,
+            block: () -> Unit
+        ): Throwable? {
+            return try {
+                block()
+                null
+            } catch (t: Throwable) {
+                val excClass = t.javaClass.simpleName.ifBlank { t.javaClass.name }
+                val msg = t.message?.takeIf { it.isNotBlank() } ?: excClass
+                com.example.diagnostics.JarvisTerminalLog.recordFailure(
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = STAGE_LIVE_START_FAILED,
+                    component = "JarvisViewModel.startVoiceCapture",
+                    message = "$excClass: $msg",
+                    throwable = t
+                )
+                try {
+                    onCleanup()
+                } catch (_: Throwable) {
+                }
+                t
+            }
+        }
     }
 }
