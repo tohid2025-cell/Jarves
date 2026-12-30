@@ -1036,10 +1036,10 @@
     <string name="skills_page_title">Skills</string>
     <string name="skills_page_desc">Select, search, review source details, and download skill files. Enabled skills load from their file only when needed.</string>
     <string name="skills_search_label">Search skills</string>
-    <string name="skills_search_hint">Example: study, writing, cooking, coding...</string>
+    <string name="skills_search_hint">Example: document, comms, frontend, testing, theme...</string>
     <string name="skills_search_found_fmt">Skill available: %1$d match(es) found</string>
     <string name="skills_search_not_found">Skill not found in catalog</string>
-    <string name="skills_source_disclaimer">Source ratings, reviews, and descriptions come from the skill source only — the app does not judge effectiveness. No skill can override safety or shared behavior rules.</string>
+    <string name="skills_source_disclaimer">Source name and link come directly from the verified catalog — the app does not judge effectiveness. No skill can override safety rules or Maya\'s behavior instructions.</string>
     <string name="skills_recommended_title">Recommended Skills</string>
     <string name="skills_catalog_title">Available Skills</string>
     <string name="skills_installed_custom_title">Downloaded Custom Skills</string>
@@ -1047,14 +1047,20 @@
     <string name="skills_custom_name_label">Skill name</string>
     <string name="skills_custom_url_label">HTTPS .md or .txt URL</string>
     <string name="skills_source_meta_fmt">%1$s · ★ %2$.1f (%3$d reviews)</string>
+    <string name="skills_verified_source_meta_fmt">Verified · %1$.1f KB · %2$s</string>
     <string name="skills_download_button">Download</string>
     <string name="skills_cancel_button">Cancel</string>
     <string name="skills_delete_button">Delete skill</string>
     <string name="skills_downloading_fmt">Downloading %1$s (%2$d%%)</string>
     <string name="skills_download_cancelled">Download cancelled.</string>
     <string name="skills_download_failed_fmt">Download failed: %1$s</string>
+    <string name="skills_file_not_found">This skill file could not be found</string>
+    <string name="skills_https_only_error">Only HTTPS links are allowed (http:// is rejected).</string>
+    <string name="skills_empty_catalog_notice">No downloadable skills available right now. Add your own HTTPS link to a .md file.</string>
+    <string name="skills_active_banner_fmt">Active skill: %1$s</string>
     <string name="skills_status_active">Active (loads on demand)</string>
     <string name="skills_status_downloaded">Downloaded (OFF)</string>
+    <string name="skills_status_ready">Ready (OFF)</string>
 </resources>
 
 

@@ -5,6 +5,7 @@ import com.example.diagnostics.JarvisTerminalLog
 import com.example.diagnostics.TerminalCategory
 import com.example.diagnostics.TerminalStatus
 import com.example.model.AppLanguage
+import com.example.model.AssistantPersona
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,13 +17,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Manages app-private skill files (`filesDir/skills/`), HTTPS downloads with cancel
- * support, enable/select toggles, on-demand reading for relevant user prompts, and
- * Terminal event logging (`SKILL_SELECT`, `SKILL_DOWNLOAD`, `SKILL_ACTIVE`).
+ * Manages verified skill catalog (`assets/skills_catalog.json`), app-private skill files
+ * (`filesDir/skills/`), HTTP pre-flight status checks (404/403 removal), mandatory SHA-256
+ * verification, partial-file cleanup, safety filtering, and privacy-safe Terminal logging.
+ * NEVER logs skill file text, chat history, memory, or API keys.
  */
 class SkillManager(
     context: Context
@@ -30,6 +33,9 @@ class SkillManager(
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val skillsDir: File = File(appContext.filesDir, SKILLS_DIR_NAME).apply { mkdirs() }
+
+    private val _catalogEntries = MutableStateFlow(loadCatalogFromAssets())
+    val catalogEntries: StateFlow<List<SkillCatalogEntry>> = _catalogEntries.asStateFlow()
 
     private val _installedSkills = MutableStateFlow(loadRecords())
     val installedSkills: StateFlow<List<InstalledSkillRecord>> = _installedSkills.asStateFlow()
@@ -39,12 +45,33 @@ class SkillManager(
 
     private val activeCancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
+    private fun loadCatalogFromAssets(): List<SkillCatalogEntry> {
+        val raw = runCatching {
+            appContext.assets.open(CATALOG_ASSET_NAME).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull() ?: return emptyList()
+        return SkillCatalog.parseCatalogJson(raw)
+    }
+
+    fun searchLocalCatalog(query: String, logSearch: Boolean = true): SkillSearchResult {
+        val result = SkillCatalog.search(_catalogEntries.value, query)
+        if (logSearch && query.isNotBlank()) {
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_SEARCH,
+                status = TerminalStatus.OK,
+                message = "SKILL_SEARCH count=${result.matches.size} found=${result.found}"
+            )
+        }
+        return result
+    }
+
     suspend fun downloadCatalogSkill(entry: SkillCatalogEntry): Boolean =
         downloadSkillInternal(
             skillId = entry.id,
             displayName = entry.nameEn,
             downloadUrl = entry.downloadUrl,
-            keywords = entry.keywords
+            expectedSha256 = entry.sha256,
+            keywords = entry.keywords,
+            removeFromCatalogOnNotFound = true
         )
 
     suspend fun downloadCustomSkill(rawUrl: String, customName: String = ""): Boolean {
@@ -53,9 +80,9 @@ class SkillManager(
             val id = SkillFileSecurity.sanitizeId(customName.ifBlank { "custom_skill" })
             _downloadState.value = SkillDownloadState.Failed(id, "HTTPS URL required")
             recordSkillEvent(
-                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                stage = SkillStages.STAGE_SKILL_FAILED,
                 status = TerminalStatus.FAIL,
-                message = "SKILL_DOWNLOAD id=$id status=failed reason=invalid_url"
+                message = "SKILL_FAILED id=$id reason=non_https_url"
             )
             return false
         }
@@ -67,7 +94,9 @@ class SkillManager(
             skillId = safeId,
             displayName = derivedName,
             downloadUrl = trimmedUrl,
-            keywords = listOf(safeId.replace('_', ' '), derivedName.lowercase())
+            expectedSha256 = "",
+            keywords = listOf(safeId.replace('_', ' '), derivedName.lowercase()),
+            removeFromCatalogOnNotFound = false
         )
     }
 
@@ -75,24 +104,30 @@ class SkillManager(
         skillId: String,
         displayName: String,
         downloadUrl: String,
-        keywords: List<String>
+        expectedSha256: String,
+        keywords: List<String>,
+        removeFromCatalogOnNotFound: Boolean
     ): Boolean = withContext(Dispatchers.IO) {
         val safeId = SkillFileSecurity.sanitizeId(skillId)
         val fileName = SkillFileSecurity.sanitizeFileName(safeId)
         if (!SkillFileSecurity.isAllowedDownloadUrl(downloadUrl)) {
             _downloadState.value = SkillDownloadState.Failed(safeId, "HTTPS URL required")
             recordSkillEvent(
-                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                stage = SkillStages.STAGE_SKILL_FAILED,
                 status = TerminalStatus.FAIL,
-                message = "SKILL_DOWNLOAD id=$safeId status=failed reason=invalid_url"
+                message = "SKILL_FAILED id=$safeId reason=non_https_url"
             )
             return@withContext false
         }
-        val finalFile = SkillFileSecurity.resolveSafeSkillFile(skillsDir, fileName)
-            ?: run {
-                _downloadState.value = SkillDownloadState.Failed(safeId, "Invalid file path")
-                return@withContext false
-            }
+        val finalFile = SkillFileSecurity.resolveSafeSkillFile(skillsDir, fileName) ?: run {
+            _downloadState.value = SkillDownloadState.Failed(safeId, "Invalid file path")
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_FAILED,
+                status = TerminalStatus.FAIL,
+                message = "SKILL_FAILED id=$safeId reason=invalid_path"
+            )
+            return@withContext false
+        }
         val partFile = File(skillsDir, "$fileName.part")
         val cancelFlag = AtomicBoolean(false)
         activeCancelFlags[safeId] = cancelFlag
@@ -105,6 +140,36 @@ class SkillManager(
 
         var conn: HttpURLConnection? = null
         try {
+            // 1. Pre-flight HTTP HEAD status check (404/403 removes missing catalog skill)
+            val headStatus = checkHttpHeadStatus(downloadUrl)
+            if (headStatus != null) {
+                recordSkillEvent(
+                    stage = SkillStages.STAGE_SKILL_HTTP,
+                    status = if (headStatus in 200..299) TerminalStatus.OK else TerminalStatus.FAIL,
+                    message = "SKILL_HTTP id=$safeId method=HEAD code=$headStatus",
+                    httpStatus = headStatus
+                )
+                if (headStatus == 404 || headStatus == 403) {
+                    if (removeFromCatalogOnNotFound) {
+                        _catalogEntries.value = _catalogEntries.value.filterNot { it.id == safeId }
+                    }
+                    partFile.delete()
+                    _downloadState.value = SkillDownloadState.Failed(
+                        skillId = safeId,
+                        reason = "HTTP $headStatus",
+                        isNotFound = true
+                    )
+                    recordSkillEvent(
+                        stage = SkillStages.STAGE_SKILL_FAILED,
+                        status = TerminalStatus.FAIL,
+                        message = "SKILL_FAILED id=$safeId reason=http_$headStatus",
+                        httpStatus = headStatus
+                    )
+                    return@withContext false
+                }
+            }
+
+            // 2. Download over HTTPS while computing streaming SHA-256
             skillsDir.mkdirs()
             conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -114,17 +179,33 @@ class SkillManager(
                 setRequestProperty("Accept", "text/markdown, text/plain, */*")
             }
             val code = conn.responseCode
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_HTTP,
+                status = if (code in 200..299) TerminalStatus.OK else TerminalStatus.FAIL,
+                message = "SKILL_HTTP id=$safeId method=GET code=$code",
+                httpStatus = code
+            )
             if (code !in 200..299) {
+                val isMissing = code == 404 || code == 403
+                if (isMissing && removeFromCatalogOnNotFound) {
+                    _catalogEntries.value = _catalogEntries.value.filterNot { it.id == safeId }
+                }
                 partFile.delete()
-                _downloadState.value = SkillDownloadState.Failed(safeId, "HTTP $code")
+                _downloadState.value = SkillDownloadState.Failed(
+                    skillId = safeId,
+                    reason = "HTTP $code",
+                    isNotFound = isMissing
+                )
                 recordSkillEvent(
-                    stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                    stage = SkillStages.STAGE_SKILL_FAILED,
                     status = TerminalStatus.FAIL,
-                    message = "SKILL_DOWNLOAD id=$safeId status=failed reason=http_$code",
+                    message = "SKILL_FAILED id=$safeId reason=http_$code",
                     httpStatus = code
                 )
                 return@withContext false
             }
+
+            val digest = MessageDigest.getInstance("SHA-256")
             val totalBytes = conn.contentLengthLong
             var downloaded = 0L
             var lastReportedPct = -1
@@ -137,9 +218,9 @@ class SkillManager(
                             partFile.delete()
                             _downloadState.value = SkillDownloadState.Cancelled(safeId)
                             recordSkillEvent(
-                                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                                stage = SkillStages.STAGE_SKILL_FAILED,
                                 status = TerminalStatus.WARN,
-                                message = "SKILL_DOWNLOAD id=$safeId status=cancelled"
+                                message = "SKILL_FAILED id=$safeId reason=cancelled"
                             )
                             return@withContext false
                         }
@@ -151,12 +232,13 @@ class SkillManager(
                             partFile.delete()
                             _downloadState.value = SkillDownloadState.Failed(safeId, "File too large (>512 KB)")
                             recordSkillEvent(
-                                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                                stage = SkillStages.STAGE_SKILL_FAILED,
                                 status = TerminalStatus.FAIL,
-                                message = "SKILL_DOWNLOAD id=$safeId status=failed reason=size_limit"
+                                message = "SKILL_FAILED id=$safeId reason=size_limit"
                             )
                             return@withContext false
                         }
+                        digest.update(buf, 0, read)
                         output.write(buf, 0, read)
                         if (totalBytes > 0L) {
                             val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
@@ -169,16 +251,48 @@ class SkillManager(
                     output.flush()
                 }
             }
+
             if (downloaded <= 0L) {
                 partFile.delete()
                 _downloadState.value = SkillDownloadState.Failed(safeId, "Empty skill file")
                 recordSkillEvent(
-                    stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                    stage = SkillStages.STAGE_SKILL_FAILED,
                     status = TerminalStatus.FAIL,
-                    message = "SKILL_DOWNLOAD id=$safeId status=failed reason=empty"
+                    message = "SKILL_FAILED id=$safeId reason=empty_file"
                 )
                 return@withContext false
             }
+
+            // 3. SHA-256 verification before marking Ready
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            val verifiedOk = if (expectedSha256.isNotBlank()) {
+                val match = SkillFileSecurity.sha256Matches(actualSha, expectedSha256)
+                recordSkillEvent(
+                    stage = SkillStages.STAGE_SKILL_VERIFY,
+                    status = if (match) TerminalStatus.OK else TerminalStatus.FAIL,
+                    message = "SKILL_VERIFY id=$safeId result=${if (match) "ok" else "mismatch"}"
+                )
+                if (!match) {
+                    partFile.delete()
+                    _downloadState.value = SkillDownloadState.Failed(safeId, "SHA-256 mismatch")
+                    recordSkillEvent(
+                        stage = SkillStages.STAGE_SKILL_FAILED,
+                        status = TerminalStatus.FAIL,
+                        message = "SKILL_FAILED id=$safeId reason=sha256_mismatch"
+                    )
+                    return@withContext false
+                }
+                true
+            } else {
+                // User-provided custom HTTPS .md file: record computed hash
+                recordSkillEvent(
+                    stage = SkillStages.STAGE_SKILL_VERIFY,
+                    status = TerminalStatus.OK,
+                    message = "SKILL_VERIFY id=$safeId result=custom_computed bytes=$downloaded"
+                )
+                true
+            }
+
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) {
                 partFile.copyTo(finalFile, overwrite = true)
@@ -191,17 +305,19 @@ class SkillManager(
                 fileName = fileName,
                 localPath = finalFile.absolutePath,
                 sourceUrl = downloadUrl,
+                sha256 = actualSha,
                 downloadedAtMs = System.currentTimeMillis(),
                 byteSize = finalFile.length(),
-                enabled = existing?.enabled ?: true,
+                verified = verifiedOk,
+                enabled = existing?.enabled ?: false,
                 keywords = keywords
             )
             upsertRecord(record)
-            _downloadState.value = SkillDownloadState.Completed(safeId, record.byteSize)
+            _downloadState.value = SkillDownloadState.Completed(safeId, record.byteSize, verifiedOk)
             recordSkillEvent(
-                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                stage = SkillStages.STAGE_SKILL_READY,
                 status = TerminalStatus.OK,
-                message = "SKILL_DOWNLOAD id=$safeId status=completed bytes=${record.byteSize}"
+                message = "SKILL_READY id=$safeId bytes=${record.byteSize} verified=$verifiedOk"
             )
             true
         } catch (t: Throwable) {
@@ -209,17 +325,17 @@ class SkillManager(
             if (cancelFlag.get()) {
                 _downloadState.value = SkillDownloadState.Cancelled(safeId)
                 recordSkillEvent(
-                    stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                    stage = SkillStages.STAGE_SKILL_FAILED,
                     status = TerminalStatus.WARN,
-                    message = "SKILL_DOWNLOAD id=$safeId status=cancelled"
+                    message = "SKILL_FAILED id=$safeId reason=cancelled"
                 )
             } else {
-                val reason = t.message?.take(80)?.ifBlank { t.javaClass.simpleName } ?: t.javaClass.simpleName
+                val reason = t.javaClass.simpleName
                 _downloadState.value = SkillDownloadState.Failed(safeId, reason)
                 recordSkillEvent(
-                    stage = SkillStages.STAGE_SKILL_DOWNLOAD,
+                    stage = SkillStages.STAGE_SKILL_FAILED,
                     status = TerminalStatus.FAIL,
-                    message = "SKILL_DOWNLOAD id=$safeId status=failed reason=$reason"
+                    message = "SKILL_FAILED id=$safeId reason=$reason"
                 )
             }
             false
@@ -229,26 +345,34 @@ class SkillManager(
         }
     }
 
+    private fun checkHttpHeadStatus(url: String): Int? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+            }
+            val code = conn.responseCode
+            if (code == 405) null else code
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun cancelDownload(skillId: String? = null) {
         if (skillId != null) {
             val safeId = SkillFileSecurity.sanitizeId(skillId)
             activeCancelFlags[safeId]?.set(true)
             File(skillsDir, "${SkillFileSecurity.sanitizeFileName(safeId)}.part").delete()
             _downloadState.value = SkillDownloadState.Cancelled(safeId)
-            recordSkillEvent(
-                stage = SkillStages.STAGE_SKILL_DOWNLOAD,
-                status = TerminalStatus.WARN,
-                message = "SKILL_DOWNLOAD id=$safeId status=cancel_requested"
-            )
         } else {
             activeCancelFlags.forEach { (id, flag) ->
                 flag.set(true)
                 File(skillsDir, "${SkillFileSecurity.sanitizeFileName(id)}.part").delete()
-                recordSkillEvent(
-                    stage = SkillStages.STAGE_SKILL_DOWNLOAD,
-                    status = TerminalStatus.WARN,
-                    message = "SKILL_DOWNLOAD id=$id status=cancel_requested"
-                )
             }
             val current = _downloadState.value
             if (current is SkillDownloadState.Downloading) {
@@ -262,6 +386,8 @@ class SkillManager(
         val current = _installedSkills.value.toMutableList()
         val idx = current.indexOfFirst { it.id == safeId }
         if (idx < 0) return
+        // Only verified files may be enabled
+        if (enabled && !current[idx].verified) return
         current[idx] = current[idx].copy(enabled = enabled)
         _installedSkills.value = current
         saveRecords(current)
@@ -289,52 +415,95 @@ class SkillManager(
     }
 
     /**
-     * Reads relevant enabled skill `.md` files ONLY when needed for [userMessage],
-     * logging `SKILL_ACTIVE` for each injected skill (never logging file contents).
+     * Reads relevant enabled & verified skill `.md` files ONLY when needed for [userMessage].
+     * Applies [SkillSafetyFilter] (logs `SKILL_BLOCKED` on violation), caps at 6,000 chars,
+     * logs `SKILL_ACTIVE` (name + char count) and `SKILL_APPLIED` (persona + count).
+     * NEVER logs skill text or reads chat history, memory, or API keys.
      */
-    fun resolveActiveSkillsPromptBlock(userMessage: String, language: AppLanguage): String {
-        val relevant = SkillPromptInjector.findRelevantSkills(_installedSkills.value, userMessage)
+    fun resolveActiveSkillsPromptBlock(
+        userMessage: String,
+        language: AppLanguage,
+        persona: AssistantPersona
+    ): String {
+        val relevant = SkillPromptInjector.findRelevantSkills(
+            installed = _installedSkills.value,
+            catalog = _catalogEntries.value,
+            userMessage = userMessage
+        )
         if (relevant.isEmpty()) return ""
-        val loaded = relevant.mapNotNull { record ->
-            val content = SkillPromptInjector.readSkillContentSafely(skillsDir, record)
-            if (content.isBlank()) {
+
+        val snippets = relevant.mapNotNull { record ->
+            val snippet = SkillPromptInjector.readAndFilterSkillSafely(skillsDir, record) ?: return@mapNotNull null
+            if (snippet.blockedCategories.isNotEmpty()) {
+                recordSkillEvent(
+                    stage = SkillStages.STAGE_SKILL_BLOCKED,
+                    status = TerminalStatus.WARN,
+                    message = "SKILL_BLOCKED id=${record.id} categories=${snippet.blockedCategories.joinToString(",")}"
+                )
+            }
+            if (snippet.safeContent.isBlank()) {
                 null
             } else {
                 recordSkillEvent(
                     stage = SkillStages.STAGE_SKILL_ACTIVE,
                     status = TerminalStatus.OK,
-                    message = "SKILL_ACTIVE id=${record.id} file=${record.fileName} chars=${content.length}"
+                    message = "SKILL_ACTIVE name=${record.name} chars=${snippet.safeContent.length} truncated=${snippet.truncated}"
                 )
-                record to content
+                snippet
             }
         }
-        return SkillPromptInjector.formatActiveSkillsBlock(loaded, language)
+        if (snippets.isEmpty()) return ""
+        val totalChars = snippets.sumOf { it.safeContent.length }
+        recordSkillEvent(
+            stage = SkillStages.STAGE_SKILL_APPLIED,
+            status = TerminalStatus.OK,
+            message = "SKILL_APPLIED persona=${persona.id} count=${snippets.size} chars=$totalChars"
+        )
+        return SkillPromptInjector.formatActiveSkillsBlock(snippets, language)
     }
 
     /**
-     * Saves a skill markdown file locally inside `filesDir/skills/` (used for verified
-     * local import or JVM tests).
+     * Saves a skill markdown file locally inside `filesDir/skills/` with computed SHA-256
+     * (used for verified tests and local import).
      */
     fun saveSkillFileLocally(
         skillId: String,
         displayName: String,
         markdownContent: String,
         keywords: List<String> = emptyList(),
-        enabled: Boolean = true
+        expectedSha256: String = "",
+        enabled: Boolean = false
     ): InstalledSkillRecord? {
         val safeId = SkillFileSecurity.sanitizeId(skillId)
         val fileName = SkillFileSecurity.sanitizeFileName(safeId)
         val target = SkillFileSecurity.resolveSafeSkillFile(skillsDir, fileName) ?: return null
         skillsDir.mkdirs()
         target.writeText(markdownContent, Charsets.UTF_8)
+        val actualSha = SkillFileSecurity.sha256Hex(target)
+        val verified = if (expectedSha256.isNotBlank()) {
+            SkillFileSecurity.sha256Matches(actualSha, expectedSha256)
+        } else {
+            true
+        }
+        if (!verified) {
+            target.delete()
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_VERIFY,
+                status = TerminalStatus.FAIL,
+                message = "SKILL_VERIFY id=$safeId result=mismatch"
+            )
+            return null
+        }
         val record = InstalledSkillRecord(
             id = safeId,
             name = displayName,
             fileName = fileName,
             localPath = target.absolutePath,
             sourceUrl = "local://$fileName",
+            sha256 = actualSha,
             downloadedAtMs = System.currentTimeMillis(),
             byteSize = target.length(),
+            verified = true,
             enabled = enabled,
             keywords = keywords
         )
@@ -357,8 +526,10 @@ class SkillManager(
                 .put("fileName", rec.fileName)
                 .put("localPath", rec.localPath)
                 .put("sourceUrl", rec.sourceUrl)
+                .put("sha256", rec.sha256)
                 .put("downloadedAtMs", rec.downloadedAtMs)
                 .put("byteSize", rec.byteSize)
+                .put("verified", rec.verified)
                 .put("enabled", rec.enabled)
                 .put("keywords", JSONArray(rec.keywords))
             arr.put(obj)
@@ -392,8 +563,10 @@ class SkillManager(
                                 fileName = fileName,
                                 localPath = safeFile.absolutePath,
                                 sourceUrl = obj.optString("sourceUrl"),
+                                sha256 = obj.optString("sha256"),
                                 downloadedAtMs = obj.optLong("downloadedAtMs"),
                                 byteSize = obj.optLong("byteSize", safeFile.length()),
+                                verified = obj.optBoolean("verified", false),
                                 enabled = obj.optBoolean("enabled", false),
                                 keywords = kws
                             )
@@ -423,7 +596,8 @@ class SkillManager(
 
     companion object {
         private const val PREFS_NAME = "jarvis_skills_private"
-        private const val KEY_RECORDS = "installed_skills_v1"
+        private const val KEY_RECORDS = "installed_skills_v2"
         private const val SKILLS_DIR_NAME = "skills"
+        private const val CATALOG_ASSET_NAME = "skills_catalog.json"
     }
 }

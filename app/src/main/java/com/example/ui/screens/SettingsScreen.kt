@@ -208,8 +208,10 @@ fun SettingsScreen(
     onSaveMayaCustomMoodDescription: (String, String) -> Unit = { _, _ -> },
     onSaveMayaBehaviorInstructions: (String) -> Unit = {},
     onResetMayaBehaviorInstructions: () -> Unit = {},
+    skillCatalogEntries: List<com.example.skills.SkillCatalogEntry> = emptyList(),
     installedSkills: List<com.example.skills.InstalledSkillRecord> = emptyList(),
     skillDownloadState: com.example.skills.SkillDownloadState = com.example.skills.SkillDownloadState.Idle,
+    onSkillSearchLogged: (String, Int) -> Unit = { _, _ -> },
     onDownloadCatalogSkill: (com.example.skills.SkillCatalogEntry) -> Unit = {},
     onDownloadCustomSkill: (String, String) -> Unit = { _, _ -> },
     onCancelSkillDownload: (String?) -> Unit = {},
@@ -3435,8 +3437,10 @@ fun SettingsScreen(
                     if (activeCategory == SettingsCategory.SKILLS) {
                         SkillsSettingsSection(
                             language = uiState.language,
+                            catalogEntries = skillCatalogEntries,
                             installedSkills = installedSkills,
                             downloadState = skillDownloadState,
+                            onSearchLogged = onSkillSearchLogged,
                             onDownloadCatalogSkill = onDownloadCatalogSkill,
                             onDownloadCustomSkill = onDownloadCustomSkill,
                             onCancelDownload = onCancelSkillDownload,

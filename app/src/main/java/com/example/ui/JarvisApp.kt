@@ -452,6 +452,7 @@ fun JarvisApp(
                     )
                 }
                 composable(JarvisRoutes.SETTINGS) {
+                    val skillCatalogEntries by viewModel.skillCatalogEntries.collectAsStateWithLifecycle()
                     val installedSkills by viewModel.installedSkills.collectAsStateWithLifecycle()
                     val skillDownloadState by viewModel.skillDownloadState.collectAsStateWithLifecycle()
                     SettingsScreen(
@@ -532,8 +533,10 @@ fun JarvisApp(
                         },
                         onSaveMayaBehaviorInstructions = viewModel::saveMayaBehaviorInstructions,
                         onResetMayaBehaviorInstructions = viewModel::resetMayaBehaviorInstructions,
+                        skillCatalogEntries = skillCatalogEntries,
                         installedSkills = installedSkills,
                         skillDownloadState = skillDownloadState,
+                        onSkillSearchLogged = viewModel::logSkillSearch,
                         onDownloadCatalogSkill = viewModel::downloadCatalogSkill,
                         onDownloadCustomSkill = viewModel::downloadCustomSkill,
                         onCancelSkillDownload = viewModel::cancelSkillDownload,

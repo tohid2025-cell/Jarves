@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,19 +57,21 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 /**
- * Settings -> Skills page (v2.51):
- * - Search with explicit availability indicator ("Found" / "Skill not found").
- * - Recommended skills showing source-provided rating, review count, author/source, and description
- *   (never an app-authored effectiveness verdict).
- * - Download over HTTPS with Cancel button and progress bar.
- * - Enable/Select toggle & delete for downloaded skill files.
- * - Enabled skill files load ONLY when needed and cannot override Fix 1 / safety rules.
+ * Settings -> Skills page (v2.52):
+ * - Loaded strictly from verified `skills_catalog.json` (no 404 placeholder URLs).
+ * - Shows empty-catalog notice if 0 verified skills exist.
+ * - Local search logs `SKILL_SEARCH` count; displays source name & link (no effectiveness verdict).
+ * - Shows prominent "Active skill: <name>" banner when any verified skill is ON.
+ * - Shows "This skill file could not be found" on 404/403 and removes it from catalog.
+ * - Custom HTTPS `.md` URL download rejects `http://`.
  */
 @Composable
 fun SkillsSettingsSection(
     language: AppLanguage,
+    catalogEntries: List<SkillCatalogEntry>,
     installedSkills: List<InstalledSkillRecord>,
     downloadState: SkillDownloadState,
+    onSearchLogged: (String, Int) -> Unit,
     onDownloadCatalogSkill: (SkillCatalogEntry) -> Unit,
     onDownloadCustomSkill: (String, String) -> Unit,
     onCancelDownload: (String?) -> Unit,
@@ -78,10 +81,45 @@ fun SkillsSettingsSection(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var customUrlDraft by rememberSaveable { mutableStateOf("") }
     var customNameDraft by rememberSaveable { mutableStateOf("") }
+    var customUrlError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val searchResult = remember(searchQuery) { SkillCatalog.search(searchQuery) }
+    val searchResult = remember(catalogEntries, searchQuery) {
+        SkillCatalog.search(catalogEntries, searchQuery)
+    }
+    LaunchedEffect(searchQuery, searchResult.matches.size) {
+        if (searchQuery.isNotBlank()) {
+            onSearchLogged(searchQuery, searchResult.matches.size)
+        }
+    }
     val installedById = remember(installedSkills) { installedSkills.associateBy { it.id } }
-    val recommendedEntries = remember { SkillCatalog.recommended() }
+    val activeSkills = remember(installedSkills) { installedSkills.filter { it.enabled && it.verified } }
+    val recommendedEntries = remember(catalogEntries) { catalogEntries.filter { it.recommended } }
+
+    // Active skill banner(s) — Fix 3.4
+    if (activeSkills.isNotEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = EmeraldOk.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("skills_active_banner")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                activeSkills.forEach { rec ->
+                    Text(
+                        text = AppStrings.get(language, R.string.skills_active_banner_fmt, rec.name),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EmeraldOk
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
 
     SettingsSectionCard(
         title = AppStrings.get(language, R.string.skills_page_title)
@@ -188,9 +226,14 @@ fun SkillsSettingsSection(
         }
     } else if (downloadState is SkillDownloadState.Failed) {
         Spacer(Modifier.height(8.dp))
+        val errorText = if (downloadState.isNotFound) {
+            AppStrings.get(language, R.string.skills_file_not_found)
+        } else {
+            AppStrings.get(language, R.string.skills_download_failed_fmt, downloadState.reason)
+        }
         Text(
-            text = AppStrings.get(language, R.string.skills_download_failed_fmt, downloadState.reason),
-            style = MaterialTheme.typography.labelSmall,
+            text = errorText,
+            style = MaterialTheme.typography.labelMedium,
             color = RoseAlert,
             modifier = Modifier.testTag("skills_download_error")
         )
@@ -204,62 +247,77 @@ fun SkillsSettingsSection(
         )
     }
 
-    // Recommended section (shown when search box is empty)
-    if (searchQuery.isBlank()) {
+    // Empty catalog notice (Fix 1.4)
+    if (catalogEntries.isEmpty()) {
         Spacer(Modifier.height(12.dp))
         SettingsSectionCard(
-            title = AppStrings.get(language, R.string.skills_recommended_title)
+            title = AppStrings.get(language, R.string.skills_catalog_title)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                recommendedEntries.forEach { entry ->
-                    SkillCatalogCard(
-                        entry = entry,
-                        language = language,
-                        installed = installedById[entry.id],
-                        isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
-                            downloadState.skillId == entry.id,
-                        onDownload = { onDownloadCatalogSkill(entry) },
-                        onCancel = { onCancelDownload(entry.id) },
-                        onToggleEnabled = { enabled -> onToggleSkillEnabled(entry.id, enabled) },
-                        onDelete = { onDeleteSkill(entry.id) }
-                    )
+            Text(
+                text = AppStrings.get(language, R.string.skills_empty_catalog_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = AmberWarn,
+                modifier = Modifier.testTag("skills_empty_catalog_notice")
+            )
+        }
+    } else {
+        if (searchQuery.isBlank() && recommendedEntries.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            SettingsSectionCard(
+                title = AppStrings.get(language, R.string.skills_recommended_title)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    recommendedEntries.forEach { entry ->
+                        SkillCatalogCard(
+                            entry = entry,
+                            language = language,
+                            installed = installedById[entry.id],
+                            isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
+                                downloadState.skillId == entry.id,
+                            onDownload = { onDownloadCatalogSkill(entry) },
+                            onCancel = { onCancelDownload(entry.id) },
+                            onToggleEnabled = { enabled -> onToggleSkillEnabled(entry.id, enabled) },
+                            onDelete = { onDeleteSkill(entry.id) }
+                        )
+                    }
                 }
             }
         }
-    }
 
-    // All / Filtered Catalog Results
-    Spacer(Modifier.height(12.dp))
-    SettingsSectionCard(
-        title = AppStrings.get(language, R.string.skills_catalog_title)
-    ) {
-        if (!searchResult.found) {
-            Text(
-                text = AppStrings.get(language, R.string.skills_search_not_found),
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                searchResult.matches.forEach { entry ->
-                    SkillCatalogCard(
-                        entry = entry,
-                        language = language,
-                        installed = installedById[entry.id],
-                        isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
-                            downloadState.skillId == entry.id,
-                        onDownload = { onDownloadCatalogSkill(entry) },
-                        onCancel = { onCancelDownload(entry.id) },
-                        onToggleEnabled = { enabled -> onToggleSkillEnabled(entry.id, enabled) },
-                        onDelete = { onDeleteSkill(entry.id) }
-                    )
+        Spacer(Modifier.height(12.dp))
+        SettingsSectionCard(
+            title = AppStrings.get(language, R.string.skills_catalog_title)
+        ) {
+            if (!searchResult.found) {
+                Text(
+                    text = AppStrings.get(language, R.string.skills_search_not_found),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    searchResult.matches.forEach { entry ->
+                        SkillCatalogCard(
+                            entry = entry,
+                            language = language,
+                            installed = installedById[entry.id],
+                            isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
+                                downloadState.skillId == entry.id,
+                            onDownload = { onDownloadCatalogSkill(entry) },
+                            onCancel = { onCancelDownload(entry.id) },
+                            onToggleEnabled = { enabled -> onToggleSkillEnabled(entry.id, enabled) },
+                            onDelete = { onDeleteSkill(entry.id) }
+                        )
+                    }
                 }
             }
         }
     }
 
     // Downloaded Custom Skills (if any are not in catalog)
-    val customInstalled = installedSkills.filter { rec -> SkillCatalog.findById(rec.id) == null }
+    val customInstalled = installedSkills.filter { rec ->
+        SkillCatalog.findById(catalogEntries, rec.id) == null
+    }
     if (customInstalled.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
         SettingsSectionCard(
@@ -270,7 +328,10 @@ fun SkillsSettingsSection(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = SurfaceCard,
-                        border = BorderStroke(1.dp, if (rec.enabled) EmeraldOk.copy(alpha = 0.6f) else BorderSubtle),
+                        border = BorderStroke(
+                            1.dp,
+                            if (rec.enabled) EmeraldOk.copy(alpha = 0.6f) else BorderSubtle
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -282,7 +343,11 @@ fun SkillsSettingsSection(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(rec.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text(rec.fileName, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(
+                                    text = "${rec.fileName} · ${if (rec.verified) AppStrings.get(language, R.string.skills_status_ready) else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (rec.enabled) EmeraldOk else TextSecondary
+                                )
                             }
                             Switch(
                                 checked = rec.enabled,
@@ -306,7 +371,7 @@ fun SkillsSettingsSection(
         }
     }
 
-    // Optional HTTPS Skill File URL Download
+    // Custom HTTPS Skill File URL Download (rejects http://)
     Spacer(Modifier.height(12.dp))
     SettingsSectionCard(
         title = AppStrings.get(language, R.string.skills_custom_url_title)
@@ -323,14 +388,27 @@ fun SkillsSettingsSection(
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = customUrlDraft,
-            onValueChange = { customUrlDraft = it },
+            onValueChange = {
+                customUrlDraft = it
+                customUrlError = null
+            },
             label = { Text(AppStrings.get(language, R.string.skills_custom_url_label)) },
-            placeholder = { Text("https://.../skill.md") },
+            placeholder = { Text("https://.../SKILL.md") },
+            isError = customUrlError != null,
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("skills_custom_url_input")
         )
+        if (customUrlError != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = customUrlError.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = RoseAlert,
+                modifier = Modifier.testTag("skills_custom_url_error")
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -338,8 +416,14 @@ fun SkillsSettingsSection(
         ) {
             Button(
                 onClick = {
-                    if (customUrlDraft.isNotBlank()) {
-                        onDownloadCustomSkill(customUrlDraft.trim(), customNameDraft.trim())
+                    val trimmed = customUrlDraft.trim()
+                    if (trimmed.startsWith("http://", ignoreCase = true) ||
+                        !trimmed.startsWith("https://", ignoreCase = true)
+                    ) {
+                        customUrlError = AppStrings.get(language, R.string.skills_https_only_error)
+                    } else {
+                        customUrlError = null
+                        onDownloadCustomSkill(trimmed, customNameDraft.trim())
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
@@ -379,7 +463,7 @@ private fun SkillCatalogCard(
     onToggleEnabled: (Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
-    val isActive = installed?.enabled == true
+    val isActive = installed?.enabled == true && installed.verified
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = SurfaceCard,
@@ -387,7 +471,7 @@ private fun SkillCatalogCard(
             width = 1.dp,
             color = when {
                 isActive -> EmeraldOk.copy(alpha = 0.7f)
-                installed != null -> CyanPulse.copy(alpha = 0.45f)
+                installed?.verified == true -> CyanPulse.copy(alpha = 0.45f)
                 else -> BorderSubtle
             }
         ),
@@ -411,12 +495,12 @@ private fun SkillCatalogCard(
                         color = TextPrimary
                     )
                     Text(
-                        text = "${entry.sourceAuthor} · ${entry.category}",
+                        text = "${entry.sourceName} · ${entry.category}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CyanPulse
                     )
                 }
-                if (installed != null) {
+                if (installed?.verified == true) {
                     Switch(
                         checked = installed.enabled,
                         onCheckedChange = onToggleEnabled,
@@ -429,20 +513,17 @@ private fun SkillCatalogCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
-            // Source metadata ONLY (rating & review count from catalog source — no app effectiveness verdict)
-            if (entry.sourceRating != null && entry.sourceReviewCount != null) {
-                Text(
-                    text = AppStrings.get(
-                        language,
-                        R.string.skills_source_meta_fmt,
-                        entry.sourceLabel,
-                        entry.sourceRating,
-                        entry.sourceReviewCount
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AmberWarn
-                )
-            }
+            // Plain-text source URL + verified file size/SHA badge (no fake ratings or app verdict)
+            Text(
+                text = AppStrings.get(
+                    language,
+                    R.string.skills_verified_source_meta_fmt,
+                    entry.sizeBytes / 1024.0,
+                    entry.sourceUrl
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -463,7 +544,7 @@ private fun SkillCatalogCard(
                             )
                         }
                     }
-                    installed == null -> {
+                    installed == null || !installed.verified -> {
                         Button(
                             onClick = onDownload,
                             colors = ButtonDefaults.buttonColors(
@@ -492,7 +573,7 @@ private fun SkillCatalogCard(
                             Text(
                                 text = AppStrings.get(
                                     language,
-                                    if (isActive) R.string.skills_status_active else R.string.skills_status_downloaded
+                                    if (isActive) R.string.skills_status_active else R.string.skills_status_ready
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isActive) EmeraldOk else CyanPulse

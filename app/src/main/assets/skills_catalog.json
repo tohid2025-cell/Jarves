@@ -1,0 +1,81 @@
+{
+  "catalogVersion": "2.52",
+  "verifiedAt": "2026-12-30",
+  "skills": [
+    {
+      "id": "doc_coauthoring",
+      "nameEn": "Doc Co-Authoring",
+      "nameBn": "ডকুমেন্ট সহ-লেখা",
+      "descriptionEn": "Structured three-stage workflow for drafting proposals, technical specs, and structured documents.",
+      "descriptionBn": "প্রস্তাবনা, টেকনিক্যাল স্পেক ও গোছানো ডকুমেন্ট লেখার তিন-ধাপের নির্দেশনা।",
+      "category": "Writing",
+      "sourceName": "anthropics/skills (GitHub)",
+      "sourceUrl": "https://github.com/anthropics/skills/tree/main/skills/doc-coauthoring",
+      "downloadUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/doc-coauthoring/SKILL.md",
+      "sha256": "2e47d78846faeea4a56e9809c52700087a15a2155a3f293a3efbaded81398ef4",
+      "sizeBytes": 15815,
+      "tags": ["doc", "docs", "proposal", "spec", "write", "writing", "ডকুমেন্ট", "প্রস্তাবনা", "লেখা", "রিপোর্ট"],
+      "recommended": true
+    },
+    {
+      "id": "internal_comms",
+      "nameEn": "Internal Comms",
+      "nameBn": "অফিসিয়াল আপডেট ও ইমেইল",
+      "descriptionEn": "Formats status reports, 3P updates, project updates, newsletters, and FAQs clearly.",
+      "descriptionBn": "স্ট্যাটাস রিপোর্ট, প্রজেক্ট আপডেট, নিউজলেটার ও FAQ সুন্দরভাবে গুছিয়ে লেখার নির্দেশনা।",
+      "category": "Productivity",
+      "sourceName": "anthropics/skills (GitHub)",
+      "sourceUrl": "https://github.com/anthropics/skills/tree/main/skills/internal-comms",
+      "downloadUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/internal-comms/SKILL.md",
+      "sha256": "067b7587a344a928fc6534ef66b1bcd591fc7c26d207ea7ca3334aeb678d6475",
+      "sizeBytes": 1511,
+      "tags": ["email", "status", "report", "newsletter", "faq", "update", "ইমেইল", "রিপোর্ট", "আপডেট", "নোটিশ"],
+      "recommended": true
+    },
+    {
+      "id": "frontend_design",
+      "nameEn": "Frontend Design",
+      "nameBn": "ইউআই ও ডিজাইন গাইড",
+      "descriptionEn": "Guidance for intentional visual design, color palettes, typography, and non-templated layouts.",
+      "descriptionBn": "রঙ, টাইপোগ্রাফি ও সুন্দর লেআউট ডিজাইনের জন্য ব্যবহারিক নির্দেশনা।",
+      "category": "Design",
+      "sourceName": "anthropics/skills (GitHub)",
+      "sourceUrl": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+      "downloadUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md",
+      "sha256": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3",
+      "sizeBytes": 9390,
+      "tags": ["ui", "ux", "design", "frontend", "layout", "color", "ডিজাইন", "লেআউট", "রঙ", "অ্যাপ"],
+      "recommended": true
+    },
+    {
+      "id": "webapp_testing",
+      "nameEn": "Web App Testing",
+      "nameBn": "ওয়েব অ্যাপ টেস্টিং",
+      "descriptionEn": "Patterns for verifying local web applications, UI behavior, screenshots, and logs with Playwright.",
+      "descriptionBn": "Playwright দিয়ে ওয়েব অ্যাপের ইউআই, বাগ ও লগ যাচাই করার নির্দেশনা।",
+      "category": "Developer",
+      "sourceName": "anthropics/skills (GitHub)",
+      "sourceUrl": "https://github.com/anthropics/skills/tree/main/skills/webapp-testing",
+      "downloadUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/webapp-testing/SKILL.md",
+      "sha256": "51b7349e77ec63b7744a6f63647e7566a0b4d2e301121cc10e8c2113af6556a2",
+      "sizeBytes": 3913,
+      "tags": ["test", "testing", "playwright", "debug", "web", "টেস্ট", "ডিবাগ", "ওয়েব", "কোড"],
+      "recommended": false
+    },
+    {
+      "id": "theme_factory",
+      "nameEn": "Theme Factory",
+      "nameBn": "থিম ও কালার প্যাক",
+      "descriptionEn": "Curated font pairings and color theme presets for slides, docs, reports, and landing pages.",
+      "descriptionBn": "স্লাইড, ডকুমেন্ট, রিপোর্ট ও ওয়েবপেজের জন্য রঙ ও ফন্ট থিম বাছাইয়ের নির্দেশনা।",
+      "category": "Design",
+      "sourceName": "anthropics/skills (GitHub)",
+      "sourceUrl": "https://github.com/anthropics/skills/tree/main/skills/theme-factory",
+      "downloadUrl": "https://raw.githubusercontent.com/anthropics/skills/main/skills/theme-factory/SKILL.md",
+      "sha256": "c35893e221e28895c52143cc11bf30e41a44817796b39d4b15727dadc9796552",
+      "sizeBytes": 3124,
+      "tags": ["theme", "color", "font", "slides", "style", "থিম", "ফন্ট", "স্লাইড", "ডিজাইন"],
+      "recommended": false
+    }
+  ]
+}

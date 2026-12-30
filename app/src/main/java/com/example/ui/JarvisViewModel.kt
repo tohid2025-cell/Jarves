@@ -287,6 +287,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val prefsRepo = PreferencesRepository(application)
     private val keyVault = SecureKeyVault(application)
     private val skillManager = com.example.skills.SkillManager(application)
+    val skillCatalogEntries: StateFlow<List<com.example.skills.SkillCatalogEntry>> = skillManager.catalogEntries
     val installedSkills: StateFlow<List<com.example.skills.InstalledSkillRecord>> = skillManager.installedSkills
     val skillDownloadState: StateFlow<com.example.skills.SkillDownloadState> = skillManager.downloadState
     private val aiClient = AiProviderClient(application)
@@ -3391,7 +3392,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
-                    activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(promptText, state.language),
+                    activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(
+                        userMessage = promptText,
+                        language = state.language,
+                        persona = state.activePersona
+                    ),
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -4643,6 +4648,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSkillEnabled(skillId: String, enabled: Boolean) {
         skillManager.setSkillEnabled(skillId, enabled)
+    }
+
+    fun logSkillSearch(query: String, resultCount: Int) {
+        skillManager.searchLocalCatalog(query)
     }
 
     fun deleteSkill(skillId: String) {
