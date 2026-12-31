@@ -43,6 +43,13 @@ class SkillManager(
     private val _downloadState = MutableStateFlow<SkillDownloadState>(SkillDownloadState.Idle)
     val downloadState: StateFlow<SkillDownloadState> = _downloadState.asStateFlow()
 
+    private val _unavailableCatalogIds = MutableStateFlow<Set<String>>(emptySet())
+    val unavailableCatalogIds: StateFlow<Set<String>> = _unavailableCatalogIds.asStateFlow()
+
+    private val _isRefreshingCatalog = MutableStateFlow(false)
+    val isRefreshingCatalog: StateFlow<Boolean> = _isRefreshingCatalog.asStateFlow()
+
+    private val refreshInFlight = AtomicBoolean(false)
     private val activeCancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
 
     private fun loadCatalogFromAssets(): List<SkillCatalogEntry> {
@@ -64,8 +71,61 @@ class SkillManager(
         return result
     }
 
-    suspend fun downloadCatalogSkill(entry: SkillCatalogEntry): Boolean =
-        downloadSkillInternal(
+    /**
+     * Reloads `assets/skills_catalog.json` and verifies every entry via HTTP HEAD.
+     * Non-200 links are marked unavailable so the UI marks/hides them and never attempts downloading 404 URLs.
+     * Logs `SKILL_LIST_REFRESH` with total and verified counts.
+     */
+    suspend fun refreshCatalogStatus(
+        headStatusProvider: ((String) -> Int?)? = null
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (!refreshInFlight.compareAndSet(false, true)) {
+            val total = _catalogEntries.value.size
+            val verified = total - _unavailableCatalogIds.value.size
+            return@withContext total to verified.coerceAtLeast(0)
+        }
+        _isRefreshingCatalog.value = true
+        try {
+            val entries = loadCatalogFromAssets()
+            _catalogEntries.value = entries
+            val unavailable = LinkedHashSet<String>()
+            var verifiedCount = 0
+            for (entry in entries) {
+                val code = headStatusProvider?.invoke(entry.downloadUrl) ?: checkHttpHeadStatus(entry.downloadUrl)
+                if (code != null && code !in 200..299) {
+                    unavailable.add(entry.id)
+                } else {
+                    verifiedCount++
+                }
+            }
+            _unavailableCatalogIds.value = unavailable
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_LIST_REFRESH,
+                status = if (unavailable.isEmpty()) TerminalStatus.OK else TerminalStatus.WARN,
+                message = "SKILL_LIST_REFRESH total=${entries.size} verified=$verifiedCount unavailable=${unavailable.size}"
+            )
+            entries.size to verifiedCount
+        } finally {
+            _isRefreshingCatalog.value = false
+            refreshInFlight.set(false)
+        }
+    }
+
+    suspend fun downloadCatalogSkill(entry: SkillCatalogEntry): Boolean {
+        if (entry.id in _unavailableCatalogIds.value) {
+            _downloadState.value = SkillDownloadState.Failed(
+                skillId = entry.id,
+                reason = "Currently unavailable",
+                isNotFound = true
+            )
+            recordSkillEvent(
+                stage = SkillStages.STAGE_SKILL_FAILED,
+                status = TerminalStatus.WARN,
+                message = "SKILL_FAILED id=${entry.id} reason=unavailable_precheck"
+            )
+            return false
+        }
+        return downloadSkillInternal(
             skillId = entry.id,
             displayName = entry.nameEn,
             downloadUrl = entry.downloadUrl,
@@ -73,6 +133,7 @@ class SkillManager(
             keywords = entry.keywords,
             removeFromCatalogOnNotFound = true
         )
+    }
 
     suspend fun downloadCustomSkill(rawUrl: String, customName: String = ""): Boolean {
         val trimmedUrl = rawUrl.trim()
@@ -149,15 +210,16 @@ class SkillManager(
                     message = "SKILL_HTTP id=$safeId method=HEAD code=$headStatus",
                     httpStatus = headStatus
                 )
-                if (headStatus == 404 || headStatus == 403) {
+                if (headStatus !in 200..299) {
+                    val isMissing = headStatus == 404 || headStatus == 403
                     if (removeFromCatalogOnNotFound) {
-                        _catalogEntries.value = _catalogEntries.value.filterNot { it.id == safeId }
+                        _unavailableCatalogIds.value = _unavailableCatalogIds.value + safeId
                     }
                     partFile.delete()
                     _downloadState.value = SkillDownloadState.Failed(
                         skillId = safeId,
                         reason = "HTTP $headStatus",
-                        isNotFound = true
+                        isNotFound = isMissing
                     )
                     recordSkillEvent(
                         stage = SkillStages.STAGE_SKILL_FAILED,

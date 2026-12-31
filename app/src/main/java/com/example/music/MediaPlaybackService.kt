@@ -150,12 +150,17 @@ object MediaPlaybackBus {
         }
     }
 
-    fun playTrack(context: Context, track: LocalAudioTrack, logTap: Boolean = true) {
+    fun playTrack(
+        context: Context,
+        track: LocalAudioTrack,
+        logTap: Boolean = true,
+        startPositionMs: Long = 0L
+    ) {
         JarvisTerminalLog.recordDebug(
             component = "MediaPlaybackBus",
             function = "playTrack",
             stage = STAGE_PLAY_TAP,
-            message = "enter title=${track.title}"
+            message = "enter title=${track.title} startPositionMs=$startPositionMs"
         )
         try {
             val appCtx = context.applicationContext
@@ -182,6 +187,9 @@ object MediaPlaybackBus {
                     putExtra(MediaPlaybackService.EXTRA_TRACK_FORMAT, track.formatLabel)
                     putExtra(MediaPlaybackService.EXTRA_TRACK_BITRATE, track.bitrateKbps)
                     putExtra(MediaPlaybackService.EXTRA_TRACK_DURATION, track.durationMs)
+                    if (startPositionMs > 0L) {
+                        putExtra(MediaPlaybackService.EXTRA_START_POSITION_MS, startPositionMs)
+                    }
                 }
             } catch (t: Throwable) {
                 JarvisTerminalLog.recordFailure(
@@ -248,6 +256,41 @@ object MediaPlaybackBus {
             action = MediaPlaybackService.ACTION_RESUME
         }
         return startOrDeliver(context.applicationContext, intent, allowStartForeground = true, actionLabel = "ACTION_RESUME")
+    }
+
+    fun seekTo(context: Context, positionMs: Long, source: String = "mini_player"): Boolean {
+        val clampedTarget = positionMs.coerceAtLeast(0L)
+        val svc = activeService
+        if (svc != null) {
+            return svc.handleSeekTo(clampedTarget, source = source, deltaMs = null)
+        }
+        val cur = _state.value
+        if (!cur.hasActiveTrack) return false
+        val intent = Intent(context.applicationContext, MediaPlaybackService::class.java).apply {
+            action = MediaPlaybackService.ACTION_SEEK
+            putExtra(MediaPlaybackService.EXTRA_SEEK_POSITION_MS, clampedTarget)
+            putExtra(MediaPlaybackService.EXTRA_SEEK_SOURCE, source)
+        }
+        return startOrDeliver(context.applicationContext, intent, allowStartForeground = false, actionLabel = "ACTION_SEEK")
+    }
+
+    fun seekRelative(context: Context, deltaMs: Long, source: String = "mini_player"): Boolean {
+        val (curPos, curDur) = pollPlaybackPosition()
+        val rawTarget = (curPos + deltaMs).coerceAtLeast(0L)
+        val target = if (curDur > 0L) rawTarget.coerceAtMost(curDur) else rawTarget
+        val svc = activeService
+        if (svc != null) {
+            return svc.handleSeekTo(target, source = source, deltaMs = deltaMs)
+        }
+        val cur = _state.value
+        if (!cur.hasActiveTrack) return false
+        val intent = Intent(context.applicationContext, MediaPlaybackService::class.java).apply {
+            action = MediaPlaybackService.ACTION_SEEK
+            putExtra(MediaPlaybackService.EXTRA_SEEK_POSITION_MS, target)
+            putExtra(MediaPlaybackService.EXTRA_SEEK_DELTA_MS, deltaMs)
+            putExtra(MediaPlaybackService.EXTRA_SEEK_SOURCE, source)
+        }
+        return startOrDeliver(context.applicationContext, intent, allowStartForeground = false, actionLabel = "ACTION_SEEK")
     }
 
     fun playNext(context: Context): LocalAudioTrack? = skipRelative(context, forward = true)
@@ -384,6 +427,7 @@ object MediaPlaybackBus {
     const val STAGE_AUDIO_FOCUS_LOSS = "AUDIO_FOCUS_LOSS"
     const val STAGE_MINI_PLAYER_SHOW = "MINI_PLAYER_SHOW"
     const val STAGE_MINI_PLAYER_HIDE = "MINI_PLAYER_HIDE"
+    const val STAGE_MUSIC_SEEK = MusicVoiceCommands.STAGE_MUSIC_SEEK
 }
 
 /**
@@ -408,6 +452,8 @@ class MediaPlaybackService : Service() {
     private val failedUrisInSession = mutableSetOf<String>()
     private var attemptToken = 0L
     private var lastHandledFailureToken = -1L
+    @Volatile
+    private var pendingStartPositionMs = 0L
 
     internal fun clearFailedTrackHistory() {
         failedUrisInSession.clear()
@@ -546,9 +592,10 @@ class MediaPlaybackService : Service() {
                         // Manual play starts a fresh failure-skip set and clears stop guard.
                         stoppedByUser = false
                         clearFailedTrackHistory()
+                        val startPosMs = (intent?.getLongExtra(EXTRA_START_POSITION_MS, 0L) ?: 0L).coerceAtLeast(0L)
                         // Activate single MediaSession and promote to foreground immediately (within 5s window).
                         promoteForegroundOrLog(title = track.title, isPlaying = true, sessionState = PlaybackState.STATE_BUFFERING)
-                        handlePlayTrack(track, isAutoAdvance = false)
+                        handlePlayTrack(track, isAutoAdvance = false, startPositionMs = startPosMs)
                     }
                 } catch (t: Throwable) {
                     JarvisTerminalLog.recordFailure(
@@ -578,6 +625,16 @@ class MediaPlaybackService : Service() {
                 if (prev == null && !MediaPlaybackBus.state.value.hasActiveTrack) {
                     handleStop()
                 }
+            }
+            ACTION_SEEK -> {
+                val targetPos = (intent?.getLongExtra(EXTRA_SEEK_POSITION_MS, 0L) ?: 0L).coerceAtLeast(0L)
+                val deltaExtra = if (intent?.hasExtra(EXTRA_SEEK_DELTA_MS) == true) {
+                    intent.getLongExtra(EXTRA_SEEK_DELTA_MS, 0L)
+                } else {
+                    null
+                }
+                val source = intent?.getStringExtra(EXTRA_SEEK_SOURCE).orEmpty().ifBlank { "intent" }
+                handleSeekTo(targetPos, source = source, deltaMs = deltaExtra)
             }
             ACTION_STOP -> handleStop()
             else -> {
@@ -641,6 +698,11 @@ class MediaPlaybackService : Service() {
                     override fun onSkipToPrevious() {
                         JarvisTerminalLog.recordOk(TerminalCategory.MEDIA_SESSION, "MediaSession onSkipToPrevious")
                         MediaPlaybackBus.playPrevious(this@MediaPlaybackService)
+                    }
+
+                    override fun onSeekTo(pos: Long) {
+                        JarvisTerminalLog.recordOk(TerminalCategory.MEDIA_SESSION, "MediaSession onSeekTo pos=$pos")
+                        handleSeekTo(pos, source = "media_session", deltaMs = null)
                     }
 
                     override fun onStop() {
@@ -724,13 +786,18 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    internal fun handlePlayTrack(track: LocalAudioTrack, isAutoAdvance: Boolean = false) {
+    internal fun handlePlayTrack(
+        track: LocalAudioTrack,
+        isAutoAdvance: Boolean = false,
+        startPositionMs: Long = 0L
+    ) {
         val currentToken = ++attemptToken
+        pendingStartPositionMs = startPositionMs.coerceAtLeast(0L)
         JarvisTerminalLog.recordDebug(
             component = "MediaPlaybackService",
             function = "handlePlayTrack",
             stage = MediaPlaybackBus.STAGE_PREPARE,
-            message = "enter title=${track.title} autoAdvance=$isAutoAdvance token=$currentToken"
+            message = "enter title=${track.title} autoAdvance=$isAutoAdvance startPositionMs=$pendingStartPositionMs token=$currentToken"
         )
         try {
             releasePlayer()
@@ -924,6 +991,17 @@ class MediaPlaybackService : Service() {
                     )
                     try {
                         val preparedDur = runCatching { preparedPlayer.duration.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+                        val startPos = pendingStartPositionMs
+                        pendingStartPositionMs = 0L
+                        val clampedStart = if (startPos > 0L) {
+                            if (preparedDur > 0L) startPos.coerceAtMost((preparedDur - 250L).coerceAtLeast(0L)) else startPos
+                        } else {
+                            0L
+                        }
+                        if (clampedStart > 0L) {
+                            runCatching { preparedPlayer.seekTo(clampedStart.toInt()) }
+                            MusicVoiceCommands.logMusicSeek(positionMs = clampedStart, source = "deferred_start")
+                        }
                         preparedPlayer.setVolume(1.0f, 1.0f)
                         preparedPlayer.start()
                         MediaPlaybackBus.updateState {
@@ -931,6 +1009,7 @@ class MediaPlaybackService : Service() {
                                 isPlaying = true,
                                 isPaused = false,
                                 isPreparing = false,
+                                positionMs = clampedStart,
                                 durationMs = if (preparedDur > 0L) preparedDur else it.durationMs,
                                 lastError = null
                             )
@@ -1096,6 +1175,49 @@ class MediaPlaybackService : Service() {
             )
         } catch (e: Exception) {
             reportError(cur.currentTrackTitle ?: "track", e, "Failed to resume MediaPlayer", stage = MediaPlaybackBus.STAGE_PLAY_START)
+        }
+    }
+
+    internal fun handleSeekTo(
+        positionMs: Long,
+        source: String = "player",
+        deltaMs: Long? = null
+    ): Boolean {
+        val mp = mediaPlayer
+        val cur = MediaPlaybackBus.state.value
+        val dur = if (mp != null) {
+            runCatching { mp.duration.toLong() }.getOrDefault(cur.durationMs).coerceAtLeast(0L)
+        } else {
+            cur.durationMs.coerceAtLeast(0L)
+        }
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        if (mp == null) {
+            if (!cur.hasActiveTrack) return false
+            pendingStartPositionMs = clamped
+            MediaPlaybackBus.updateState { it.copy(positionMs = clamped) }
+            MusicVoiceCommands.logMusicSeek(positionMs = clamped, deltaMs = deltaMs, source = source)
+            return true
+        }
+        return try {
+            mp.seekTo(clamped.toInt())
+            MediaPlaybackBus.updateState { it.copy(positionMs = clamped) }
+            updateMediaSessionState(
+                title = cur.currentTrackTitle,
+                isPlaying = cur.isPlaying,
+                isPaused = cur.isPaused,
+                keepActive = cur.hasActiveTrack
+            )
+            MusicVoiceCommands.logMusicSeek(positionMs = clamped, deltaMs = deltaMs, source = source)
+            true
+        } catch (e: Exception) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.MUSIC,
+                stage = MediaPlaybackBus.STAGE_MUSIC_SEEK,
+                component = "MediaPlaybackService",
+                message = "Seek failed source=$source: ${e.javaClass.simpleName}",
+                reason = e.message.orEmpty()
+            )
+            false
         }
     }
 
@@ -1358,11 +1480,13 @@ class MediaPlaybackService : Service() {
                 PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_SKIP_TO_NEXT or
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SEEK_TO or
                 PlaybackState.ACTION_STOP
+            val pos = MediaPlaybackBus.state.value.positionMs.coerceAtLeast(0L)
             session.setPlaybackState(
                 PlaybackState.Builder()
                     .setActions(actions)
-                    .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1.0f else 0.0f)
+                    .setState(stateCode, pos, if (isPlaying) 1.0f else 0.0f)
                     .build()
             )
             if (!title.isNullOrBlank()) {
@@ -1625,12 +1749,17 @@ class MediaPlaybackService : Service() {
         const val ACTION_NEXT = "com.example.music.ACTION_NEXT"
         const val ACTION_PREVIOUS = "com.example.music.ACTION_PREVIOUS"
         const val ACTION_STOP = "com.example.music.ACTION_STOP"
+        const val ACTION_SEEK = "com.example.music.ACTION_SEEK"
         const val EXTRA_TRACK_URI = "extra_track_uri"
         const val EXTRA_TRACK_TITLE = "extra_track_title"
         const val EXTRA_TRACK_DISPLAY_NAME = "extra_track_display_name"
         const val EXTRA_TRACK_FORMAT = "extra_track_format"
         const val EXTRA_TRACK_BITRATE = "extra_track_bitrate"
         const val EXTRA_TRACK_DURATION = "extra_track_duration"
+        const val EXTRA_START_POSITION_MS = "extra_start_position_ms"
+        const val EXTRA_SEEK_POSITION_MS = "extra_seek_position_ms"
+        const val EXTRA_SEEK_DELTA_MS = "extra_seek_delta_ms"
+        const val EXTRA_SEEK_SOURCE = "extra_seek_source"
         private const val CHANNEL_ID = "jarvis_media_playback"
         private const val NOTIFICATION_ID = 4108
 

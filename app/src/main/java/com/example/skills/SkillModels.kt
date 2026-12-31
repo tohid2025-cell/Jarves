@@ -14,6 +14,7 @@ import java.util.Locale
  */
 object SkillStages {
     const val STAGE_SKILL_SEARCH = "SKILL_SEARCH"
+    const val STAGE_SKILL_LIST_REFRESH = "SKILL_LIST_REFRESH"
     const val STAGE_SKILL_SELECT = "SKILL_SELECT"
     const val STAGE_SKILL_DOWNLOAD = "SKILL_DOWNLOAD"
     const val STAGE_SKILL_HTTP = "SKILL_HTTP"
@@ -423,23 +424,30 @@ object SkillPromptInjector {
         catalog: List<SkillCatalogEntry>,
         userMessage: String
     ): List<InstalledSkillRecord> {
+        val enabledVerified = installed.filter { it.enabled && it.verified && it.localPath.isNotBlank() }
+        if (enabledVerified.isEmpty()) return emptyList()
+
         val normMsg = userMessage.trim().lowercase(Locale.ROOT)
-        if (normMsg.isEmpty()) return emptyList()
-        return installed.asSequence()
-            .filter { it.enabled && it.verified && it.localPath.isNotBlank() }
-            .filter { record ->
-                val effectiveKeywords = record.keywords.ifEmpty {
-                    SkillCatalog.findById(catalog, record.id)?.keywords.orEmpty()
-                }
-                val idWords = record.id.split('_').filter { it.length >= 3 }
-                val nameWords = record.name.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 3 }
-                (effectiveKeywords + idWords + nameWords).any { kw ->
-                    val k = kw.trim().lowercase(Locale.ROOT)
-                    k.isNotEmpty() && normMsg.contains(k)
-                }
+        if (normMsg.isEmpty()) {
+            return enabledVerified.take(MAX_ACTIVE_SKILLS_PER_TURN)
+        }
+
+        val keywordMatched = enabledVerified.filter { record ->
+            val effectiveKeywords = record.keywords.ifEmpty {
+                SkillCatalog.findById(catalog, record.id)?.keywords.orEmpty()
             }
-            .take(MAX_ACTIVE_SKILLS_PER_TURN)
-            .toList()
+            val idWords = record.id.split('_').filter { it.length >= 3 }
+            val nameWords = record.name.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 3 }
+            (effectiveKeywords + idWords + nameWords).any { kw ->
+                val k = kw.trim().lowercase(Locale.ROOT)
+                k.isNotEmpty() && normMsg.contains(k)
+            }
+        }
+        // Prioritize keyword matches first; fill remaining slots with other enabled verified skills
+        // so turning a skill ON genuinely applies to both Maya and Jarvis prompts (capped at MAX_ACTIVE_SKILLS_PER_TURN).
+        val matchedIds = keywordMatched.mapTo(HashSet()) { it.id }
+        val fallback = enabledVerified.filterNot { it.id in matchedIds }
+        return (keywordMatched + fallback).take(MAX_ACTIVE_SKILLS_PER_TURN)
     }
 
     fun readAndFilterSkillSafely(

@@ -80,7 +80,8 @@ class LiveVoiceController(
         name: String,
         args: JSONObject,
         sendResponse: (result: String, spokenConfirmation: String?) -> Unit
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    private val onTurnCompleteSignal: (() -> Unit)? = null
 ) {
 
     private val client = EthernetAwareHttpFactory.createBuilder(
@@ -207,6 +208,8 @@ class LiveVoiceController(
     }
 
     fun isLiveActive(): Boolean = isRunning && setupCompleted
+
+    fun isModelTurnActive(): Boolean = isModelSpeaking.get() || turnHadAudioOutput.get() || !turnCompleteForAudio.get()
 
     fun interruptCurrentPlayback() {
         flushAudioPlayback()
@@ -1238,6 +1241,7 @@ class LiveVoiceController(
                         message = "missing=input hadAudio=true hadOutput=true"
                     )
                 }
+                postToMain { onTurnCompleteSignal?.invoke() }
             }
         } catch (e: Exception) {
             postToMain { onDiagnosticEvent("Live frame note: ${e.message}") }

@@ -1076,6 +1076,17 @@
     <string name="perm_status_granted">Granted</string>
     <string name="perm_status_not_granted">Not granted</string>
     <string name="perm_grant_button">Grant</string>
+
+    <!-- v2.54 Skills Refresh, Terminal Auto-Scroll, Voice Delete, Deferred Play & Seek -->
+    <string name="skills_refresh_button">Refresh</string>
+    <string name="skills_unavailable">Currently unavailable</string>
+    <string name="terminal_new_events">New event</string>
+    <string name="music_track_deleted">The song has been deleted.</string>
+    <string name="music_track_delete_which">Which song should I delete? Please name one track or play it first.</string>
+    <string name="music_track_delete_failed_fmt">Could not delete the song: %1$s</string>
+    <string name="music_seek_back_10s">Back 10 seconds</string>
+    <string name="music_seek_forward_10s">Forward 10 seconds</string>
+    <string name="music_deferred_notice">Starting the song right after I finish speaking.</string>
 </resources>
 
 

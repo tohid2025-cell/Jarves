@@ -1821,14 +1821,14 @@ class ExampleRobolectricTest {
         mgr.setSkillEnabled("doc_coauthoring", true)
         assertTrue(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_SELECT" })
 
-        // Irrelevant prompt -> skill file NOT injected, no SKILL_ACTIVE
-        val irrelevant = mgr.resolveActiveSkillsPromptBlock(
+        // v2.54 FIX 2: Enabled & verified skill reaches Maya even without an exact keyword hit
+        val generalMayaPrompt = mgr.resolveActiveSkillsPromptBlock(
             userMessage = "Play music please",
             language = com.example.model.AppLanguage.ENGLISH,
             persona = com.example.model.AssistantPersona.MAYA
         )
-        assertEquals("", irrelevant)
-        assertFalse(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_ACTIVE" })
+        assertTrue(generalMayaPrompt.contains("outline technical proposals"))
+        assertTrue(com.example.diagnostics.JarvisTerminalLog.events.value.any { it.stage == "SKILL_ACTIVE" })
 
         // Matching prompt -> skill file read from disk, injected for BOTH Maya and Jarvis
         val mayaRelevant = mgr.resolveActiveSkillsPromptBlock(
@@ -1993,6 +1993,78 @@ class ExampleRobolectricTest {
         assertEquals("অনুমতি দিন", bnRes.getString(R.string.perm_grant_button))
         assertEquals("ফাইলটি যোগ করা যায়নি, আবার চেষ্টা করুন।", bnRes.getString(R.string.file_pick_error_retry))
         assertEquals("গানের ফাইলের অনুমতি দিলে গান চালাতে পারব।", bnRes.getString(R.string.music_voice_permission_needed))
+    }
+
+    @Test
+    fun v254RobolectricSkillsRefreshAndBilingualStringsTest() = kotlinx.coroutines.runBlocking {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        val mgr = com.example.skills.SkillManager(ctx)
+
+        // 1. refreshCatalogStatus marks non-200 URLs unavailable and logs SKILL_LIST_REFRESH
+        val firstId = mgr.catalogEntries.value.first().id
+        val firstUrl = mgr.catalogEntries.value.first().downloadUrl
+        val (total, verified) = mgr.refreshCatalogStatus { url ->
+            if (url == firstUrl) 404 else 200
+        }
+        assertEquals(mgr.catalogEntries.value.size, total)
+        assertEquals(total - 1, verified)
+        assertTrue(firstId in mgr.unavailableCatalogIds.value)
+        assertFalse(mgr.downloadCatalogSkill(mgr.catalogEntries.value.first()))
+
+        // 2. Active verified skill injects into BOTH Maya and Jarvis prompts without exact keyword match,
+        //    logs SKILL_ACTIVE & SKILL_APPLIED without skill text, and stops immediately once disabled/deleted.
+        val secretSkillBody = "SPECIAL_SKILL_MARKER_RULE_V254_UNIQUE"
+        val rec = mgr.saveSkillFileLocally(
+            skillId = "v254_test_skill",
+            displayName = "TestGuide",
+            markdownContent = secretSkillBody,
+            keywords = listOf("unmatchedkeyword"),
+            enabled = true
+        )
+        assertNotNull(rec)
+        val mayaBlock = mgr.resolveActiveSkillsPromptBlock(
+            userMessage = "hello",
+            language = com.example.model.AppLanguage.BENGALI,
+            persona = com.example.model.AssistantPersona.MAYA
+        )
+        val jarvisBlock = mgr.resolveActiveSkillsPromptBlock(
+            userMessage = "hi",
+            language = com.example.model.AppLanguage.ENGLISH,
+            persona = com.example.model.AssistantPersona.JARVIS
+        )
+        assertTrue(mayaBlock.contains(secretSkillBody))
+        assertTrue(jarvisBlock.contains(secretSkillBody))
+
+        mgr.setSkillEnabled("v254_test_skill", false)
+        assertEquals(
+            "",
+            mgr.resolveActiveSkillsPromptBlock("hello", com.example.model.AppLanguage.ENGLISH, com.example.model.AssistantPersona.MAYA)
+        )
+        mgr.deleteSkill("v254_test_skill")
+
+        // 3. TRACK_DELETED never leaks track title
+        com.example.music.MusicVoiceCommands.logTrackDeleted("active_track")
+        val events = com.example.diagnostics.JarvisTerminalLog.events.value
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_LIST_REFRESH })
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_ACTIVE && !it.message.contains(secretSkillBody) })
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_APPLIED && it.message.contains("maya") })
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_APPLIED && it.message.contains("jarvis") })
+        assertTrue(events.any { it.stage == com.example.music.MusicVoiceCommands.STAGE_TRACK_DELETED && it.message.contains("match=active_track") })
+
+        // 4. Exact v2.54 EN & BN strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("রিফ্রেশ", bnRes.getString(R.string.skills_refresh_button))
+        assertEquals("Refresh", enRes.getString(R.string.skills_refresh_button))
+        assertEquals("এখন পাওয়া যাচ্ছে না", bnRes.getString(R.string.skills_unavailable))
+        assertEquals("নতুন ইভেন্ট", bnRes.getString(R.string.terminal_new_events))
+        assertEquals("গানটি মুছে ফেলা হয়েছে।", bnRes.getString(R.string.music_track_deleted))
+        assertEquals("১০ সেকেন্ড পিছে", bnRes.getString(R.string.music_seek_back_10s))
+        assertEquals("১০ সেকেন্ড আগে", bnRes.getString(R.string.music_seek_forward_10s))
     }
 }
 

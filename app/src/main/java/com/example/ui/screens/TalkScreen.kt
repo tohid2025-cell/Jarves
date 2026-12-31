@@ -138,6 +138,7 @@ fun TalkScreen(
     hasLastCrashNotice: Boolean = false,
     onDismissCrashNotice: () -> Unit = {},
     onToggleOfflineMode: (Boolean) -> Unit = {},
+    activeSkillNames: List<String> = emptyList(),
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -405,6 +406,32 @@ fun TalkScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
+                }
+
+                // v2.54 FIX 2: Show active skill banner when any verified skill is enabled
+                if (activeSkillNames.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = EmeraldOk.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .testTag("home_active_skill_banner")
+                    ) {
+                        Text(
+                            text = AppStrings.get(
+                                uiState.language,
+                                R.string.skills_active_banner_fmt,
+                                activeSkillNames.joinToString(", ")
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldOk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
 

@@ -15,9 +15,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,6 +57,7 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 /**
  * Settings -> Skills page (v2.52):
@@ -71,6 +74,9 @@ fun SkillsSettingsSection(
     catalogEntries: List<SkillCatalogEntry>,
     installedSkills: List<InstalledSkillRecord>,
     downloadState: SkillDownloadState,
+    unavailableCatalogIds: Set<String> = emptySet(),
+    isRefreshingCatalog: Boolean = false,
+    onRefreshCatalog: () -> Unit = {},
     onSearchLogged: (String, Int) -> Unit,
     onDownloadCatalogSkill: (SkillCatalogEntry) -> Unit,
     onDownloadCustomSkill: (String, String) -> Unit,
@@ -82,6 +88,14 @@ fun SkillsSettingsSection(
     var customUrlDraft by rememberSaveable { mutableStateOf("") }
     var customNameDraft by rememberSaveable { mutableStateOf("") }
     var customUrlError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // FIX 1: Auto-refresh catalog HTTP HEAD statuses every 10 seconds while Skills page is open
+    LaunchedEffect(Unit) {
+        while (true) {
+            onRefreshCatalog()
+            delay(10_000L)
+        }
+    }
 
     val searchResult = remember(catalogEntries, searchQuery) {
         SkillCatalog.search(catalogEntries, searchQuery)
@@ -168,12 +182,49 @@ fun SkillsSettingsSection(
                 modifier = Modifier.testTag("skills_search_status")
             )
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = AppStrings.get(language, R.string.skills_source_disclaimer),
-            style = MaterialTheme.typography.labelSmall,
-            color = AmberWarn
-        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = AppStrings.get(language, R.string.skills_source_disclaimer),
+                style = MaterialTheme.typography.labelSmall,
+                color = AmberWarn,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = onRefreshCatalog,
+                enabled = !isRefreshingCatalog,
+                border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(start = 8.dp)
+                    .testTag("skills_refresh_button")
+            ) {
+                if (isRefreshingCatalog) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = CyanPulse,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = CyanPulse,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = AppStrings.get(language, R.string.skills_refresh_button),
+                    color = CyanPulse,
+                    maxLines = 1
+                )
+            }
+        }
     }
 
     if (downloadState is SkillDownloadState.Downloading) {
@@ -272,6 +323,7 @@ fun SkillsSettingsSection(
                             entry = entry,
                             language = language,
                             installed = installedById[entry.id],
+                            isUnavailable = entry.id in unavailableCatalogIds,
                             isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
                                 downloadState.skillId == entry.id,
                             onDownload = { onDownloadCatalogSkill(entry) },
@@ -301,6 +353,7 @@ fun SkillsSettingsSection(
                             entry = entry,
                             language = language,
                             installed = installedById[entry.id],
+                            isUnavailable = entry.id in unavailableCatalogIds,
                             isDownloadingThis = downloadState is SkillDownloadState.Downloading &&
                                 downloadState.skillId == entry.id,
                             onDownload = { onDownloadCatalogSkill(entry) },
@@ -457,6 +510,7 @@ private fun SkillCatalogCard(
     entry: SkillCatalogEntry,
     language: AppLanguage,
     installed: InstalledSkillRecord?,
+    isUnavailable: Boolean,
     isDownloadingThis: Boolean,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
@@ -543,6 +597,14 @@ private fun SkillCatalogCard(
                                 color = RoseAlert
                             )
                         }
+                    }
+                    isUnavailable && (installed == null || !installed.verified) -> {
+                        Text(
+                            text = AppStrings.get(language, R.string.skills_unavailable),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RoseAlert,
+                            modifier = Modifier.testTag("skill_unavailable_${entry.id}")
+                        )
                     }
                     installed == null || !installed.verified -> {
                         Button(

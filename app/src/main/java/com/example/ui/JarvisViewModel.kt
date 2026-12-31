@@ -291,6 +291,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val skillCatalogEntries: StateFlow<List<com.example.skills.SkillCatalogEntry>> = skillManager.catalogEntries
     val installedSkills: StateFlow<List<com.example.skills.InstalledSkillRecord>> = skillManager.installedSkills
     val skillDownloadState: StateFlow<com.example.skills.SkillDownloadState> = skillManager.downloadState
+    val unavailableSkillCatalogIds: StateFlow<Set<String>> = skillManager.unavailableCatalogIds
+    val isRefreshingSkillCatalog: StateFlow<Boolean> = skillManager.isRefreshingCatalog
     private val aiClient = AiProviderClient(application)
     private val updateChecker = AppUpdateChecker(application)
     private val apkUpdater = InAppApkUpdater(application)
@@ -407,6 +409,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     // v2.31 Music subsystem
     private val localMusicRepo = com.example.music.LocalMusicSafRepository(application)
     private val musicStateMachine = com.example.music.MusicPlaybackStateMachine()
+    private val deferredMusicQueue = com.example.music.DeferredMusicQueue()
     private var miniWebPauseTimerJob: Job? = null
     private var miniWebCmdSeq: Long = 0L
     private var lastAssistantSpeakingState: Boolean = false
@@ -1472,6 +1475,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 runtimeState.update { it.copy(partialTranscript = "") }
 
+                // v2.54 FIX 4 & 6: Intercept voice track delete (no confirmation popup) and voice seek for Maya & Jarvis
+                if (tryHandleVoiceDeleteTrack(transcript, fromLiveVoice = true)) {
+                    return@launch
+                }
+                if (tryHandleVoiceSeek(transcript, fromLiveVoice = true)) {
+                    return@launch
+                }
+
                 // v2.31: Intercept music voice commands for BOTH Jarvis & Maya
                 // v2.42: Skip if Gemini Live already executed a music toolCall for this turn.
                 val musicToolJustRan = (System.currentTimeMillis() - lastLiveMusicToolHandledAtMs) in 0L..10_000L
@@ -1809,6 +1820,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.Main) {
                 handleLiveMusicToolCall(name, args, sendResponse)
             }
+        },
+        onTurnCompleteSignal = {
+            viewModelScope.launch(Dispatchers.Main) {
+                flushDeferredMusicAfterTurnComplete()
+            }
         }
     )
 
@@ -1907,41 +1923,49 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                     query = requestedTitle,
                                     component = "JarvisViewModel.handleLiveMusicToolCall"
                                 )
+                                val startPosMs = com.example.music.MusicVoiceCommands.extractStartPositionMs(requestedTitle)
                                 com.example.music.MediaPlaybackBus.clearError()
-                                playLocalMusicTrack(matched, logTap = false)
-                                val playbackOutcome = withTimeoutOrNull(4_500L) {
-                                    com.example.music.MediaPlaybackBus.state.first { st ->
-                                        (st.isPlaying && !st.isPreparing && st.currentTrackUri == matched.uriString) ||
-                                            !st.lastError.isNullOrBlank()
+                                if (liveVoiceController.isLiveActive() && liveVoiceController.isModelTurnActive()) {
+                                    // v2.54 FIX 5: Wait until Maya/Jarvis finishes speaking (turnComplete) before starting playback
+                                    deferredMusicQueue.enqueue(matched, startPositionMs = startPosMs, log = true)
+                                    val say = AppStrings.get(lang, R.string.music_deferred_notice)
+                                    "deferred: ${matched.title}" to say
+                                } else {
+                                    playLocalMusicTrack(matched, logTap = false, startPositionMs = startPosMs)
+                                    val playbackOutcome = withTimeoutOrNull(4_500L) {
+                                        com.example.music.MediaPlaybackBus.state.first { st ->
+                                            (st.isPlaying && !st.isPreparing && st.currentTrackUri == matched.uriString) ||
+                                                !st.lastError.isNullOrBlank()
+                                        }
                                     }
-                                }
-                                when {
-                                    playbackOutcome != null &&
-                                        playbackOutcome.isPlaying &&
-                                        playbackOutcome.currentTrackUri == matched.uriString -> {
-                                        val say = AppStrings.get(lang, R.string.music_voice_started_fmt, matched.title)
-                                        "playing: ${matched.title}" to say
-                                    }
-                                    playbackOutcome != null && !playbackOutcome.lastError.isNullOrBlank() -> {
-                                        val errReason = playbackOutcome.lastError.orEmpty()
-                                        com.example.music.MusicPlaybackGuard.logPlayFailed(
-                                            trackTitle = matched.title,
-                                            reason = errReason,
-                                            component = "JarvisViewModel.handleLiveMusicToolCall"
-                                        )
-                                        musicPlayDeduper.reset()
-                                        val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
-                                        "error: $errReason" to say
-                                    }
-                                    else -> {
-                                        com.example.music.MusicPlaybackGuard.logPlayFailed(
-                                            trackTitle = matched.title,
-                                            reason = "playback start timeout",
-                                            component = "JarvisViewModel.handleLiveMusicToolCall"
-                                        )
-                                        musicPlayDeduper.reset()
-                                        val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
-                                        "error: playback start timeout" to say
+                                    when {
+                                        playbackOutcome != null &&
+                                            playbackOutcome.isPlaying &&
+                                            playbackOutcome.currentTrackUri == matched.uriString -> {
+                                            val say = AppStrings.get(lang, R.string.music_voice_started_fmt, matched.title)
+                                            "playing: ${matched.title}" to say
+                                        }
+                                        playbackOutcome != null && !playbackOutcome.lastError.isNullOrBlank() -> {
+                                            val errReason = playbackOutcome.lastError.orEmpty()
+                                            com.example.music.MusicPlaybackGuard.logPlayFailed(
+                                                trackTitle = matched.title,
+                                                reason = errReason,
+                                                component = "JarvisViewModel.handleLiveMusicToolCall"
+                                            )
+                                            musicPlayDeduper.reset()
+                                            val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
+                                            "error: $errReason" to say
+                                        }
+                                        else -> {
+                                            com.example.music.MusicPlaybackGuard.logPlayFailed(
+                                                trackTitle = matched.title,
+                                                reason = "playback start timeout",
+                                                component = "JarvisViewModel.handleLiveMusicToolCall"
+                                            )
+                                            musicPlayDeduper.reset()
+                                            val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
+                                            "error: playback start timeout" to say
+                                        }
                                     }
                                 }
                             }
@@ -2632,6 +2656,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
+                    activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(
+                        userMessage = "",
+                        language = state.language,
+                        persona = state.activePersona
+                    ),
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2899,6 +2928,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
             mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
             mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
+            activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(
+                userMessage = "",
+                language = state.language,
+                persona = state.activePersona
+            ),
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled,
             capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -2990,6 +3024,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     mayaCustomForbiddenBehaviors = state.mayaConfig.customForbiddenBehaviors,
                     mayaCustomForbiddenItems = state.mayaConfig.customForbiddenItems,
                     mayaBehaviorInstructions = state.mayaConfig.behaviorInstructions,
+                    activeSkillsBlock = skillManager.resolveActiveSkillsPromptBlock(
+                        userMessage = "",
+                        language = state.language,
+                        persona = state.activePersona
+                    ),
                     recurringRequests = state.recurringRequests,
                     sharedMemoryEnabled = state.sharedMemoryEnabled,
                     capabilitiesBlock = currentCapabilitiesPromptBlock()
@@ -3180,6 +3219,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val text = BengaliCommandDictionary.normalizeTranscriptForAssistant(rawText)
         if (text.isEmpty() && imageBase64.isNullOrBlank()) return
         if (text.isNotEmpty() && imageBase64.isNullOrBlank()) {
+            // v2.54 FIX 4 & 6: Handle voice/text track deletion (no popup) & seek before LLM call
+            if (tryHandleVoiceDeleteTrack(text, fromLiveVoice = false)) {
+                return
+            }
+            if (tryHandleVoiceSeek(text, fromLiveVoice = false)) {
+                return
+            }
             when (BengaliCommandDictionary.classifyCommand(text)) {
                 BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
                     handleSleepPhraseTriggered(speakGoodbye = true)
@@ -4743,6 +4789,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteSkill(skillId: String) {
         skillManager.deleteSkill(skillId)
+    }
+
+    fun refreshSkillCatalog() {
+        viewModelScope.launch {
+            skillManager.refreshCatalogStatus()
+        }
     }
 
     fun saveMayaBehaviorInstructions(rawText: String) {
@@ -6857,12 +6909,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playLocalMusicTrack(track: com.example.music.LocalAudioTrack, logTap: Boolean = true) {
+    fun playLocalMusicTrack(
+        track: com.example.music.LocalAudioTrack,
+        logTap: Boolean = true,
+        startPositionMs: Long = 0L
+    ) {
         com.example.diagnostics.JarvisTerminalLog.recordDebug(
             component = "JarvisViewModel",
             function = "playLocalMusicTrack",
             stage = com.example.music.MediaPlaybackBus.STAGE_PLAY_TAP,
-            message = "enter title=${track.title} logTap=$logTap"
+            message = "enter title=${track.title} logTap=$logTap startPositionMs=$startPositionMs"
         )
         try {
             val cur = runtimeState.value
@@ -6910,7 +6966,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 stage = com.example.music.MediaPlaybackBus.STAGE_SERVICE_START,
                 message = "PLAY: before localMusicRepo.playTrack title=${track.title}"
             )
-            localMusicRepo.playTrack(track, logTap = false)
+            localMusicRepo.playTrack(track, logTap = false, startPositionMs = startPositionMs)
         } catch (t: Throwable) {
             com.example.diagnostics.JarvisTerminalLog.recordFailure(
                 category = com.example.diagnostics.TerminalCategory.MUSIC,
@@ -6958,6 +7014,91 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         runtimeState.update {
             it.copy(isLocalMusicPlaying = false, activeTrackTitle = null)
         }
+    }
+
+    // v2.54 FIX 5: Flush any deferred music playback strictly after Maya/Jarvis turnComplete
+    private fun flushDeferredMusicAfterTurnComplete() {
+        val req = deferredMusicQueue.consume() ?: return
+        playLocalMusicTrack(req.track, logTap = false, startPositionMs = req.startPositionMs)
+    }
+
+    // v2.54 FIX 4: Voice delete local track without confirmation popup (strict unique/active match, NO title spoken before delete)
+    private fun tryHandleVoiceDeleteTrack(transcript: String, fromLiveVoice: Boolean): Boolean {
+        if (!com.example.music.MusicVoiceCommands.isDeleteTrackRequest(transcript)) return false
+        val state = uiState.value
+        val lang = state.language
+        val tracks = runtimeState.value.localMusicTracks.ifEmpty {
+            com.example.music.MediaPlaybackBus.state.value.playlist
+        }
+        val activeUri = com.example.music.MediaPlaybackBus.state.value.currentTrackUri
+        val (matches, matchMode) = com.example.music.MusicVoiceCommands.findUniqueTracksForDelete(
+            rawText = transcript,
+            tracks = tracks,
+            activeTrackUri = activeUri
+        )
+        if (matches.size != 1) {
+            // 0 or >1 matches -> delete NOTHING and ask which song (NEVER speak a title)
+            val askMsg = AppStrings.get(lang, R.string.music_track_delete_which)
+            runtimeState.update { it.copy(statusBanner = askMsg, toastMessage = askMsg) }
+            if (!fromLiveVoice && state.autoSpeakReplies) {
+                speakAsActivePersona(askMsg, state)
+            }
+            return true
+        }
+        val target = matches.first()
+        val wasActive = activeUri == target.uriString
+        val result = com.example.music.MusicVoiceCommands.deleteTrackFile(getApplication(), target, matchMode)
+        val reply = when (result) {
+            is com.example.music.MusicVoiceCommands.DeleteResult.Deleted -> {
+                if (wasActive) {
+                    stopAllMusic()
+                }
+                val remaining = tracks.filterNot { it.uriString == target.uriString }
+                runtimeState.update { it.copy(localMusicTracks = remaining) }
+                com.example.music.MediaPlaybackBus.setPlaylist(remaining)
+                AppStrings.get(lang, R.string.music_track_deleted)
+            }
+            is com.example.music.MusicVoiceCommands.DeleteResult.Failed -> {
+                AppStrings.get(lang, R.string.music_track_delete_failed_fmt, result.reason)
+            }
+        }
+        runtimeState.update { it.copy(statusBanner = reply, toastMessage = reply) }
+        if (!fromLiveVoice) {
+            postLocalAssistantReply(reply, state, fromVoice = true)
+        } else {
+            speakAsActivePersona(reply, state)
+        }
+        return true
+    }
+
+    // v2.54 FIX 6: Voice seek for active local track (Bengali & English)
+    private fun tryHandleVoiceSeek(transcript: String, fromLiveVoice: Boolean): Boolean {
+        val seekReq = com.example.music.MusicVoiceCommands.parseSeekRequest(transcript) ?: return false
+        val mediaState = com.example.music.MediaPlaybackBus.state.value
+        if (!mediaState.hasActiveTrack) return false
+        val state = uiState.value
+        val ok = when (seekReq) {
+            is com.example.music.MusicVoiceCommands.SeekRequest.Absolute -> {
+                com.example.music.MediaPlaybackBus.seekTo(
+                    getApplication(),
+                    seekReq.positionMs,
+                    source = if (fromLiveVoice) "voice_live" else "voice_text"
+                )
+            }
+            is com.example.music.MusicVoiceCommands.SeekRequest.Relative -> {
+                com.example.music.MediaPlaybackBus.seekRelative(
+                    getApplication(),
+                    seekReq.deltaMs,
+                    source = if (fromLiveVoice) "voice_live" else "voice_text"
+                )
+            }
+        }
+        if (ok) {
+            val pos = com.example.music.MediaPlaybackBus.state.value.positionMs
+            val notice = com.example.music.AudioFormatDetector.formatDurationMs(pos)
+            runtimeState.update { it.copy(statusBanner = notice) }
+        }
+        return true
     }
 
     private fun handleAssistantSpeakingTransitionForMusic(isSpeakingNow: Boolean) {
@@ -7307,6 +7448,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             nextId = { ++liveTranscriptSeq }
                         )
                     )
+                }
+                if (!tryHandleVoiceDeleteTrack(userText, fromLiveVoice = false)) {
+                    tryHandleVoiceSeek(userText, fromLiveVoice = false)
                 }
             },
             onAssistantReply = { reply ->

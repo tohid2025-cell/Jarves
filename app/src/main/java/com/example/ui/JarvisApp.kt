@@ -106,6 +106,10 @@ fun JarvisApp(
     val savedCustomModels by viewModel.savedCustomModels.collectAsStateWithLifecycle()
     val offlinePacks by viewModel.offlinePacks.collectAsStateWithLifecycle()
     val wikiBuildState by viewModel.wikiBuildState.collectAsStateWithLifecycle()
+    val installedSkillsGlobal by viewModel.installedSkills.collectAsStateWithLifecycle()
+    val activeSkillNames = remember(installedSkillsGlobal) {
+        installedSkillsGlobal.filter { it.enabled && it.verified }.map { it.name }
+    }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
@@ -379,6 +383,7 @@ fun JarvisApp(
                         onStopSpeechOnly = viewModel::stopSpeechOnly,
                         onClearLiveTranscript = viewModel::clearLiveTranscript,
                         onSetLiveTranscriptOpen = viewModel::setLiveTranscriptOpen,
+                        activeSkillNames = activeSkillNames,
                         openTextInputTrigger = openTextInputTrigger,
                         onConsumeOpenTextInput = { openTextInputTrigger = 0 }
                     )
@@ -455,6 +460,8 @@ fun JarvisApp(
                     val skillCatalogEntries by viewModel.skillCatalogEntries.collectAsStateWithLifecycle()
                     val installedSkills by viewModel.installedSkills.collectAsStateWithLifecycle()
                     val skillDownloadState by viewModel.skillDownloadState.collectAsStateWithLifecycle()
+                    val unavailableSkillCatalogIds by viewModel.unavailableSkillCatalogIds.collectAsStateWithLifecycle()
+                    val isRefreshingSkillCatalog by viewModel.isRefreshingSkillCatalog.collectAsStateWithLifecycle()
                     SettingsScreen(
                         uiState = uiState,
                         onSelectLanguage = viewModel::setLanguage,
@@ -536,6 +543,9 @@ fun JarvisApp(
                         skillCatalogEntries = skillCatalogEntries,
                         installedSkills = installedSkills,
                         skillDownloadState = skillDownloadState,
+                        unavailableSkillCatalogIds = unavailableSkillCatalogIds,
+                        isRefreshingSkillCatalog = isRefreshingSkillCatalog,
+                        onRefreshSkillCatalog = viewModel::refreshSkillCatalog,
                         onSkillSearchLogged = viewModel::logSkillSearch,
                         onDownloadCatalogSkill = viewModel::downloadCatalogSkill,
                         onDownloadCustomSkill = viewModel::downloadCustomSkill,

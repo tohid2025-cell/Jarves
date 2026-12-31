@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -25,10 +27,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +66,7 @@ import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun TerminalPanel(
@@ -74,6 +82,35 @@ fun TerminalPanel(
     val filteredEvents = remember(events, selectedFilter) {
         TerminalLogFormatter.filterEvents(events, selectedFilter).asReversed()
     }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val newestEventId = filteredEvents.firstOrNull()?.id ?: -1L
+    var lastSeenNewestId by remember { mutableLongStateOf(newestEventId) }
+    var showNewEventPill by remember { mutableStateOf(false) }
+    val isNearTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex <= 1 }
+    }
+
+    LaunchedEffect(newestEventId) {
+        if (newestEventId != lastSeenNewestId) {
+            val hadPrevious = lastSeenNewestId != -1L
+            lastSeenNewestId = newestEventId
+            if (newestEventId != -1L && hadPrevious) {
+                if (isNearTop) {
+                    listState.animateScrollToItem(0)
+                    showNewEventPill = false
+                } else {
+                    showNewEventPill = true
+                }
+            }
+        }
+    }
+    LaunchedEffect(isNearTop) {
+        if (isNearTop && showNewEventPill) {
+            showNewEventPill = false
+        }
+    }
+
     val lastFailure = remember(events) {
         events.lastOrNull {
             it.status == TerminalStatus.FAIL || it.category == com.example.diagnostics.TerminalCategory.CRASH
@@ -211,14 +248,44 @@ fun TerminalPanel(
                         modifier = Modifier.padding(12.dp)
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(filteredEvents, key = { it.id }) { event ->
-                            TerminalLogRow(event = event)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("terminal_events_list"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(filteredEvents, key = { it.id }) { event ->
+                                TerminalLogRow(event = event)
+                            }
+                        }
+                        if (showNewEventPill && !isNearTop) {
+                            Surface(
+                                onClick = {
+                                    showNewEventPill = false
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(0)
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = CyanPulse,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 8.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("terminal_new_event_pill")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.terminal_new_events),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BgObsidian,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }

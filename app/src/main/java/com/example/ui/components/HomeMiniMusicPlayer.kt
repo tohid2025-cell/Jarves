@@ -28,8 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -38,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,6 +93,8 @@ fun HomeMiniMusicPlayer(
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var totalMs by remember { mutableLongStateOf(0L) }
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragSeekFraction by remember { mutableFloatStateOf(0f) }
 
     // Log show/hide transitions once per transition
     var wasVisible by remember { mutableStateOf(false) }
@@ -148,12 +152,19 @@ fun HomeMiniMusicPlayer(
     ) {
         val title = mediaState.currentTrackTitle.orEmpty()
         val formatBadge = mediaState.formatBadge
-        val progressFraction = if (totalMs > 0L) {
+        val progressFraction = if (isDraggingSeek) {
+            dragSeekFraction.coerceIn(0f, 1f)
+        } else if (totalMs > 0L) {
             (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
         } else {
             0f
         }
-        val timeText = "${AudioFormatDetector.formatDurationMs(elapsedMs)} / ${AudioFormatDetector.formatDurationMs(totalMs)}"
+        val displayElapsedMs = if (isDraggingSeek && totalMs > 0L) {
+            (dragSeekFraction.coerceIn(0f, 1f) * totalMs.toFloat()).toLong()
+        } else {
+            elapsedMs
+        }
+        val timeText = "${AudioFormatDetector.formatDurationMs(displayElapsedMs)} / ${AudioFormatDetector.formatDurationMs(totalMs)}"
 
         AnimatedContent(
             targetState = isCollapsed,
@@ -351,20 +362,36 @@ fun HomeMiniMusicPlayer(
                                 }
                             }
 
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(2.dp))
 
-                            LinearProgressIndicator(
-                                progress = { progressFraction },
-                                color = CyanPulse,
-                                trackColor = SurfaceElevated.copy(alpha = 0.7f),
+                            Slider(
+                                value = progressFraction,
+                                onValueChange = { fraction ->
+                                    isDraggingSeek = true
+                                    dragSeekFraction = fraction.coerceIn(0f, 1f)
+                                },
+                                onValueChangeFinished = {
+                                    if (totalMs > 0L) {
+                                        val targetMs = (dragSeekFraction.coerceIn(0f, 1f) * totalMs.toFloat()).toLong()
+                                        elapsedMs = targetMs
+                                        MediaPlaybackBus.seekTo(context, targetMs, source = "mini_player_slider")
+                                    }
+                                    isDraggingSeek = false
+                                },
+                                enabled = totalMs > 0L,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = CyanPulse,
+                                    activeTrackColor = CyanPulse,
+                                    inactiveTrackColor = SurfaceElevated.copy(alpha = 0.7f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(end = 6.dp)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .height(28.dp)
+                                    .testTag("mini_player_seek_slider")
                             )
 
-                            // Transport controls row: Previous, Play/Pause, Next, Stop
+                            // Transport controls row: Previous, -10s, Play/Pause, +10s, Next, Stop
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -394,6 +421,30 @@ fun HomeMiniMusicPlayer(
                                 IconButton(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
+                                            action = "SEEK_BACK_10S_TAP",
+                                            screen = screenLabel,
+                                            source = "$screenLabel > Mini Player"
+                                        )
+                                        val target = (elapsedMs - 10_000L).coerceAtLeast(0L)
+                                        elapsedMs = target
+                                        MediaPlaybackBus.seekRelative(context, -10_000L, source = "mini_player_back_10s")
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("mini_player_seek_back_10s")
+                                ) {
+                                    Text(
+                                        text = "-10",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
                                             action = if (mediaState.isPlaying) "PAUSE_TAP" else "PLAY_TAP",
                                             screen = screenLabel,
                                             source = "$screenLabel > Mini Player"
@@ -415,6 +466,30 @@ fun HomeMiniMusicPlayer(
                                         ),
                                         tint = CyanPulse,
                                         modifier = Modifier.size(26.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "SEEK_FWD_10S_TAP",
+                                            screen = screenLabel,
+                                            source = "$screenLabel > Mini Player"
+                                        )
+                                        val raw = elapsedMs + 10_000L
+                                        elapsedMs = if (totalMs > 0L) raw.coerceAtMost(totalMs) else raw
+                                        MediaPlaybackBus.seekRelative(context, 10_000L, source = "mini_player_fwd_10s")
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("mini_player_seek_fwd_10s")
+                                ) {
+                                    Text(
+                                        text = "+10",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1
                                     )
                                 }
 

@@ -270,12 +270,12 @@ class LocalMusicSafRepository(private val context: Context) {
         return LocalMusicToolRegistry.findBestMatchingTrack(query, tracks)
     }
 
-    fun playTrack(track: LocalAudioTrack, logTap: Boolean = true): Boolean {
+    fun playTrack(track: LocalAudioTrack, logTap: Boolean = true, startPositionMs: Long = 0L): Boolean {
         JarvisTerminalLog.recordDebug(
             component = "LocalMusicSafRepository",
             function = "playTrack",
             stage = MediaPlaybackBus.STAGE_PLAY_TAP,
-            message = "enter title=${track.title} cachedTracks=${currentTracks.size}"
+            message = "enter title=${track.title} cachedTracks=${currentTracks.size} startPositionMs=$startPositionMs"
         )
         return try {
             try {
@@ -297,7 +297,7 @@ class LocalMusicSafRepository(private val context: Context) {
                 stage = MediaPlaybackBus.STAGE_SERVICE_START,
                 message = "PLAY: before MediaPlaybackBus.playTrack title=${track.title}"
             )
-            MediaPlaybackBus.playTrack(context, track, logTap = logTap)
+            MediaPlaybackBus.playTrack(context, track, logTap = logTap, startPositionMs = startPositionMs)
             true
         } catch (t: Throwable) {
             JarvisTerminalLog.recordFailure(

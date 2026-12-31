@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(64, BuildConfig.VERSION_CODE)
-        assertEquals("2.53", BuildConfig.VERSION_NAME)
+        assertEquals(65, BuildConfig.VERSION_CODE)
+        assertEquals("2.54", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(64, parsed!!.versionCode)
-        assertEquals("2.53", parsed.versionName)
+        assertEquals(65, parsed!!.versionCode)
+        assertEquals("2.54", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.53"))
-        assertTrue(parsed.changelogBn.contains("v2.53"))
+        assertTrue(parsed.changelogEn.contains("v2.54"))
+        assertTrue(parsed.changelogBn.contains("v2.54"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.53 / 64)
-        assertEquals(64, BuildConfig.VERSION_CODE)
-        assertEquals("2.53", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.54 / 65)
+        assertEquals(65, BuildConfig.VERSION_CODE)
+        assertEquals("2.54", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -3457,7 +3457,8 @@ class ExampleUnitTest {
                 keywords = listOf("proposal", "doc", "ডকুমেন্ট")
             )
         )
-        assertTrue(com.example.skills.SkillPromptInjector.findRelevantSkills(installed, catalog, "What is the weather today?").isEmpty())
+        // v2.54 FIX 2: Enabled & verified skills remain active even without an exact keyword match
+        assertEquals(1, com.example.skills.SkillPromptInjector.findRelevantSkills(installed, catalog, "What is the weather today?").size)
         assertEquals(1, com.example.skills.SkillPromptInjector.findRelevantSkills(installed, catalog, "আমার একটা ডকুমেন্ট লিখতে সাহায্য করো").size)
 
         // 4. Terminal 500-event cap and required log stages appear in Copy Full Log format
@@ -3677,6 +3678,159 @@ class ExampleUnitTest {
         }
         val keptStages = com.example.diagnostics.TerminalLogFormatter.capEvents(events).map { it.stage }.toSet()
         requiredStages.forEach { assertTrue("Missing stage: $it", it in keptStages) }
+    }
+
+    @Test
+    fun v254SkillsRefreshActivePromptDeleteDeferAndSeekTest() {
+        // 1. Voice delete detection & strict unique/active matching (no multi-match guessing!)
+        assertTrue(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("এই গানটা ডিলিট করো"))
+        assertTrue(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("গানটা মুছে ফেলো"))
+        assertTrue(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("এই গানটা ভালো না, শুনবো না"))
+        assertTrue(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("delete this song"))
+        assertTrue(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("remove this track"))
+        assertFalse(com.example.music.MusicVoiceCommands.isDeleteTrackRequest("আজকে আবহাওয়া কেমন?"))
+
+        val tracks = listOf(
+            com.example.music.LocalAudioTrack("content://m/1", "Love Story.mp3", "Love Story.mp3", 1000L, durationMs = 180_000L),
+            com.example.music.LocalAudioTrack("content://m/2", "Love Me Like You Do.mp3", "Love Me Like You Do.mp3", 1000L, durationMs = 200_000L),
+            com.example.music.LocalAudioTrack("content://m/3", "Believer.mp3", "Believer.mp3", 1000L, durationMs = 190_000L)
+        )
+        // Deictic matches active track cleanly
+        val (deicticMatches, deicticMode) = com.example.music.MusicVoiceCommands.findUniqueTracksForDelete(
+            "এই গানটা ডিলিট করো",
+            tracks,
+            activeTrackUri = "content://m/3"
+        )
+        assertEquals(1, deicticMatches.size)
+        assertEquals("content://m/3", deicticMatches.first().uriString)
+        assertEquals("active_track", deicticMode)
+
+        // Multi-match ("love") returns >1 so caller deletes NOTHING and asks which song
+        val (ambiguousMatches, ambiguousMode) = com.example.music.MusicVoiceCommands.findUniqueTracksForDelete(
+            "delete love song",
+            tracks,
+            activeTrackUri = null
+        )
+        assertEquals(2, ambiguousMatches.size)
+        assertTrue(ambiguousMode.startsWith("ambiguous"))
+
+        // Unique named track matches exactly 1
+        val (uniqueMatches, _) = com.example.music.MusicVoiceCommands.findUniqueTracksForDelete(
+            "delete believer song",
+            tracks,
+            activeTrackUri = null
+        )
+        assertEquals(1, uniqueMatches.size)
+        assertEquals("content://m/3", uniqueMatches.first().uriString)
+
+        // 2. Deferred music queue flushes once after turnComplete
+        val queue = com.example.music.DeferredMusicQueue()
+        queue.enqueue(tracks[2], startPositionMs = 60_000L, log = false)
+        assertEquals(60_000L, queue.peek()?.startPositionMs)
+        val flushed = queue.consume()
+        assertEquals("content://m/3", flushed?.track?.uriString)
+        assertEquals(60_000L, flushed?.startPositionMs)
+        assertNull(queue.consume())
+
+        // 3. Bilingual seek parsing (Bengali digits + English phrases)
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Absolute(60_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("১ মিনিট টাইনে দাও")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Absolute(60_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("১ মিনিট টেনে দাও")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Absolute(90_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("১ মিনিট ৩০ সেকেন্ডে যাও")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Relative(10_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("১০ সেকেন্ড আগে যাও")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Relative(-10_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("১০ সেকেন্ড পিছে যাও")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Absolute(90_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("seek to 1:30")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Relative(10_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("skip 10 seconds")
+        )
+        assertEquals(
+            com.example.music.MusicVoiceCommands.SeekRequest.Relative(-10_000L),
+            com.example.music.MusicVoiceCommands.parseSeekRequest("back 10 seconds")
+        )
+        assertEquals(60_000L, com.example.music.MusicVoiceCommands.extractStartPositionMs("বেলিভার ১ মিনিট থেকে"))
+
+        // 4. Active enabled verified skill reaches model even without keyword match (prioritizing keyword hits first)
+        val installed = listOf(
+            com.example.skills.InstalledSkillRecord(
+                id = "doc_coauthoring",
+                name = "Doc Co-Authoring",
+                fileName = "doc_coauthoring.md",
+                localPath = "/tmp/doc_coauthoring.md",
+                sourceUrl = "https://example.com/1",
+                downloadedAtMs = 1L,
+                byteSize = 100L,
+                verified = true,
+                enabled = true,
+                keywords = listOf("proposal")
+            ),
+            com.example.skills.InstalledSkillRecord(
+                id = "theme_factory",
+                name = "Theme Factory",
+                fileName = "theme_factory.md",
+                localPath = "/tmp/theme_factory.md",
+                sourceUrl = "https://example.com/2",
+                downloadedAtMs = 2L,
+                byteSize = 100L,
+                verified = true,
+                enabled = true,
+                keywords = listOf("theme")
+            )
+        )
+        val noKeywordHits = com.example.skills.SkillPromptInjector.findRelevantSkills(
+            installed = installed,
+            catalog = com.example.skills.SkillCatalog.verifiedFallbackEntries,
+            userMessage = "হ্যালো কেমন আছো?"
+        )
+        assertEquals(2, noKeywordHits.size)
+        val prioritized = com.example.skills.SkillPromptInjector.findRelevantSkills(
+            installed = installed,
+            catalog = com.example.skills.SkillCatalog.verifiedFallbackEntries,
+            userMessage = "suggest a color theme"
+        )
+        assertEquals("theme_factory", prioritized.first().id)
+
+        // 5. Zero 404 placeholder URLs and all 7 new v2.54 log stages exist within 500-event cap
+        assertTrue(com.example.skills.SkillCatalog.verifiedFallbackEntries.none { it.downloadUrl.contains("mdtohidulislam/jarvis-skills") })
+        val v254Stages = listOf(
+            com.example.skills.SkillStages.STAGE_SKILL_LIST_REFRESH,
+            com.example.skills.SkillStages.STAGE_SKILL_ACTIVE,
+            com.example.skills.SkillStages.STAGE_SKILL_APPLIED,
+            com.example.music.MusicVoiceCommands.STAGE_TRACK_DELETED,
+            com.example.music.MusicVoiceCommands.STAGE_TRACK_DELETE_FAILED,
+            com.example.music.MusicVoiceCommands.STAGE_MUSIC_DEFERRED,
+            com.example.music.MusicVoiceCommands.STAGE_MUSIC_SEEK
+        )
+        val events520 = (1..520).map { i ->
+            val st = if (i > 520 - v254Stages.size) v254Stages[i - (520 - v254Stages.size) - 1] else "OTHER"
+            com.example.diagnostics.TerminalEvent(
+                id = i.toLong(),
+                timestampMillis = 1_700_000_000_000L + i,
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = st,
+                status = com.example.diagnostics.TerminalStatus.OK,
+                message = "ev_$i"
+            )
+        }
+        val cappedStages = com.example.diagnostics.TerminalLogFormatter.capEvents(events520).map { it.stage }.toSet()
+        v254Stages.forEach { assertTrue("Missing v2.54 stage: $it", it in cappedStages) }
     }
 }
 
