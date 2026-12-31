@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,11 +74,34 @@ class InAppApkUpdater(private val context: Context) {
             return@withContext
         }
 
+        // v2.56 FIX 5 #3: Allow APK downloads ONLY from GitHub hosts (user's own repo)
+        val lowerUrl = downloadUrl.trim().lowercase()
+        val isAllowedGithubHost = lowerUrl.startsWith("https://raw.githubusercontent.com/") ||
+            lowerUrl.startsWith("https://github.com/") ||
+            lowerUrl.startsWith("https://objects.githubusercontent.com/")
+        if (!isAllowedGithubHost) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.UPDATE,
+                stage = UpdateLogStages.STAGE_UPDATE_DOWNLOAD_START,
+                component = "InAppApkUpdater",
+                message = "Blocked non-GitHub update source",
+                reason = "non_github_host"
+            )
+            _state.value = ApkUpdateUiState.Failed("Update allowed only from GitHub repository")
+            return@withContext
+        }
+
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val targetFile = File(updatesDir, "Jarvis-update.apk")
         val tempFile = File(updatesDir, "Jarvis-update.apk.part")
         if (tempFile.exists()) tempFile.delete()
 
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.UPDATE,
+            stage = UpdateLogStages.STAGE_UPDATE_DOWNLOAD_START,
+            component = "InAppApkUpdater",
+            message = "UPDATE_DOWNLOAD_START"
+        )
         _state.value = ApkUpdateUiState.Downloading(0f, 0L, -1L)
 
         try {
@@ -131,13 +156,19 @@ class InAppApkUpdater(private val context: Context) {
                 tempFile.delete()
             }
 
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.UPDATE,
+                stage = UpdateLogStages.STAGE_UPDATE_READY,
+                component = "InAppApkUpdater",
+                message = "UPDATE_READY bytes=${targetFile.length()}"
+            )
             if (!canInstallPackages()) {
                 _state.value = ApkUpdateUiState.NeedsInstallPermission(targetFile)
                 return@withContext
             }
 
+            // v2.56 FIX 5 #2: Never auto-install! Show Install button in front of the user.
             _state.value = ApkUpdateUiState.ReadyToInstall(targetFile)
-            launchSystemInstaller(targetFile)
         } catch (e: Exception) {
             tempFile.delete()
             if (!EthernetAwareHttpFactory.isInternetAvailable(context)) {
@@ -161,6 +192,12 @@ class InAppApkUpdater(private val context: Context) {
             false
         } else {
             _state.value = ApkUpdateUiState.ReadyToInstall(file)
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.UPDATE,
+                stage = UpdateLogStages.STAGE_UPDATE_INSTALL_PROMPT,
+                component = "InAppApkUpdater",
+                message = "UPDATE_INSTALL_PROMPT user_tapped_install"
+            )
             launchSystemInstaller(file)
         }
     }

@@ -297,6 +297,32 @@ object TerminalLogFormatter {
     }
 
     /**
+     * v2.56 FIX 4: Produces a compact summary of error/fail/crash events ONLY:
+     * time, type (category/stage), and reason.
+     */
+    fun formatErrorsSummary(events: List<TerminalEvent>): String {
+        val errors = events
+            .filter { it.status == TerminalStatus.FAIL || it.category == TerminalCategory.CRASH }
+            .sortedByDescending { it.timestampMillis }
+        if (errors.isEmpty()) {
+            return "No errors recorded."
+        }
+        val sb = StringBuilder()
+        sb.appendLine("Jarvis Errors (${errors.size})")
+        errors.forEach { ev ->
+            val time = formatTime(ev.timestampMillis)
+            val type = if (ev.stage.isNotBlank()) "${ev.category.label}/${ev.stage}" else ev.category.label
+            val reason = when {
+                ev.reason.isNotBlank() -> ev.reason
+                ev.exceptionClass.isNotBlank() -> "${ev.exceptionClass}: ${ev.message}"
+                else -> ev.message
+            }.let { sanitizeMessage(it, MAX_REASON_CHARS) }
+            sb.appendLine("[$time] $type — $reason")
+        }
+        return sb.toString().trim()
+    }
+
+    /**
      * Maps legacy diagnostic text messages into a structured category and status
      * without changing any voice or persona logic.
      */
@@ -644,4 +670,6 @@ object JarvisTerminalLog {
             currentNetwork = "$netType (validated=$netValidated)"
         )
     }
+
+    fun buildErrorsSummary(): String = TerminalLogFormatter.formatErrorsSummary(_events.value)
 }

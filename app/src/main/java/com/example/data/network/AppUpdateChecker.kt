@@ -1,10 +1,23 @@
 package com.example.data.network
 
 import android.content.Context
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
+
+/**
+ * v2.56 FIX 5 & 7: Terminal stage constants for the in-app GitHub updater flow.
+ */
+object UpdateLogStages {
+    const val STAGE_UPDATE_CHECK = "UPDATE_CHECK"
+    const val STAGE_UPDATE_AVAILABLE = "UPDATE_AVAILABLE"
+    const val STAGE_UPDATE_DOWNLOAD_START = "UPDATE_DOWNLOAD_START"
+    const val STAGE_UPDATE_READY = "UPDATE_READY"
+    const val STAGE_UPDATE_INSTALL_PROMPT = "UPDATE_INSTALL_PROMPT"
+}
 
 sealed class UpdateCheckResult {
     data object Idle : UpdateCheckResult()
@@ -55,9 +68,15 @@ class AppUpdateChecker(context: Context? = null) {
             )
 
         val token = githubToken.trim()
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.UPDATE,
+            stage = UpdateLogStages.STAGE_UPDATE_CHECK,
+            component = "AppUpdateChecker",
+            message = "UPDATE_CHECK repo=$ownerRepo current=v$currentVersionName($currentVersionCode)"
+        )
 
         try {
-            // 1. Direct raw CDN check first (avoids GitHub REST API 60/hr IP rate limits)
+            // 1. Direct raw CDN check of the user's own GitHub repo config/version.json (never Releases page)
             for (branch in listOf("main", "master")) {
                 val manifestJson = fetchDirectRawFile(ownerRepo, branch, VERSION_JSON_PATH)
                 val manifest = manifestJson?.let { parseVersionJson(it) }
@@ -65,6 +84,12 @@ class AppUpdateChecker(context: Context? = null) {
                     val apkDownloadUrl = manifest.apkUrl?.takeIf { it.isNotBlank() }
                         ?: "https://raw.githubusercontent.com/$ownerRepo/$branch/${manifest.apkPath.trimStart('/')}"
                     return@withContext if (manifest.versionCode > currentVersionCode) {
+                        JarvisTerminalLog.recordOk(
+                            category = TerminalCategory.UPDATE,
+                            stage = UpdateLogStages.STAGE_UPDATE_AVAILABLE,
+                            component = "AppUpdateChecker",
+                            message = "UPDATE_AVAILABLE latest=v${manifest.versionName}(${manifest.versionCode}) branch=$branch"
+                        )
                         UpdateCheckResult.UpdateAvailable(
                             latestVersionName = manifest.versionName,
                             latestVersionCode = manifest.versionCode,
@@ -89,6 +114,12 @@ class AppUpdateChecker(context: Context? = null) {
                     val apkDownloadUrl = "https://raw.githubusercontent.com/$ownerRepo/$branch/apk/Jarvis.apk"
 
                     return@withContext if (remoteCode != null && remoteCode > currentVersionCode) {
+                        JarvisTerminalLog.recordOk(
+                            category = TerminalCategory.UPDATE,
+                            stage = UpdateLogStages.STAGE_UPDATE_AVAILABLE,
+                            component = "AppUpdateChecker",
+                            message = "UPDATE_AVAILABLE latest=v$remoteName($remoteCode) branch=$branch"
+                        )
                         UpdateCheckResult.UpdateAvailable(
                             latestVersionName = remoteName,
                             latestVersionCode = remoteCode,
@@ -104,12 +135,7 @@ class AppUpdateChecker(context: Context? = null) {
                 }
             }
 
-            // 2. Fallback to GitHub Releases & Repo API
-            val releaseResult = checkLatestRelease(ownerRepo, currentVersionName, token)
-            if (releaseResult != null) {
-                return@withContext releaseResult
-            }
-
+            // 2. Fallback strictly to GitHub Repo API for the user's own repo config/version.json (NO Releases page!)
             val (repoInfo, repoError) = fetchRepoInfo(ownerRepo, token)
             if (repoInfo == null) {
                 return@withContext UpdateCheckResult.Error(
@@ -130,6 +156,12 @@ class AppUpdateChecker(context: Context? = null) {
                         "https://github.com/$ownerRepo/blob/$defaultBranch/${apiManifest.apkPath.trimStart('/')}?raw=true"
                     }
                 return@withContext if (apiManifest.versionCode > currentVersionCode) {
+                    JarvisTerminalLog.recordOk(
+                        category = TerminalCategory.UPDATE,
+                        stage = UpdateLogStages.STAGE_UPDATE_AVAILABLE,
+                        component = "AppUpdateChecker",
+                        message = "UPDATE_AVAILABLE latest=v${apiManifest.versionName}(${apiManifest.versionCode}) branch=$defaultBranch"
+                    )
                     UpdateCheckResult.UpdateAvailable(
                         latestVersionName = apiManifest.versionName,
                         latestVersionCode = apiManifest.versionCode,

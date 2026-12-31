@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(66, BuildConfig.VERSION_CODE)
-        assertEquals("2.55", BuildConfig.VERSION_NAME)
+        assertEquals(67, BuildConfig.VERSION_CODE)
+        assertEquals("2.56", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(66, parsed!!.versionCode)
-        assertEquals("2.55", parsed.versionName)
+        assertEquals(67, parsed!!.versionCode)
+        assertEquals("2.56", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.55"))
-        assertTrue(parsed.changelogBn.contains("v2.55"))
+        assertTrue(parsed.changelogEn.contains("v2.56"))
+        assertTrue(parsed.changelogBn.contains("v2.56"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.55 / 66)
-        assertEquals(66, BuildConfig.VERSION_CODE)
-        assertEquals("2.55", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.56 / 67)
+        assertEquals(67, BuildConfig.VERSION_CODE)
+        assertEquals("2.56", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -3925,6 +3925,135 @@ class ExampleUnitTest {
         }
         assertTrue(formattedLines[0].contains("[WARN]"))
         assertTrue(formattedLines[6].contains("[WARN]"))
+    }
+
+    @Test
+    fun v256AutostartBlockRandomPickTerminalErrorsAndUpdateVoiceTest() {
+        com.example.diagnostics.JarvisTerminalLog.clear()
+
+        // 1. Autostart blocked logs WARN MUSIC_AUTOSTART_BLOCKED
+        com.example.music.MusicVoiceCommands.logMusicAutostartBlocked("manual_stop_guard", "UnitTest")
+        assertTrue(
+            com.example.diagnostics.JarvisTerminalLog.events.value.any {
+                it.stage == com.example.music.MusicVoiceCommands.STAGE_MUSIC_AUTOSTART_BLOCKED &&
+                    it.status == com.example.diagnostics.TerminalStatus.WARN &&
+                    it.message.contains("manual_stop_guard")
+            }
+        )
+
+        // 2. Random song detection & uniform pick across ALL tracks (does not exclude previously played)
+        assertTrue(com.example.music.MusicVoiceCommands.isRandomSongRequest("মন মতো গান চালাও"))
+        assertTrue(com.example.music.MusicVoiceCommands.isRandomSongRequest("যেকোনো গান বাজাও"))
+        assertTrue(com.example.music.MusicVoiceCommands.isRandomSongRequest("play any song"))
+        assertTrue(com.example.music.MusicVoiceCommands.isRandomSongRequest("random song"))
+        assertFalse(com.example.music.MusicVoiceCommands.isRandomSongRequest("play Believer"))
+
+        val singleTrack = listOf(
+            com.example.music.LocalAudioTrack(
+                uriString = "content://test/track/1",
+                displayName = "Sole Track.mp3",
+                title = "Sole Track",
+                sizeBytes = 1024L
+            )
+        )
+        val picked1 = com.example.music.MusicVoiceCommands.pickRandomTrack(singleTrack, java.util.Random(42))
+        val picked2 = com.example.music.MusicVoiceCommands.pickRandomTrack(singleTrack, java.util.Random(99))
+        assertEquals("Sole Track", picked1?.title)
+        assertEquals("Sole Track", picked2?.title)
+        assertTrue(
+            com.example.diagnostics.JarvisTerminalLog.events.value.any {
+                it.stage == com.example.music.MusicVoiceCommands.STAGE_RANDOM_PICK &&
+                    it.message.contains("count=1") &&
+                    it.message.contains("picked=Sole Track")
+            }
+        )
+
+        // 3. Unmatched specific song name still returns null
+        assertNull(
+            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("Nonexistent Song XYZ", singleTrack)
+        )
+
+        // 4. Incomplete response guard still triggers continuation prompt "কথাটা শেষ করো।"
+        assertTrue(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "এই প্রশ্নের উত্তর দিতে গিয়ে আমি বলছিলাম যে,",
+                hadTurnComplete = true,
+                hadAudio = true
+            )
+        )
+        assertEquals("কথাটা শেষ করো।", com.example.voice.LiveTurnCompletionGuard.CONTINUE_PROMPT_BN)
+
+        // 5. Compact Copy Errors formatter
+        assertEquals("No errors recorded.", com.example.diagnostics.TerminalLogFormatter.formatErrorsSummary(emptyList()))
+        val errEvent = com.example.diagnostics.TerminalEvent(
+            id = 99L,
+            timestampMillis = 1_700_000_010_000L,
+            category = com.example.diagnostics.TerminalCategory.MUSIC,
+            stage = "PLAY_FAILED",
+            status = com.example.diagnostics.TerminalStatus.FAIL,
+            message = "Playback failed",
+            reason = "unsupported_codec"
+        )
+        val compactErr = com.example.diagnostics.TerminalLogFormatter.formatErrorsSummary(listOf(errEvent))
+        assertTrue(compactErr.contains("Jarvis Errors (1)"))
+        assertTrue(compactErr.contains("MUSIC/PLAY_FAILED"))
+        assertTrue(compactErr.contains("unsupported_codec"))
+
+        // 6. Voice commands for in-app update & verified catalog skill download (excludes unavailable IDs)
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.CheckUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("আপডেট আছে কিনা দেখো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.CheckUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("check for update")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("ইনস্টল করো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("install update")
+        )
+        val parsedSkillCmd = com.example.voice.AppActionVoiceCommands.parse("download theme skill")
+        assertTrue(parsedSkillCmd is com.example.voice.AppActionVoiceCommands.Command.DownloadSkill)
+        assertEquals("theme", (parsedSkillCmd as com.example.voice.AppActionVoiceCommands.Command.DownloadSkill).query)
+
+        val catalog = com.example.skills.SkillCatalog.verifiedFallbackEntries
+        val themeMatch = com.example.voice.AppActionVoiceCommands.findCatalogSkillForVoice("theme", catalog, emptySet())
+        assertEquals("theme_factory", themeMatch?.id)
+        val excludedMatch = com.example.voice.AppActionVoiceCommands.findCatalogSkillForVoice(
+            "theme",
+            catalog,
+            setOf("theme_factory")
+        )
+        assertNull(excludedMatch)
+
+        // 7. All 9 required v2.56 stages appear in Copy Full Log
+        val v256Stages = listOf(
+            com.example.music.MusicVoiceCommands.STAGE_MUSIC_AUTOSTART_BLOCKED,
+            com.example.music.MusicVoiceCommands.STAGE_RANDOM_PICK,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_INCOMPLETE,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_CONTINUE,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_CHECK,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_AVAILABLE,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_DOWNLOAD_START,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_READY,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_INSTALL_PROMPT
+        )
+        v256Stages.forEach { st ->
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.UPDATE,
+                stage = st,
+                component = "v256UnitTest",
+                message = "verify=$st"
+            )
+        }
+        val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        v256Stages.forEach { st ->
+            assertTrue("Copy Full Log must include stage=$st", fullLog.contains(st))
+        }
     }
 }
 

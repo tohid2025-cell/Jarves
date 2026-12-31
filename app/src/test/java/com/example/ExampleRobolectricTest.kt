@@ -2142,6 +2142,98 @@ class ExampleRobolectricTest {
         assertTrue(bnRes.getString(R.string.music_in_app_only_hint).contains("অ্যাপের ভেতরেই"))
         assertTrue(enRes.getString(R.string.music_xiaomi_bg_warning).contains("Xiaomi"))
     }
+
+    @Test
+    fun v256RobolectricUpdateSkillsErrorsAndStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+
+        // 1. Copy Errors summary returns compact error lines via JarvisTerminalLog
+        assertEquals("No errors recorded.", com.example.diagnostics.JarvisTerminalLog.buildErrorsSummary())
+        com.example.diagnostics.JarvisTerminalLog.recordFailure(
+            category = com.example.diagnostics.TerminalCategory.UPDATE,
+            stage = "UPDATE_CHECK",
+            component = "Test",
+            message = "Update check failed",
+            reason = "timeout"
+        )
+        val errorsSummary = com.example.diagnostics.JarvisTerminalLog.buildErrorsSummary()
+        assertTrue(errorsSummary.contains("UPDATE/UPDATE_CHECK"))
+        assertTrue(errorsSummary.contains("timeout"))
+
+        // 2. All v2.56 update/music/guard stages appear in Copy Full Log
+        val required = listOf(
+            com.example.music.MusicVoiceCommands.STAGE_MUSIC_AUTOSTART_BLOCKED,
+            com.example.music.MusicVoiceCommands.STAGE_RANDOM_PICK,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_INCOMPLETE,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_CONTINUE,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_CHECK,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_AVAILABLE,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_DOWNLOAD_START,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_READY,
+            com.example.data.network.UpdateLogStages.STAGE_UPDATE_INSTALL_PROMPT
+        )
+        required.forEach { st ->
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.UPDATE,
+                stage = st,
+                component = "v256RoboTest",
+                message = "stage=$st"
+            )
+        }
+        val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        required.forEach { st ->
+            assertTrue("Missing stage in buildFullLog: $st", fullLog.contains(st))
+        }
+
+        // 3. SkillManager catalog search via voice excludes unavailable entries
+        val mgr = com.example.skills.SkillManager(ctx)
+        val first = mgr.catalogEntries.value.first()
+        val matched = com.example.voice.AppActionVoiceCommands.findCatalogSkillForVoice(
+            first.id,
+            mgr.catalogEntries.value,
+            emptySet()
+        )
+        assertEquals(first.id, matched?.id)
+        val blocked = com.example.voice.AppActionVoiceCommands.findCatalogSkillForVoice(
+            first.id,
+            mgr.catalogEntries.value,
+            setOf(first.id)
+        )
+        org.junit.Assert.assertNull(blocked)
+
+        // 4. All 12 new EN & BN v2.56 strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("Copy Errors", enRes.getString(R.string.terminal_copy_errors))
+        assertEquals("এরর কপি", bnRes.getString(R.string.terminal_copy_errors))
+        assertEquals("Errors copied", enRes.getString(R.string.terminal_errors_copied))
+        assertEquals("এরর কপি হয়েছে", bnRes.getString(R.string.terminal_errors_copied))
+        assertTrue(enRes.getString(R.string.update_downloading_pct_fmt, 42).contains("42%"))
+        val bnPct = bnRes.getString(R.string.update_downloading_pct_fmt, 42)
+        assertTrue("Expected 42% or ৪২% in: $bnPct", bnPct.contains("42%") || bnPct.contains("৪২%"))
+        assertEquals("Update ready to install", enRes.getString(R.string.update_ready_banner))
+        assertEquals("আপডেট ইনস্টলের জন্য প্রস্তুত", bnRes.getString(R.string.update_ready_banner))
+        assertEquals("Install", enRes.getString(R.string.update_install_button))
+        assertEquals("ইনস্টল", bnRes.getString(R.string.update_install_button))
+        assertTrue(enRes.getString(R.string.update_install_permission_needed).contains("permission"))
+        assertTrue(bnRes.getString(R.string.update_install_permission_needed).contains("অনুমতি"))
+        assertTrue(enRes.getString(R.string.update_voice_checking).contains("Checking"))
+        assertTrue(bnRes.getString(R.string.update_voice_checking).contains("আপডেট"))
+        assertTrue(enRes.getString(R.string.update_voice_available_fmt, "2.57").contains("2.57"))
+        assertTrue(bnRes.getString(R.string.update_voice_available_fmt, "2.57").contains("ইনস্টল করো"))
+        assertTrue(enRes.getString(R.string.update_voice_up_to_date_fmt, "2.56").contains("2.56"))
+        assertTrue(bnRes.getString(R.string.update_voice_up_to_date_fmt, "2.56").contains("2.56"))
+        assertTrue(enRes.getString(R.string.update_voice_downloading).contains("Install button"))
+        assertTrue(bnRes.getString(R.string.update_voice_downloading).contains("ইনস্টল বাটন"))
+        assertTrue(enRes.getString(R.string.skills_voice_not_found).contains("skill"))
+        assertTrue(bnRes.getString(R.string.skills_voice_not_found).contains("স্কিল"))
+        assertTrue(enRes.getString(R.string.skills_voice_downloading_fmt, "Theme").contains("Theme"))
+        assertTrue(bnRes.getString(R.string.skills_voice_downloading_fmt, "থিম").contains("থিম"))
+    }
 }
 
 

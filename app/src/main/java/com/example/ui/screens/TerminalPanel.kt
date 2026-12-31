@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,27 +88,33 @@ fun TerminalPanel(
     val newestEventId = filteredEvents.firstOrNull()?.id ?: -1L
     var lastSeenNewestId by remember { mutableLongStateOf(newestEventId) }
     var showNewEventPill by remember { mutableStateOf(false) }
+    var unseenNewCount by remember { mutableIntStateOf(0) }
     val isNearTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex <= 1 }
     }
 
     LaunchedEffect(newestEventId) {
         if (newestEventId != lastSeenNewestId) {
-            val hadPrevious = lastSeenNewestId != -1L
+            val prevId = lastSeenNewestId
+            val hadPrevious = prevId != -1L
             lastSeenNewestId = newestEventId
             if (newestEventId != -1L && hadPrevious) {
                 if (isNearTop) {
                     listState.animateScrollToItem(0)
                     showNewEventPill = false
+                    unseenNewCount = 0
                 } else {
+                    val added = filteredEvents.count { it.id > prevId }.coerceAtLeast(1)
+                    unseenNewCount += added
                     showNewEventPill = true
                 }
             }
         }
     }
     LaunchedEffect(isNearTop) {
-        if (isNearTop && showNewEventPill) {
+        if (isNearTop && (showNewEventPill || unseenNewCount > 0)) {
             showNewEventPill = false
+            unseenNewCount = 0
         }
     }
 
@@ -119,6 +126,7 @@ fun TerminalPanel(
 
     val summaryCopiedMsg = stringResource(R.string.terminal_summary_copied)
     val fullLogCopiedMsg = stringResource(R.string.terminal_full_log_copied)
+    val errorsCopiedMsg = stringResource(R.string.terminal_errors_copied)
     val clearedMsg = stringResource(R.string.terminal_logs_cleared)
 
     Surface(
@@ -265,6 +273,7 @@ fun TerminalPanel(
                             Surface(
                                 onClick = {
                                     showNewEventPill = false
+                                    unseenNewCount = 0
                                     coroutineScope.launch {
                                         listState.animateScrollToItem(0)
                                     }
@@ -278,8 +287,13 @@ fun TerminalPanel(
                                     .minimumInteractiveComponentSize()
                                     .testTag("terminal_new_event_pill")
                             ) {
+                                val label = if (unseenNewCount > 0) {
+                                    "↑ ${stringResource(R.string.terminal_new_events)} ($unseenNewCount)"
+                                } else {
+                                    "↑ ${stringResource(R.string.terminal_new_events)}"
+                                }
                                 Text(
-                                    text = stringResource(R.string.terminal_new_events),
+                                    text = label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = BgObsidian,
@@ -329,6 +343,22 @@ fun TerminalPanel(
                         .testTag("terminal_copy_full_button")
                 ) {
                     Text(stringResource(R.string.terminal_copy_full), maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        JarvisTerminalLog.recordUiTap(
+                            action = "TERMINAL_COPY_ERRORS",
+                            screen = screenName,
+                            source = "$screenName > Copy Errors"
+                        )
+                        copyText(context, "Jarvis Errors", JarvisTerminalLog.buildErrorsSummary())
+                        Toast.makeText(context, errorsCopiedMsg, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("terminal_copy_errors_button")
+                ) {
+                    Text(stringResource(R.string.terminal_copy_errors), maxLines = 1, color = AmberWarn)
                 }
                 OutlinedButton(
                     onClick = {

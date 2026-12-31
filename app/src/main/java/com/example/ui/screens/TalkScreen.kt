@@ -80,6 +80,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.data.network.ApkUpdateUiState
 import com.example.diagnostics.JarvisTerminalLog
 import com.example.i18n.AppStrings
 import com.example.model.AiProvider
@@ -139,6 +140,9 @@ fun TalkScreen(
     onDismissCrashNotice: () -> Unit = {},
     onToggleOfflineMode: (Boolean) -> Unit = {},
     activeSkillNames: List<String> = emptyList(),
+    apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
+    onInstallUpdateClick: () -> Unit = {},
+    onOpenInstallPermissionSettings: () -> Unit = {},
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -433,6 +437,111 @@ fun TalkScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
+                }
+
+                // v2.56 FIX 5: Show Update Download / Install button right on Home (never auto-installs)
+                when (val upd = apkUpdateState) {
+                    is ApkUpdateUiState.Downloading -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CyanPulse.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .testTag("home_update_downloading_banner")
+                        ) {
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    R.string.update_downloading_pct_fmt,
+                                    (upd.progress * 100).toInt().coerceIn(0, 100)
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyanPulse,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    is ApkUpdateUiState.ReadyToInstall -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldOk.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .testTag("home_update_install_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, R.string.update_ready_banner),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldOk,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = onInstallUpdateClick,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldOk,
+                                        contentColor = BgObsidian
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_install_update_button")
+                                ) {
+                                    Text(AppStrings.get(uiState.language, R.string.update_install_button))
+                                }
+                            }
+                        }
+                    }
+                    is ApkUpdateUiState.NeedsInstallPermission -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberWarn.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .testTag("home_update_permission_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = AppStrings.get(uiState.language, R.string.update_install_permission_needed),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AmberWarn,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = onOpenInstallPermissionSettings,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AmberWarn,
+                                        contentColor = BgObsidian
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("home_install_perm_button")
+                                ) {
+                                    Text(AppStrings.get(uiState.language, R.string.perm_grant_button))
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
 
                 // v2.46 PART 3: Frosted-glass mini music player between header and Maya switch on normal Home

@@ -1095,6 +1095,20 @@
     <string name="music_audio_focus_busy">Could not get audio focus right now. Please try again inside the app.</string>
     <string name="music_xiaomi_bg_warning">Xiaomi/MIUI may stop music in the background. Allow Autostart and No restrictions in Battery settings.</string>
     <string name="music_in_app_only_hint">All songs play inside Jarvis — no external player needed.</string>
+
+    <!-- v2.56 Music Autostart Block, Random Pick, Terminal Copy Errors & Voice Update/Skill -->
+    <string name="terminal_copy_errors">Copy Errors</string>
+    <string name="terminal_errors_copied">Errors copied</string>
+    <string name="update_downloading_pct_fmt">Downloading update… %1$d%%</string>
+    <string name="update_ready_banner">Update ready to install</string>
+    <string name="update_install_button">Install</string>
+    <string name="update_install_permission_needed">Allow install permission to finish updating</string>
+    <string name="update_voice_checking">Checking for updates in the app…</string>
+    <string name="update_voice_available_fmt">Update v%1$s is available. Say \'Install update\' to download it.</string>
+    <string name="update_voice_up_to_date_fmt">You are already on the latest version (v%1$s).</string>
+    <string name="update_voice_downloading">Downloading the update from GitHub. The Install button will appear when it finishes.</string>
+    <string name="skills_voice_not_found">Could not find that skill in the available list.</string>
+    <string name="skills_voice_downloading_fmt">Downloading skill: %1$s</string>
 </resources>
 
 

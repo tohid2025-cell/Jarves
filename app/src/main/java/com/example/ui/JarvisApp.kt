@@ -384,6 +384,9 @@ fun JarvisApp(
                         onClearLiveTranscript = viewModel::clearLiveTranscript,
                         onSetLiveTranscriptOpen = viewModel::setLiveTranscriptOpen,
                         activeSkillNames = activeSkillNames,
+                        apkUpdateState = apkUpdateState,
+                        onInstallUpdateClick = viewModel::retryInAppInstall,
+                        onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                         openTextInputTrigger = openTextInputTrigger,
                         onConsumeOpenTextInput = { openTextInputTrigger = 0 }
                     )

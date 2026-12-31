@@ -20,6 +20,70 @@ object MusicVoiceCommands {
     const val STAGE_TRACK_DELETE_FAILED = "TRACK_DELETE_FAILED"
     const val STAGE_MUSIC_DEFERRED = "MUSIC_DEFERRED"
     const val STAGE_MUSIC_SEEK = "MUSIC_SEEK"
+    const val STAGE_MUSIC_AUTOSTART_BLOCKED = "MUSIC_AUTOSTART_BLOCKED"
+    const val STAGE_RANDOM_PICK = "RANDOM_PICK"
+
+    private val RANDOM_SONG_PHRASES = listOf(
+        "মন মতো গান", "মনমতো গান", "মন মতো", "মনমতো",
+        "যেকোনো গান", "যে কোনো গান", "যে কোন গান", "যেকোন গান",
+        "কোনো একটা গান", "কোন একটা গান", "একটা গান চালাও", "একটা গান বাজাও", "একটা গান শোনাও",
+        "যেকোনো একটা গান", "যে কোনো একটা গান", "তুমি একটা গান",
+        "mon moto gan", "monmoto gan", "jekono gan", "je kono gan", "ekta gan chalao",
+        "any song", "random song", "play any song", "play a random song",
+        "play something random", "surprise me with a song", "pick a song", "pick any song",
+        "play whatever", "anything you like", "play random"
+    )
+
+    fun isRandomSongRequest(rawText: String): Boolean {
+        if (rawText.isBlank()) return false
+        val norm = Normalizer.normalize(rawText.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        return RANDOM_SONG_PHRASES.any { norm.contains(it) }
+    }
+
+    /**
+     * v2.56 FIX 2: Picks randomly from ALL [tracks] with no exclusion of previously played tracks.
+     * Logs `RANDOM_PICK` with count and picked name only.
+     */
+    fun pickRandomTrack(
+        tracks: List<LocalAudioTrack>,
+        random: java.util.Random = java.util.Random(),
+        log: Boolean = true,
+        component: String = "MusicVoiceCommands.pickRandomTrack"
+    ): LocalAudioTrack? {
+        if (tracks.isEmpty()) return null
+        val chosen = tracks[random.nextInt(tracks.size)]
+        if (log) {
+            logRandomPick(count = tracks.size, pickedTitle = chosen.title, component = component)
+        }
+        return chosen
+    }
+
+    fun logRandomPick(
+        count: Int,
+        pickedTitle: String,
+        component: String = "MusicVoiceCommands.pickRandomTrack"
+    ) {
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.MUSIC,
+            stage = STAGE_RANDOM_PICK,
+            component = component,
+            message = "RANDOM_PICK count=$count picked=$pickedTitle"
+        )
+    }
+
+    fun logMusicAutostartBlocked(
+        reason: String,
+        component: String = "JarvisViewModel"
+    ) {
+        val safeReason = reason.trim().replace(Regex("\\s+"), "_").take(64).ifEmpty { "manually_stopped" }
+        JarvisTerminalLog.recordWarn(
+            category = TerminalCategory.MUSIC,
+            stage = STAGE_MUSIC_AUTOSTART_BLOCKED,
+            component = component,
+            message = "MUSIC_AUTOSTART_BLOCKED reason=$safeReason",
+            reason = safeReason
+        )
+    }
 
     sealed interface SeekRequest {
         data class Absolute(val positionMs: Long) : SeekRequest

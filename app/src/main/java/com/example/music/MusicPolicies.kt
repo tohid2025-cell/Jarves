@@ -370,6 +370,8 @@ class MusicPlaybackStateMachine {
         pausedByAssistantSpeech = false
     }
 
+    fun isManuallyStopped(): Boolean = manuallyStopped
+
     fun onMuteMicDuringAdsChanged(enabled: Boolean): Boolean {
         muteMicDuringAdsEnabled = enabled
         return isMicMutedForAd

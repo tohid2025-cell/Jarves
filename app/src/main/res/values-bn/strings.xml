@@ -1095,6 +1095,20 @@
     <string name="music_audio_focus_busy">এই মুহূর্তে অডিও ফোকাস পাওয়া যায়নি। একটু পরে অ্যাপের ভেতরে আবার চেষ্টা করুন।</string>
     <string name="music_xiaomi_bg_warning">Xiaomi/MIUI ফোনে ব্যাকগ্রাউন্ডে গান বন্ধ হতে পারে। ব্যাটারি সেটিংসে Autostart ও No restrictions চালু করুন।</string>
     <string name="music_in_app_only_hint">সব গান এই অ্যাপের ভেতরেই চলবে, বাইরের প্লেয়ার দরকার নেই।</string>
+
+    <!-- v2.56 Music Autostart Block, Random Pick, Terminal Copy Errors & Voice Update/Skill -->
+    <string name="terminal_copy_errors">এরর কপি</string>
+    <string name="terminal_errors_copied">এরর কপি হয়েছে</string>
+    <string name="update_downloading_pct_fmt">আপডেট ডাউনলোড হচ্ছে… %1$d%%</string>
+    <string name="update_ready_banner">আপডেট ইনস্টলের জন্য প্রস্তুত</string>
+    <string name="update_install_button">ইনস্টল</string>
+    <string name="update_install_permission_needed">আপডেট ইনস্টল করতে অনুমতি দিন</string>
+    <string name="update_voice_checking">অ্যাপের ভেতরে আপডেট চেক করছি…</string>
+    <string name="update_voice_available_fmt">নতুন আপডেট v%1$s আছে। ডাউনলোড করতে বলুন \'ইনস্টল করো\'।</string>
+    <string name="update_voice_up_to_date_fmt">আপনি ইতিমধ্যেই সর্বশেষ ভার্সনে (v%1$s) আছেন।</string>
+    <string name="update_voice_downloading">GitHub থেকে আপডেট ডাউনলোড হচ্ছে। শেষ হলে ইনস্টল বাটন আপনার সামনে আসবে।</string>
+    <string name="skills_voice_not_found">তালিকায় এই স্কিলটি পাওয়া যায়নি।</string>
+    <string name="skills_voice_downloading_fmt">স্কিল ডাউনলোড হচ্ছে: %1$s</string>
 </resources>
 
 

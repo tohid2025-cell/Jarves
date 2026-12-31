@@ -410,6 +410,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private val localMusicRepo = com.example.music.LocalMusicSafRepository(application)
     private val musicStateMachine = com.example.music.MusicPlaybackStateMachine()
     private val deferredMusicQueue = com.example.music.DeferredMusicQueue()
+    @Volatile
+    private var userManuallyStoppedMusicAtMs: Long = 0L
     private var miniWebPauseTimerJob: Job? = null
     private var miniWebCmdSeq: Long = 0L
     private var lastAssistantSpeakingState: Boolean = false
@@ -1482,6 +1484,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 if (tryHandleVoiceSeek(transcript, fromLiveVoice = true)) {
                     return@launch
                 }
+                // v2.56 FIX 5 & 6: Voice update check, install flow (shows Install button), and skill download
+                if (tryHandleAppActionVoiceCommand(transcript, fromLiveVoice = true)) {
+                    return@launch
+                }
+                // v2.56 FIX 2: Random song pick ("মন মতো গান" / "যেকোনো গান")
+                if (tryHandleRandomSongRequest(transcript, fromLiveVoice = true)) {
+                    return@launch
+                }
 
                 // v2.31: Intercept music voice commands for BOTH Jarvis & Maya
                 // v2.42: Skip if Gemini Live already executed a music toolCall for this turn.
@@ -1853,7 +1863,41 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     localMusicRepo.hasPersistedReadPermission(Uri.parse(savedFolderUri))
                 }.getOrDefault(false)
                 val rejection = com.example.music.LocalMusicToolRegistry.classifyTitleRejection(requestedTitle)
+                val userContextText = buildString {
+                    append(runtimeState.value.partialTranscript)
+                    append(' ')
+                    append(runtimeState.value.liveTranscriptMessages.lastOrNull { it.isUser }?.text.orEmpty())
+                }.lowercase()
+                val isRandomHint = com.example.music.MusicVoiceCommands.isRandomSongRequest(requestedTitle) ||
+                    com.example.music.MusicVoiceCommands.isRandomSongRequest(userContextText)
+                val hasExplicitPlayCue = isRandomHint ||
+                    userContextText.contains("play") ||
+                    userContextText.contains("song") ||
+                    userContextText.contains("track") ||
+                    userContextText.contains("gan") ||
+                    userContextText.contains("gaan") ||
+                    userContextText.contains("chalao") ||
+                    userContextText.contains("bajao") ||
+                    userContextText.contains("গান") ||
+                    userContextText.contains("চালাও") ||
+                    userContextText.contains("বাজাও") ||
+                    userContextText.contains("শোনাও")
                 when {
+                    (musicStateMachine.isManuallyStopped() || userManuallyStoppedMusicAtMs > 0L) && !hasExplicitPlayCue -> {
+                        // v2.56 FIX 1: Never auto-start or restart music during conversation after manual stop/pause!
+                        com.example.music.MusicVoiceCommands.logMusicAutostartBlocked(
+                            reason = "live_tool_without_explicit_request",
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                        )
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = name,
+                            matchedTrack = null,
+                            source = "tool",
+                            query = requestedTitle,
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                        )
+                        "blocked: manually stopped" to null
+                    }
                     !hasMusicPerm && tracks.isEmpty() -> {
                         com.example.music.FilePickAndPermissionLogger.logPermissionMissing(
                             permissionName = "media",
@@ -1874,7 +1918,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         val say = AppStrings.get(lang, R.string.music_perm_saf_required)
                         "permission missing" to say
                     }
-                    rejection != null -> {
+                    !isRandomHint && rejection != null -> {
                         com.example.music.LocalMusicToolRegistry.logMusicIntent(
                             command = name,
                             matchedTrack = null,
@@ -1886,7 +1930,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         "which song" to say
                     }
                     else -> {
-                        val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
+                        val matched = if (isRandomHint) {
+                            com.example.music.MusicVoiceCommands.pickRandomTrack(
+                                tracks = tracks,
+                                component = "JarvisViewModel.handleLiveMusicToolCall"
+                            )
+                        } else {
+                            com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
+                        }
                         if (matched == null) {
                             com.example.music.LocalMusicToolRegistry.logMusicIntent(
                                 command = name,
@@ -3230,6 +3281,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 return
             }
             if (tryHandleVoiceSeek(text, fromLiveVoice = false)) {
+                return
+            }
+            // v2.56 FIX 5 & 6: Voice update check, install button flow & skill download
+            if (tryHandleAppActionVoiceCommand(text, fromLiveVoice = false)) {
+                return
+            }
+            // v2.56 FIX 2: Random song pick ("মন মতো গান" / "যেকোনো গান")
+            if (tryHandleRandomSongRequest(text, fromLiveVoice = false)) {
                 return
             }
             when (BengaliCommandDictionary.classifyCommand(text)) {
@@ -6960,6 +7019,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
             try {
                 com.example.music.MediaPlaybackBus.clearError()
+                userManuallyStoppedMusicAtMs = 0L
                 musicStateMachine.onUserManualPlay()
                 runtimeState.update { it.copy(localMusicError = null) }
             } catch (t: Throwable) {
@@ -6997,10 +7057,15 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun pauseLocalMusic() {
+        userManuallyStoppedMusicAtMs = System.currentTimeMillis()
+        musicStateMachine.onUserManualStopOrPause()
+        deferredMusicQueue.consume()
         localMusicRepo.pause()
     }
 
     fun resumeLocalMusic() {
+        userManuallyStoppedMusicAtMs = 0L
+        musicStateMachine.onUserManualPlay()
         localMusicRepo.resume()
     }
 
@@ -7013,7 +7078,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stopAllMusic() {
+        userManuallyStoppedMusicAtMs = System.currentTimeMillis()
         musicStateMachine.onUserManualStopOrPause()
+        deferredMusicQueue.consume()
         localMusicRepo.stop()
         closeMiniWebOverlay()
         if (runtimeState.value.notificationAccessGranted) {
@@ -7027,10 +7094,172 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // v2.54 FIX 5: Flush any deferred music playback strictly after Maya/Jarvis turnComplete
+    // v2.54 FIX 5 + v2.56 FIX 1: Flush deferred music ONLY if user did not manually stop/pause it
     private fun flushDeferredMusicAfterTurnComplete() {
         val req = deferredMusicQueue.consume() ?: return
+        if (musicStateMachine.isManuallyStopped() || userManuallyStoppedMusicAtMs > 0L) {
+            com.example.music.MusicVoiceCommands.logMusicAutostartBlocked(
+                reason = "deferred_blocked_after_manual_stop",
+                component = "JarvisViewModel.flushDeferredMusicAfterTurnComplete"
+            )
+            return
+        }
         playLocalMusicTrack(req.track, logTap = false, startPositionMs = req.startPositionMs)
+    }
+
+    // v2.56 FIX 2: Random pick on "মন মতো গান" / "যেকোনো গান" (never excludes previously played tracks)
+    private fun tryHandleRandomSongRequest(transcript: String, fromLiveVoice: Boolean): Boolean {
+        if (!com.example.music.MusicVoiceCommands.isRandomSongRequest(transcript)) return false
+        val state = uiState.value
+        val lang = state.language
+        val tracks = runtimeState.value.localMusicTracks.ifEmpty {
+            com.example.music.MediaPlaybackBus.state.value.playlist
+        }
+        if (tracks.isEmpty()) {
+            val savedFolderUri = latestPrefsSnapshot.musicFolderUri
+            val hasPerm = savedFolderUri.isNotBlank() && runCatching {
+                localMusicRepo.hasPersistedReadPermission(Uri.parse(savedFolderUri))
+            }.getOrDefault(false)
+            if (!hasPerm) {
+                com.example.music.FilePickAndPermissionLogger.logPermissionMissing(
+                    permissionName = "media",
+                    source = "JarvisViewModel.tryHandleRandomSongRequest"
+                )
+            }
+            val msg = if (!hasPerm) {
+                AppStrings.get(lang, R.string.music_perm_saf_required)
+            } else {
+                AppStrings.get(lang, R.string.music_voice_song_not_found)
+            }
+            runtimeState.update { it.copy(statusBanner = msg, toastMessage = msg) }
+            if (!fromLiveVoice && state.autoSpeakReplies) speakAsActivePersona(msg, state)
+            return true
+        }
+        val chosen = com.example.music.MusicVoiceCommands.pickRandomTrack(
+            tracks = tracks,
+            component = "JarvisViewModel.tryHandleRandomSongRequest"
+        ) ?: return false
+        userManuallyStoppedMusicAtMs = 0L
+        musicStateMachine.onUserManualPlay()
+        lastLiveMusicToolHandledAtMs = System.currentTimeMillis()
+        if (com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
+            com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+        }
+        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+            command = "random_play",
+            matchedTrack = chosen.title,
+            source = if (fromLiveVoice) "voice_live" else "voice_text",
+            query = transcript,
+            component = "JarvisViewModel.tryHandleRandomSongRequest"
+        )
+        playLocalMusicTrack(chosen, logTap = false)
+        val msg = AppStrings.get(lang, R.string.music_voice_playing_fmt, chosen.title)
+        runtimeState.update { it.copy(statusBanner = msg, toastMessage = msg) }
+        if (!fromLiveVoice && state.autoSpeakReplies) speakAsActivePersona(msg, state)
+        return true
+    }
+
+    // v2.56 FIX 5 & 6: Voice-triggered in-app update check, Install button flow, and verified skill download
+    private fun tryHandleAppActionVoiceCommand(transcript: String, fromLiveVoice: Boolean): Boolean {
+        val cmd = com.example.voice.AppActionVoiceCommands.parse(transcript) ?: return false
+        val state = uiState.value
+        val lang = state.language
+        when (cmd) {
+            com.example.voice.AppActionVoiceCommands.Command.CheckUpdate -> {
+                val checkingMsg = AppStrings.get(lang, R.string.update_voice_checking)
+                runtimeState.update { it.copy(statusBanner = checkingMsg, toastMessage = checkingMsg) }
+                if (!fromLiveVoice && state.autoSpeakReplies) speakAsActivePersona(checkingMsg, state)
+                viewModelScope.launch {
+                    runtimeState.update { it.copy(updateCheckResult = UpdateCheckResult.Checking) }
+                    val result = updateChecker.checkForUpdate(
+                        repoInput = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        githubToken = keyVault.getGithubToken()
+                    )
+                    runtimeState.update {
+                        it.copy(updateCheckResult = result, pendingUpdateDownloadUrl = null)
+                    }
+                    val reply = when (result) {
+                        is UpdateCheckResult.UpdateAvailable -> AppStrings.get(
+                            lang,
+                            R.string.update_voice_available_fmt,
+                            result.latestVersionName
+                        )
+                        is UpdateCheckResult.UpToDate -> AppStrings.get(
+                            lang,
+                            R.string.update_voice_up_to_date_fmt,
+                            result.currentVersionName
+                        )
+                        is UpdateCheckResult.Error -> result.message
+                        else -> checkingMsg
+                    }
+                    runtimeState.update { it.copy(statusBanner = reply, toastMessage = reply) }
+                    if (state.autoSpeakReplies) speakAsActivePersona(reply, state)
+                }
+                return true
+            }
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate -> {
+                val currentUpd = apkUpdater.state.value
+                if (currentUpd is ApkUpdateUiState.ReadyToInstall || currentUpd is ApkUpdateUiState.NeedsInstallPermission) {
+                    val readyMsg = AppStrings.get(lang, R.string.update_ready_banner)
+                    runtimeState.update { it.copy(statusBanner = readyMsg, toastMessage = readyMsg) }
+                    if (state.autoSpeakReplies) speakAsActivePersona(readyMsg, state)
+                    return true
+                }
+                val available = runtimeState.value.updateCheckResult as? UpdateCheckResult.UpdateAvailable
+                if (available != null) {
+                    val dlMsg = AppStrings.get(lang, R.string.update_voice_downloading)
+                    runtimeState.update { it.copy(statusBanner = dlMsg, toastMessage = dlMsg) }
+                    if (state.autoSpeakReplies) speakAsActivePersona(dlMsg, state)
+                    startInAppUpdate(available.downloadUrl)
+                    return true
+                }
+                // Check first strictly against user's GitHub repo config/version.json, then download & show Install button
+                val checkingMsg = AppStrings.get(lang, R.string.update_voice_checking)
+                runtimeState.update { it.copy(statusBanner = checkingMsg, toastMessage = checkingMsg) }
+                viewModelScope.launch {
+                    val result = updateChecker.checkForUpdate(
+                        repoInput = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        githubToken = keyVault.getGithubToken()
+                    )
+                    runtimeState.update { it.copy(updateCheckResult = result, pendingUpdateDownloadUrl = null) }
+                    if (result is UpdateCheckResult.UpdateAvailable) {
+                        val dlMsg = AppStrings.get(lang, R.string.update_voice_downloading)
+                        runtimeState.update { it.copy(statusBanner = dlMsg, toastMessage = dlMsg) }
+                        if (state.autoSpeakReplies) speakAsActivePersona(dlMsg, state)
+                        startInAppUpdate(result.downloadUrl)
+                    } else {
+                        val upToDateMsg = AppStrings.get(lang, R.string.update_voice_up_to_date_fmt, BuildConfig.VERSION_NAME)
+                        runtimeState.update { it.copy(statusBanner = upToDateMsg, toastMessage = upToDateMsg) }
+                        if (state.autoSpeakReplies) speakAsActivePersona(upToDateMsg, state)
+                    }
+                }
+                return true
+            }
+            is com.example.voice.AppActionVoiceCommands.Command.DownloadSkill -> {
+                val matched = com.example.voice.AppActionVoiceCommands.findCatalogSkillForVoice(
+                    query = cmd.query,
+                    catalog = skillManager.catalogEntries.value,
+                    unavailableIds = skillManager.unavailableCatalogIds.value
+                )
+                if (matched == null) {
+                    val notFoundMsg = AppStrings.get(lang, R.string.skills_voice_not_found)
+                    runtimeState.update { it.copy(statusBanner = notFoundMsg, toastMessage = notFoundMsg) }
+                    if (!fromLiveVoice && state.autoSpeakReplies) speakAsActivePersona(notFoundMsg, state)
+                } else {
+                    val dlMsg = AppStrings.get(lang, R.string.skills_voice_downloading_fmt, matched.localizedName(lang))
+                    runtimeState.update { it.copy(statusBanner = dlMsg, toastMessage = dlMsg) }
+                    if (!fromLiveVoice && state.autoSpeakReplies) speakAsActivePersona(dlMsg, state)
+                    viewModelScope.launch {
+                        skillManager.downloadCatalogSkill(matched)
+                    }
+                }
+                return true
+            }
+        }
     }
 
     // v2.54 FIX 4: Voice delete local track without confirmation popup (strict unique/active match, NO title spoken before delete)
@@ -7130,7 +7359,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         } else {
-            if (musicStateMachine.onAssistantSpeechFinished()) {
+            // v2.56 FIX 1: Never auto-resume music after assistant speech if user stopped/paused it!
+            if (musicStateMachine.isManuallyStopped() || userManuallyStoppedMusicAtMs > 0L) {
+                com.example.music.MusicVoiceCommands.logMusicAutostartBlocked(
+                    reason = "assistant_speech_end_after_manual_stop",
+                    component = "JarvisViewModel.handleAssistantSpeakingTransitionForMusic"
+                )
+            } else if (musicStateMachine.onAssistantSpeechFinished()) {
                 if (localPaused && !mediaState.currentTrackUri.isNullOrBlank()) localMusicRepo.resume()
                 if (cur.notificationAccessGranted) {
                     com.example.music.JarvisMediaNotificationListener.sendTransportAction(
@@ -7460,8 +7695,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     )
                 }
-                if (!tryHandleVoiceDeleteTrack(userText, fromLiveVoice = false)) {
-                    tryHandleVoiceSeek(userText, fromLiveVoice = false)
+                if (!tryHandleVoiceDeleteTrack(userText, fromLiveVoice = false) &&
+                    !tryHandleVoiceSeek(userText, fromLiveVoice = false) &&
+                    !tryHandleAppActionVoiceCommand(userText, fromLiveVoice = false)
+                ) {
+                    tryHandleRandomSongRequest(userText, fromLiveVoice = false)
                 }
             },
             onAssistantReply = { reply ->
