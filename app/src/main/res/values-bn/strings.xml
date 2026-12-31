@@ -1061,6 +1061,21 @@
     <string name="skills_status_active">চালু (প্রয়োজনে লোড হবে)</string>
     <string name="skills_status_downloaded">ডাউনলোড হয়েছে (বন্ধ)</string>
     <string name="skills_status_ready">প্রস্তুত (বন্ধ)</string>
+    <!-- v2.53 Playback Verification, Safe File Picker & Permissions -->
+    <string name="music_voice_started_fmt">গানটি চালু হয়েছে: %1$s।</string>
+    <string name="music_voice_cannot_play_file">ফাইলটি চালানো যাচ্ছে না।</string>
+    <string name="music_voice_permission_needed">গানের ফাইলের অনুমতি দিলে গান চালাতে পারব।</string>
+    <string name="file_pick_error_retry">ফাইলটি যোগ করা যায়নি, আবার চেষ্টা করুন।</string>
+    <string name="settings_cat_permissions">অনুমতি</string>
+    <string name="settings_cat_permissions_desc">মাইক্রোফোন, গানের ফাইল ও নোটিফিকেশন অনুমতির অবস্থা দেখুন</string>
+    <string name="permissions_page_title">অনুমতি</string>
+    <string name="permissions_page_desc">এক জায়গায় সব অনুমতির অবস্থা দেখুন এবং যেটি নেই তার পাশে "অনুমতি দিন" চাপুন।</string>
+    <string name="perm_row_mic">মাইক্রোফোন</string>
+    <string name="perm_row_music_files">গানের ফাইল (স্টোরেজ/মিডিয়া)</string>
+    <string name="perm_row_notifications">নোটিফিকেশন</string>
+    <string name="perm_status_granted">দেওয়া আছে</string>
+    <string name="perm_status_not_granted">দেওয়া নেই</string>
+    <string name="perm_grant_button">অনুমতি দিন</string>
 </resources>
 
 

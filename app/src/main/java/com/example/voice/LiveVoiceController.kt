@@ -124,6 +124,7 @@ class LiveVoiceController(
     private val turnHadInputTranscript = AtomicBoolean(false)
     private val turnHadAudioOutput = AtomicBoolean(false)
     private val turnCompleteForAudio = AtomicBoolean(false)
+    private val toolCallCountInTurn = java.util.concurrent.atomic.AtomicInteger(0)
     private val turnAudioBytesEnqueued = java.util.concurrent.atomic.AtomicLong(0L)
     private val turnAudioBytesWritten = java.util.concurrent.atomic.AtomicLong(0L)
     private val lastAudioProgressPostedAtMs = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1204,7 +1205,20 @@ class LiveVoiceController(
                         message = "filteredCount=${finalFiltered.filteredCount} turnComplete=true"
                     )
                 }
-                val reply = finalFiltered.cleanedText
+                val hadToolCall = toolCallCountInTurn.getAndSet(0) > 0
+                val rawVerifiedReply = finalFiltered.cleanedText
+                val reply = if (!hadToolCall &&
+                    rawVerifiedReply.isNotEmpty() &&
+                    com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool(rawVerifiedReply)
+                ) {
+                    com.example.music.MusicPlaybackGuard.logNoToolCall("LiveVoiceController.handleServerMessage")
+                    com.example.music.MusicPlaybackGuard.sanitizeUnverifiedPlayClaim(
+                        rawVerifiedReply,
+                        com.example.music.MusicPlaybackGuard.detectLanguageFromText(rawVerifiedReply)
+                    )
+                } else {
+                    rawVerifiedReply
+                }
                 if (reply.isNotEmpty()) {
                     postToMain { onAssistantTurnComplete(reply) }
                 } else if (hadAudio) {
@@ -1237,6 +1251,7 @@ class LiveVoiceController(
             val callId = call.optString("id").trim()
             val fnName = call.optString("name").trim()
             val fnArgs = call.optJSONObject("args") ?: JSONObject()
+            toolCallCountInTurn.incrementAndGet()
             val safeArgs = LocalMusicToolRegistry.formatToolCallArgsSummary(fnArgs)
             JarvisTerminalLog.recordOk(
                 category = TerminalCategory.LLM,

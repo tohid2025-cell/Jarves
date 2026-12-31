@@ -96,6 +96,7 @@ enum class SettingsCategory(
     MUSIC(R.string.settings_cat_music, R.string.settings_cat_music_desc, "settings_cat_music"),
     PHONE_CONTROL(R.string.settings_cat_phone_control, R.string.settings_cat_phone_control_desc, "settings_cat_phone_control"),
     CAPABILITIES(R.string.settings_cat_capabilities, R.string.settings_cat_capabilities_desc, "settings_cat_capabilities"),
+    PERMISSIONS(R.string.settings_cat_permissions, R.string.settings_cat_permissions_desc, "settings_cat_permissions"),
     DIAGNOSTICS(R.string.settings_cat_diagnostics, R.string.settings_cat_diagnostics_desc, "settings_cat_diagnostics"),
     UPDATES(R.string.settings_cat_updates, R.string.settings_cat_updates_desc, "settings_cat_updates"),
     BATTERY(R.string.settings_cat_battery, R.string.settings_cat_battery_desc, "settings_cat_battery"),
@@ -111,6 +112,7 @@ fun SettingsCategory.icon(): ImageVector = when (this) {
     SettingsCategory.MUSIC -> Icons.Default.PlayArrow
     SettingsCategory.PHONE_CONTROL -> Icons.Default.Call
     SettingsCategory.CAPABILITIES -> Icons.Default.CheckCircle
+    SettingsCategory.PERMISSIONS -> Icons.Default.CheckCircle
     SettingsCategory.DIAGNOSTICS -> Icons.Default.Warning
     SettingsCategory.UPDATES -> Icons.Default.Refresh
     SettingsCategory.BATTERY -> Icons.Default.Settings

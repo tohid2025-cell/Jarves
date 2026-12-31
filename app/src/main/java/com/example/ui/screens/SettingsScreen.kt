@@ -283,22 +283,53 @@ fun SettingsScreen(
     val mayaPortraitPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) onSaveMayaPortraitUri(uri)
+        try {
+            val ext = com.example.music.FilePickAndPermissionLogger.extractSafeExtension(context, uri)
+            com.example.music.FilePickAndPermissionLogger.logPickResult("Settings.mayaPortrait", if (uri != null) 1 else 0, ext)
+            if (uri != null) onSaveMayaPortraitUri(uri)
+        } catch (t: Throwable) {
+            com.example.music.FilePickAndPermissionLogger.logPickError("Settings.mayaPortrait", t)
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+        }
     }
     val exportMemoryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri != null) onExportMemoryUri(uri)
+        try {
+            val ext = com.example.music.FilePickAndPermissionLogger.extractSafeExtension(context, uri)
+            com.example.music.FilePickAndPermissionLogger.logPickResult("Settings.exportMemory", if (uri != null) 1 else 0, ext)
+            if (uri != null) onExportMemoryUri(uri)
+        } catch (t: Throwable) {
+            com.example.music.FilePickAndPermissionLogger.logPickError("Settings.exportMemory", t)
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+        }
     }
     val importMemoryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onImportMemoryUri(uri)
+        try {
+            val ext = com.example.music.FilePickAndPermissionLogger.extractSafeExtension(context, uri)
+            com.example.music.FilePickAndPermissionLogger.logPickResult("Settings.importMemory", if (uri != null) 1 else 0, ext)
+            if (uri != null) {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(context, uri)
+                onImportMemoryUri(uri)
+            }
+        } catch (t: Throwable) {
+            com.example.music.FilePickAndPermissionLogger.logPickError("Settings.importMemory", t)
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+        }
     }
     val musicFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri != null) onPickMusicFolderUri(uri)
+        try {
+            val ext = com.example.music.FilePickAndPermissionLogger.extractSafeExtension(context, uri, isTree = true)
+            com.example.music.FilePickAndPermissionLogger.logPickResult("Settings.musicFolder", if (uri != null) 1 else 0, ext)
+            if (uri != null) onPickMusicFolderUri(uri)
+        } catch (t: Throwable) {
+            com.example.music.FilePickAndPermissionLogger.logPickError("Settings.musicFolder", t)
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+        }
     }
     var selectedCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     val hubListState = rememberLazyListState()
@@ -352,8 +383,16 @@ fun SettingsScreen(
     ) { uri ->
         val packId = pendingImportPackId
         pendingImportPackId = null
-        if (uri != null && packId != null) {
-            onImportResourcePack(packId, uri)
+        try {
+            val ext = com.example.music.FilePickAndPermissionLogger.extractSafeExtension(context, uri)
+            com.example.music.FilePickAndPermissionLogger.logPickResult("Settings.resourcePack", if (uri != null) 1 else 0, ext)
+            if (uri != null && packId != null) {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(context, uri)
+                onImportResourcePack(packId, uri)
+            }
+        } catch (t: Throwable) {
+            com.example.music.FilePickAndPermissionLogger.logPickError("Settings.resourcePack", t)
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
         }
     }
 
@@ -747,6 +786,10 @@ fun SettingsScreen(
                     items(SettingsCategory.entries, key = { it.name }) { category ->
                         val badge = when (category) {
                             SettingsCategory.DIAGNOSTICS -> if (crashAnrEventCount > 0) "$crashAnrEventCount" else null
+                            SettingsCategory.PERMISSIONS -> {
+                                val missing = readAppPermissionStatus(context, uiState.musicFolderUri).missingCount
+                                if (missing > 0) "$missing" else null
+                            }
                             SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
                             SettingsCategory.SKILLS -> if (installedSkills.any { it.enabled }) "${installedSkills.count { it.enabled }}" else null
                             SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
@@ -807,7 +850,15 @@ fun SettingsScreen(
                     if (activeCategory == SettingsCategory.MUSIC) {
                         SettingsMusicPage(
                             uiState = uiState,
-                            onPickMusicFolder = { musicFolderPickerLauncher.launch(null) },
+                            onPickMusicFolder = {
+                                try {
+                                    com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.musicFolder", "folder")
+                                    musicFolderPickerLauncher.launch(null)
+                                } catch (t: Throwable) {
+                                    com.example.music.FilePickAndPermissionLogger.logPickError("Settings.musicFolder", t)
+                                    onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                                }
+                            },
                             onClearMusicFolder = onClearMusicFolder,
                             onPlayLocalTrack = onPlayLocalTrack,
                             onStopAllMusic = onStopAllMusic,
@@ -826,6 +877,15 @@ fun SettingsScreen(
                             capabilities = uiState.capabilities,
                             isBangla = uiState.language == AppLanguage.BENGALI,
                             onRefresh = onRefreshCapabilitiesAndMusic
+                        )
+                    }
+
+                    if (activeCategory == SettingsCategory.PERMISSIONS) {
+                        PermissionsSettingsSection(
+                            language = uiState.language,
+                            savedMusicFolderUri = uiState.musicFolderUri,
+                            onPickMusicFolderUri = onPickMusicFolderUri,
+                            onShowMessage = onShowMessage
                         )
                     }
 
@@ -2272,9 +2332,15 @@ fun SettingsScreen(
                         contentDescriptionText = AppStrings.get(uiState.language, com.example.R.string.str_maya_portrait_desc),
                         size = 86.dp,
                         onClick = {
-                            mayaPortraitPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            try {
+                                com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.mayaPortrait", "image")
+                                mayaPortraitPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            } catch (t: Throwable) {
+                                com.example.music.FilePickAndPermissionLogger.logPickError("Settings.mayaPortrait", t)
+                                onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                            }
                         }
                     )
                     Column(
@@ -2294,9 +2360,15 @@ fun SettingsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    mayaPortraitPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    try {
+                                        com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.mayaPortrait", "image")
+                                        mayaPortraitPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    } catch (t: Throwable) {
+                                        com.example.music.FilePickAndPermissionLogger.logPickError("Settings.mayaPortrait", t)
+                                        onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = CyanPulse,
@@ -3526,7 +3598,15 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { exportMemoryLauncher.launch("jarvis-memory.json") },
+                        onClick = {
+                            try {
+                                com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.exportMemory", "json")
+                                exportMemoryLauncher.launch("jarvis-memory.json")
+                            } catch (t: Throwable) {
+                                com.example.music.FilePickAndPermissionLogger.logPickError("Settings.exportMemory", t)
+                                onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                            }
+                        },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CyanPulse,
                             contentColor = BgObsidian
@@ -3539,7 +3619,15 @@ fun SettingsScreen(
                         Text(AppStrings.get(uiState.language, com.example.R.string.str_memory_export_button), maxLines = 1)
                     }
                     OutlinedButton(
-                        onClick = { importMemoryLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onClick = {
+                            try {
+                                com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.importMemory", "json")
+                                importMemoryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            } catch (t: Throwable) {
+                                com.example.music.FilePickAndPermissionLogger.logPickError("Settings.importMemory", t)
+                                onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                            }
+                        },
                         border = androidx.compose.foundation.BorderStroke(1.dp, CyanPulse),
                         modifier = Modifier
                             .weight(1f)
@@ -3877,8 +3965,15 @@ fun SettingsScreen(
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                pendingImportPackId = pack.id
-                                                resourceFilePickerLauncher.launch(arrayOf("*/*"))
+                                                try {
+                                                    pendingImportPackId = pack.id
+                                                    com.example.music.FilePickAndPermissionLogger.logPickStart("Settings.resourcePack", "file")
+                                                    resourceFilePickerLauncher.launch(arrayOf("*/*"))
+                                                } catch (t: Throwable) {
+                                                    pendingImportPackId = null
+                                                    com.example.music.FilePickAndPermissionLogger.logPickError("Settings.resourcePack", t)
+                                                    onShowMessage(AppStrings.get(uiState.language, com.example.R.string.file_pick_error_retry))
+                                                }
                                             },
                                             enabled = !pack.isDownloading,
                                             border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),

@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(63, BuildConfig.VERSION_CODE)
-        assertEquals("2.52", BuildConfig.VERSION_NAME)
+        assertEquals(64, BuildConfig.VERSION_CODE)
+        assertEquals("2.53", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(63, parsed!!.versionCode)
-        assertEquals("2.52", parsed.versionName)
+        assertEquals(64, parsed!!.versionCode)
+        assertEquals("2.53", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.52"))
-        assertTrue(parsed.changelogBn.contains("v2.52"))
+        assertTrue(parsed.changelogEn.contains("v2.53"))
+        assertTrue(parsed.changelogBn.contains("v2.53"))
     }
 
     @Test
@@ -1895,7 +1895,7 @@ class ExampleUnitTest {
     @Test
     fun v231SettingsHubCategoriesCoverAllSections() {
         val cats = com.example.ui.screens.SettingsCategory.entries
-        assertEquals(12, cats.size)
+        assertEquals(13, cats.size)
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.LANGUAGE))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.VOICE))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MAYA))
@@ -1904,6 +1904,7 @@ class ExampleUnitTest {
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.MUSIC))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.PHONE_CONTROL))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.CAPABILITIES))
+        assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.PERMISSIONS))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.DIAGNOSTICS))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.UPDATES))
         assertTrue(cats.contains(com.example.ui.screens.SettingsCategory.BATTERY))
@@ -3390,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.52 / 63)
-        assertEquals(63, BuildConfig.VERSION_CODE)
-        assertEquals("2.52", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.53 / 64)
+        assertEquals(64, BuildConfig.VERSION_CODE)
+        assertEquals("2.53", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -3599,6 +3600,83 @@ class ExampleUnitTest {
         val words1001 = "$words1000 extra"
         assertTrue(com.example.model.MayaBehaviorConfig.countWords(words1001) > com.example.model.MayaBehaviorConfig.MAX_WORDS)
         assertTrue(com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.BENGALI).contains("কোনো ঠাট্টা নয়"))
+    }
+
+    @Test
+    fun v253PlaybackGuardNoToolCallDedupAndAllLogStagesTest() {
+        // 1. Unverified "playing" claim without tool call is detected & sanitized (BN & EN)
+        assertTrue(com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool("গানটি চালাচ্ছি, এখন শুনুন।"))
+        assertTrue(com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool("Sure, I'm playing the song now!"))
+        assertFalse(com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool("গানটি পাওয়া যায়নি।"))
+        assertFalse(com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool("গানের ফাইলের অনুমতি দিলে গান চালাতে পারব।"))
+        assertFalse(com.example.music.MusicPlaybackGuard.isPlayClaimWithoutTool("Could not play this file."))
+        val sanitizedBn = com.example.music.MusicPlaybackGuard.sanitizeUnverifiedPlayClaim(
+            "গানটি চালাচ্ছি।",
+            com.example.model.AppLanguage.BENGALI
+        )
+        assertTrue(sanitizedBn.contains("এখনো চালু হয়নি"))
+
+        // 2. Empty & placeholder ("local track") titles are rejected and never match
+        val tracks = listOf(
+            com.example.music.LocalAudioTrack(
+                uriString = "content://test/1",
+                displayName = "Je Deshe.mp3.vm",
+                title = "Je Deshe.mp3.vm",
+                sizeBytes = 1000L,
+                durationMs = 120_000L
+            ),
+            com.example.music.LocalAudioTrack(
+                uriString = "content://test/2",
+                displayName = "জে দেশে.mp3",
+                title = "জে দেশে.mp3",
+                sizeBytes = 1000L,
+                durationMs = 120_000L
+            )
+        )
+        assertNull(com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("", tracks))
+        assertNull(com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("local track", tracks))
+        assertNull(com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("একটা গান", tracks))
+        // Matches stripping .mp3 and .mp3.vm in EN and BN
+        assertEquals("content://test/1", com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("je deshe", tracks)?.uriString)
+        assertEquals("content://test/2", com.example.music.LocalMusicToolRegistry.findBestMatchingTrack("জে দেশে গানটা চালাও", tracks)?.uriString)
+
+        // 3. Deduper prevents playing the exact same track twice within window
+        var fakeNow = 1_000L
+        val deduper = com.example.music.MusicPlayDeduper(windowMs = 3_000L, clockMs = { fakeNow })
+        assertTrue(deduper.shouldAllowPlay("Je Deshe"))
+        fakeNow = 1_500L
+        assertFalse(deduper.shouldAllowPlay("Je Deshe.mp3"))
+        fakeNow = 5_000L
+        assertTrue(deduper.shouldAllowPlay("Je Deshe"))
+
+        // 4. All 11 required log stages exist in TerminalLogFormatter (500-event cap)
+        val requiredStages = listOf(
+            com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+            com.example.music.LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+            com.example.music.LocalMusicToolRegistry.STAGE_MUSIC_INTENT,
+            com.example.music.MediaPlaybackBus.STAGE_PLAY_START,
+            com.example.music.MusicPlaybackGuard.STAGE_PLAY_FAILED,
+            com.example.music.MusicPlaybackGuard.STAGE_NO_TOOL_CALL,
+            com.example.music.FilePickAndPermissionLogger.STAGE_FILE_PICK_START,
+            com.example.music.FilePickAndPermissionLogger.STAGE_FILE_PICK_RESULT,
+            com.example.music.FilePickAndPermissionLogger.STAGE_FILE_PICK_ERROR,
+            com.example.music.FilePickAndPermissionLogger.STAGE_PERMISSION_MISSING,
+            com.example.skills.SkillStages.STAGE_SKILL_HTTP
+        )
+        assertEquals(500, com.example.diagnostics.TerminalLogFormatter.MAX_EVENTS)
+        val events = (1..520).map { i ->
+            val stage = if (i > 520 - requiredStages.size) requiredStages[i - (520 - requiredStages.size) - 1] else "OTHER"
+            com.example.diagnostics.TerminalEvent(
+                id = i.toLong(),
+                timestampMillis = 1_700_000_000_000L + i,
+                category = com.example.diagnostics.TerminalCategory.MUSIC,
+                stage = stage,
+                status = com.example.diagnostics.TerminalStatus.OK,
+                message = "e_$i"
+            )
+        }
+        val keptStages = com.example.diagnostics.TerminalLogFormatter.capEvents(events).map { it.stage }.toSet()
+        requiredStages.forEach { assertTrue("Missing stage: $it", it in keptStages) }
     }
 }
 

@@ -1061,6 +1061,21 @@
     <string name="skills_status_active">Active (loads on demand)</string>
     <string name="skills_status_downloaded">Downloaded (OFF)</string>
     <string name="skills_status_ready">Ready (OFF)</string>
+    <!-- v2.53 Playback Verification, Safe File Picker & Permissions -->
+    <string name="music_voice_started_fmt">The song has started: %1$s.</string>
+    <string name="music_voice_cannot_play_file">This audio file cannot be played.</string>
+    <string name="music_voice_permission_needed">Please grant music files permission so I can play songs.</string>
+    <string name="file_pick_error_retry">Could not add the file, please try again.</string>
+    <string name="settings_cat_permissions">Permissions</string>
+    <string name="settings_cat_permissions_desc">View and grant Microphone, Music Files, and Notification permissions</string>
+    <string name="permissions_page_title">Permissions</string>
+    <string name="permissions_page_desc">Check permission status in one place and tap Grant beside any missing permission.</string>
+    <string name="perm_row_mic">Microphone</string>
+    <string name="perm_row_music_files">Music Files (Storage / Media)</string>
+    <string name="perm_row_notifications">Notifications</string>
+    <string name="perm_status_granted">Granted</string>
+    <string name="perm_status_not_granted">Not granted</string>
+    <string name="perm_grant_button">Grant</string>
 </resources>
 
 

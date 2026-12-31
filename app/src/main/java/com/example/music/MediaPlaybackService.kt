@@ -377,6 +377,7 @@ object MediaPlaybackBus {
     const val STAGE_FGS_START = "FGS_START"
     const val STAGE_PREPARE = "PREPARE"
     const val STAGE_PLAY_START = "PLAY_START"
+    const val STAGE_PLAY_FAILED = "PLAY_FAILED"
     const val STAGE_AUTO_NEXT = "AUTO_NEXT"
     const val STAGE_QUEUE_FINISHED = "QUEUE_FINISHED"
     const val STAGE_AUDIO_FOCUS_GAIN = "AUDIO_FOCUS_GAIN"
@@ -1237,9 +1238,9 @@ class MediaPlaybackService : Service() {
         }
         JarvisTerminalLog.recordFailure(
             category = TerminalCategory.MUSIC,
-            stage = stage,
+            stage = MediaPlaybackBus.STAGE_PLAY_FAILED,
             component = "MediaPlaybackService",
-            message = "Playback failed ($trackTitle): ${throwable.javaClass.simpleName} ${throwable.message.orEmpty()}".trim(),
+            message = "PLAY_FAILED title=$trackTitle reason=$reason (${throwable.javaClass.simpleName} ${throwable.message.orEmpty().trim()})",
             throwable = throwable,
             reason = reason,
             httpStatusOrCloseCode = errorCode

@@ -92,6 +92,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -1377,6 +1378,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     @Volatile
     private var lastLiveMusicToolHandledAtMs: Long = 0L
+    private val musicPlayDeduper = com.example.music.MusicPlayDeduper()
 
     @Volatile
     private var offlineVoiceController: com.example.jarvis.offline.OfflineVoiceController? = null
@@ -1810,7 +1812,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     )
 
-    private fun handleLiveMusicToolCall(
+    private suspend fun handleLiveMusicToolCall(
         name: String,
         args: org.json.JSONObject,
         sendResponse: (result: String, spokenConfirmation: String?) -> Unit
@@ -1825,34 +1827,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val (result, spoken) = when (name) {
             com.example.music.LocalMusicToolRegistry.TOOL_PLAY_LOCAL_TRACK -> {
                 val requestedTitle = args.optString("title").trim()
+                val savedFolderUri = latestPrefsSnapshot.musicFolderUri
+                val hasMusicPerm = savedFolderUri.isNotBlank() && runCatching {
+                    localMusicRepo.hasPersistedReadPermission(Uri.parse(savedFolderUri))
+                }.getOrDefault(false)
                 val rejection = com.example.music.LocalMusicToolRegistry.classifyTitleRejection(requestedTitle)
-                if (rejection != null) {
-                    com.example.music.LocalMusicToolRegistry.logMusicIntent(
-                        command = name,
-                        matchedTrack = null,
-                        source = "tool",
-                        query = requestedTitle,
-                        component = "JarvisViewModel.handleLiveMusicToolCall"
-                    )
-                    val say = AppStrings.get(lang, R.string.music_voice_which_song)
-                    "which song" to say
-                } else {
-                    val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
-                    if (matched != null) {
-                        if (tracks.isNotEmpty() && com.example.music.MediaPlaybackBus.state.value.playlist.isEmpty()) {
-                            com.example.music.MediaPlaybackBus.setPlaylist(tracks)
-                        }
-                        playLocalMusicTrack(matched, logTap = false)
-                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
-                            command = name,
-                            matchedTrack = matched.title,
-                            source = "tool",
-                            query = requestedTitle,
-                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                when {
+                    !hasMusicPerm && tracks.isEmpty() -> {
+                        com.example.music.FilePickAndPermissionLogger.logPermissionMissing(
+                            permissionName = "media",
+                            source = "JarvisViewModel.handleLiveMusicToolCall"
                         )
-                        val say = AppStrings.get(lang, R.string.music_voice_playing_fmt, matched.title)
-                        "playing: ${matched.title}" to say
-                    } else {
                         com.example.music.LocalMusicToolRegistry.logMusicIntent(
                             command = name,
                             matchedTrack = null,
@@ -1860,14 +1845,107 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             query = requestedTitle,
                             component = "JarvisViewModel.handleLiveMusicToolCall"
                         )
-                        com.example.diagnostics.JarvisTerminalLog.recordFailure(
-                            category = com.example.diagnostics.TerminalCategory.LLM,
-                            stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
-                            component = "JarvisViewModel.handleLiveMusicToolCall",
-                            message = "play_local_track not found: requested='$requestedTitle' localTrackCount=${tracks.size}"
+                        com.example.music.MusicPlaybackGuard.logPlayFailed(
+                            trackTitle = requestedTitle,
+                            reason = "missing music files permission",
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
                         )
-                        val say = AppStrings.get(lang, R.string.music_voice_song_not_found)
-                        "not found" to say
+                        val say = AppStrings.get(lang, R.string.music_voice_permission_needed)
+                        "permission missing" to say
+                    }
+                    rejection != null -> {
+                        com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                            command = name,
+                            matchedTrack = null,
+                            source = "tool",
+                            query = requestedTitle,
+                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                        )
+                        val say = AppStrings.get(lang, R.string.music_voice_which_song)
+                        "which song" to say
+                    }
+                    else -> {
+                        val matched = com.example.music.LocalMusicToolRegistry.findBestMatchingTrack(requestedTitle, tracks)
+                        if (matched == null) {
+                            com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                                command = name,
+                                matchedTrack = null,
+                                source = "tool",
+                                query = requestedTitle,
+                                component = "JarvisViewModel.handleLiveMusicToolCall"
+                            )
+                            com.example.music.MusicPlaybackGuard.logPlayFailed(
+                                trackTitle = requestedTitle,
+                                reason = "not found",
+                                component = "JarvisViewModel.handleLiveMusicToolCall"
+                            )
+                            val say = AppStrings.get(lang, R.string.music_voice_song_not_found)
+                            "not found" to say
+                        } else {
+                            val currentMedia = com.example.music.MediaPlaybackBus.state.value
+                            val alreadyPlayingThis = currentMedia.isPlaying &&
+                                !currentMedia.isPreparing &&
+                                currentMedia.currentTrackUri == matched.uriString
+                            if (alreadyPlayingThis || !musicPlayDeduper.shouldAllowPlay(matched.title)) {
+                                com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                                    command = name,
+                                    matchedTrack = matched.title,
+                                    source = "tool",
+                                    query = requestedTitle,
+                                    component = "JarvisViewModel.handleLiveMusicToolCall"
+                                )
+                                val say = AppStrings.get(lang, R.string.music_voice_started_fmt, matched.title)
+                                "already playing: ${matched.title}" to say
+                            } else {
+                                if (tracks.isNotEmpty() && currentMedia.playlist.isEmpty()) {
+                                    com.example.music.MediaPlaybackBus.setPlaylist(tracks)
+                                }
+                                com.example.music.LocalMusicToolRegistry.logMusicIntent(
+                                    command = name,
+                                    matchedTrack = matched.title,
+                                    source = "tool",
+                                    query = requestedTitle,
+                                    component = "JarvisViewModel.handleLiveMusicToolCall"
+                                )
+                                com.example.music.MediaPlaybackBus.clearError()
+                                playLocalMusicTrack(matched, logTap = false)
+                                val playbackOutcome = withTimeoutOrNull(4_500L) {
+                                    com.example.music.MediaPlaybackBus.state.first { st ->
+                                        (st.isPlaying && !st.isPreparing && st.currentTrackUri == matched.uriString) ||
+                                            !st.lastError.isNullOrBlank()
+                                    }
+                                }
+                                when {
+                                    playbackOutcome != null &&
+                                        playbackOutcome.isPlaying &&
+                                        playbackOutcome.currentTrackUri == matched.uriString -> {
+                                        val say = AppStrings.get(lang, R.string.music_voice_started_fmt, matched.title)
+                                        "playing: ${matched.title}" to say
+                                    }
+                                    playbackOutcome != null && !playbackOutcome.lastError.isNullOrBlank() -> {
+                                        val errReason = playbackOutcome.lastError.orEmpty()
+                                        com.example.music.MusicPlaybackGuard.logPlayFailed(
+                                            trackTitle = matched.title,
+                                            reason = errReason,
+                                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                                        )
+                                        musicPlayDeduper.reset()
+                                        val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
+                                        "error: $errReason" to say
+                                    }
+                                    else -> {
+                                        com.example.music.MusicPlaybackGuard.logPlayFailed(
+                                            trackTitle = matched.title,
+                                            reason = "playback start timeout",
+                                            component = "JarvisViewModel.handleLiveMusicToolCall"
+                                        )
+                                        musicPlayDeduper.reset()
+                                        val say = AppStrings.get(lang, R.string.music_voice_cannot_play_file)
+                                        "error: playback start timeout" to say
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3946,18 +4024,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun importOfflinePackUri(uri: Uri, fallbackName: String) {
         viewModelScope.launch {
             val lang = uiState.value.language
-            offlinePackManager.importFromUri(uri, fallbackName).fold(
-                onSuccess = { pack ->
-                    runtimeState.update {
-                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_import_success, pack.fileName, pack.items.size))
+            try {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(getApplication(), uri)
+                offlinePackManager.importFromUri(uri, fallbackName).fold(
+                    onSuccess = { pack ->
+                        runtimeState.update {
+                            it.copy(statusBanner = AppStrings.get(lang, R.string.str_pack_import_success, pack.fileName, pack.items.size))
+                        }
+                    },
+                    onFailure = { err ->
+                        com.example.music.FilePickAndPermissionLogger.logPickError("importOfflinePackUri", err)
+                        val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                        runtimeState.update {
+                            it.copy(errorMessage = retryMsg, toastMessage = retryMsg)
+                        }
                     }
-                },
-                onFailure = { err ->
-                    runtimeState.update {
-                        it.copy(errorMessage = JarvisRecallAndHints.formatCantDoReply(lang, err.message ?: "Invalid pack"))
-                    }
-                }
-            )
+                )
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("importOfflinePackUri", t)
+                val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
+            }
         }
     }
 
@@ -4895,8 +4982,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val app = getApplication<Application>()
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(app, uri)
                 val target = File(app.filesDir, "maya_portrait.jpg")
-                val input = app.contentResolver.openInputStream(uri) ?: return@launch
+                val input = app.contentResolver.openInputStream(uri) ?: run {
+                    val retryMsg = AppStrings.get(uiState.value.language, R.string.file_pick_error_retry)
+                    runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
+                    return@launch
+                }
                 input.use { src ->
                     FileOutputStream(target).use { dst ->
                         src.copyTo(dst)
@@ -4906,10 +4998,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 runtimeState.update {
                     it.copy(statusBanner = AppStrings.get(uiState.value.language, R.string.str_maya_portrait_updated_toast))
                 }
-            } catch (e: Exception) {
-                runtimeState.update {
-                    it.copy(errorMessage = e.message ?: "Portrait update failed")
-                }
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("saveMayaPortraitFromUri", t)
+                val retryMsg = AppStrings.get(uiState.value.language, R.string.file_pick_error_retry)
+                runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
             }
         }
     }
@@ -5089,25 +5181,34 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exportMemoryToUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = MemoryJsonSnapshot(
-                notes = repository.getAllNotesSnapshot(),
-                personalItems = repository.getAllPersonalMemorySnapshot(),
-                recurringRequests = runtimeState.value.recurringRequests
-            )
-            memoryFileStore.saveAtomic(snapshot)
             val lang = uiState.value.language
-            memoryFileStore.exportToUri(uri, snapshot).fold(
-                onSuccess = { count ->
-                    runtimeState.update {
-                        it.copy(statusBanner = AppStrings.get(lang, R.string.str_memory_export_success, count))
+            try {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(getApplication(), uri, includeWrite = true)
+                val snapshot = MemoryJsonSnapshot(
+                    notes = repository.getAllNotesSnapshot(),
+                    personalItems = repository.getAllPersonalMemorySnapshot(),
+                    recurringRequests = runtimeState.value.recurringRequests
+                )
+                memoryFileStore.saveAtomic(snapshot)
+                memoryFileStore.exportToUri(uri, snapshot).fold(
+                    onSuccess = { count ->
+                        runtimeState.update {
+                            it.copy(statusBanner = AppStrings.get(lang, R.string.str_memory_export_success, count))
+                        }
+                    },
+                    onFailure = { err ->
+                        com.example.music.FilePickAndPermissionLogger.logPickError("exportMemoryToUri", err)
+                        val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                        runtimeState.update {
+                            it.copy(errorMessage = retryMsg, toastMessage = retryMsg)
+                        }
                     }
-                },
-                onFailure = { err ->
-                    runtimeState.update {
-                        it.copy(errorMessage = AppStrings.get(lang, R.string.str_memory_export_failed, err.message ?: "error"))
-                    }
-                }
-            )
+                )
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("exportMemoryToUri", t)
+                val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
+            }
         }
     }
 
@@ -6220,31 +6321,39 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importResourcePack(packId: String, uri: Uri) {
         viewModelScope.launch {
-            val strings = AppStrings.forLanguage(uiState.value.language)
-            resourceManager.importPackFromUri(packId, uri).fold(
-                onSuccess = {
-                    val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
-                        strings.modelSavedToast
-                    } else {
-                        "Resource imported inside app"
+            val lang = uiState.value.language
+            val strings = AppStrings.forLanguage(lang)
+            try {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(getApplication(), uri)
+                resourceManager.importPackFromUri(packId, uri).fold(
+                    onSuccess = {
+                        val msg = if (packId == AppResourceManager.SPEAKER_MODEL_PACK_ID) {
+                            strings.modelSavedToast
+                        } else {
+                            "Resource imported inside app"
+                        }
+                        runtimeState.update {
+                            it.copy(
+                                missingResourcePrompt = if (it.missingResourcePrompt?.id == packId) null else it.missingResourcePrompt,
+                                statusBanner = msg,
+                                toastMessage = msg,
+                                errorMessage = null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        com.example.music.FilePickAndPermissionLogger.logPickError("importResourcePack", err)
+                        val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                        runtimeState.update {
+                            it.copy(errorMessage = retryMsg, toastMessage = retryMsg)
+                        }
                     }
-                    runtimeState.update {
-                        it.copy(
-                            missingResourcePrompt = if (it.missingResourcePrompt?.id == packId) null else it.missingResourcePrompt,
-                            statusBanner = msg,
-                            toastMessage = msg,
-                            errorMessage = null
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    runtimeState.update {
-                        it.copy(
-                            errorMessage = err.message ?: "Failed to import resource file."
-                        )
-                    }
-                }
-            )
+                )
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("importResourcePack", t)
+                val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
+            }
         }
     }
 
@@ -6383,28 +6492,35 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- v2.31 Music Subsystem ----
     fun setMusicFolderUri(uri: android.net.Uri) {
-        val permResult = localMusicRepo.takePersistableFolderPermission(uri)
-        val uriStr = uri.toString()
+        val lang = uiState.value.language
         viewModelScope.launch {
-            prefsRepo.setMusicFolderUri(uriStr)
-            val scan = withContext(Dispatchers.IO) { localMusicRepo.scanFolderWithResult(uriStr) }
-            val errorMsg = scan.errorMessage ?: permResult.exceptionOrNull()?.let {
-                "${it.javaClass.simpleName}: ${it.message ?: "Permission not persisted"}"
+            try {
+                val permResult = localMusicRepo.takePersistableFolderPermission(uri)
+                val uriStr = uri.toString()
+                prefsRepo.setMusicFolderUri(uriStr)
+                val scan = withContext(Dispatchers.IO) { localMusicRepo.scanFolderWithResult(uriStr) }
+                val errorMsg = scan.errorMessage ?: permResult.exceptionOrNull()?.let {
+                    "${it.javaClass.simpleName}: ${it.message ?: "Permission not persisted"}"
+                }
+                val msg = if (errorMsg != null) {
+                    AppStrings.get(lang, R.string.music_local_error_prefix, errorMsg)
+                } else {
+                    AppStrings.get(lang, R.string.music_folder_loaded_fmt, scan.tracks.size)
+                }
+                runtimeState.update {
+                    it.copy(
+                        localMusicTracks = scan.tracks,
+                        localMusicError = errorMsg,
+                        toastMessage = msg,
+                        statusBanner = msg
+                    )
+                }
+                refreshCapabilities()
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("setMusicFolderUri", t)
+                val retryMsg = AppStrings.get(lang, R.string.file_pick_error_retry)
+                runtimeState.update { it.copy(localMusicError = retryMsg, toastMessage = retryMsg, statusBanner = retryMsg) }
             }
-            val msg = if (errorMsg != null) {
-                AppStrings.get(uiState.value.language, R.string.music_local_error_prefix, errorMsg)
-            } else {
-                AppStrings.get(uiState.value.language, R.string.music_folder_loaded_fmt, scan.tracks.size)
-            }
-            runtimeState.update {
-                it.copy(
-                    localMusicTracks = scan.tracks,
-                    localMusicError = errorMsg,
-                    toastMessage = msg,
-                    statusBanner = msg
-                )
-            }
-            refreshCapabilities()
         }
     }
 
@@ -7512,16 +7628,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         expectedSha256: String
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val store = com.example.jarvis.offline.OfflineModelFileStore(getApplication())
-            val res = store.importFromUri(type, uri, expectedSha256)
-            if (res.isSuccess) {
-                val sha = runCatching {
-                    com.example.jarvis.offline.OfflineModelConfig.computeSha256(res.getOrThrow())
-                }.getOrNull()
-                com.example.jarvis.offline.OfflineModelDownloadBus.markInstalled(getApplication(), type, sha)
-            } else {
-                val err = res.exceptionOrNull()?.message.orEmpty()
-                com.example.jarvis.offline.OfflineModelDownloadBus.markFailed(type, err)
+            try {
+                com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(getApplication(), uri)
+                val store = com.example.jarvis.offline.OfflineModelFileStore(getApplication())
+                val res = store.importFromUri(type, uri, expectedSha256)
+                if (res.isSuccess) {
+                    val sha = runCatching {
+                        com.example.jarvis.offline.OfflineModelConfig.computeSha256(res.getOrThrow())
+                    }.getOrNull()
+                    com.example.jarvis.offline.OfflineModelDownloadBus.markInstalled(getApplication(), type, sha)
+                } else {
+                    val err = res.exceptionOrNull()
+                    if (err != null) {
+                        com.example.music.FilePickAndPermissionLogger.logPickError("importOfflineModel", err)
+                    }
+                    com.example.jarvis.offline.OfflineModelDownloadBus.markFailed(
+                        type,
+                        AppStrings.get(uiState.value.language, R.string.file_pick_error_retry)
+                    )
+                }
+            } catch (t: Throwable) {
+                com.example.music.FilePickAndPermissionLogger.logPickError("importOfflineModel", t)
+                val retryMsg = AppStrings.get(uiState.value.language, R.string.file_pick_error_retry)
+                com.example.jarvis.offline.OfflineModelDownloadBus.markFailed(type, retryMsg)
+                runtimeState.update { it.copy(errorMessage = retryMsg, toastMessage = retryMsg) }
             }
         }
     }

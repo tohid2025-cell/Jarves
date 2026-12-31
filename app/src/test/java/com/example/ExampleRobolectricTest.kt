@@ -1943,6 +1943,57 @@ class ExampleRobolectricTest {
         assertEquals("Active skill: Theme", enRes.getString(R.string.skills_active_banner_fmt, "Theme"))
         assertEquals("প্রস্তুত (বন্ধ)", bnRes.getString(R.string.skills_status_ready))
     }
+
+    @Test
+    fun v253MusicGuardFilePickErrorPermissionsAndStringsTest() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+
+        // 1. Logging helpers record NO_TOOL_CALL (WARN), PLAY_FAILED, FILE_PICK_START/RESULT/ERROR, PERMISSION_MISSING
+        com.example.music.MusicPlaybackGuard.logNoToolCall("Test")
+        com.example.music.MusicPlaybackGuard.logPlayFailed("Je Deshe", "not found", "Test")
+        com.example.music.FilePickAndPermissionLogger.logPickStart("TestPicker", "file")
+        com.example.music.FilePickAndPermissionLogger.logPickResult("TestPicker", 1, "mp3")
+        com.example.music.FilePickAndPermissionLogger.logPickError("TestPicker", SecurityException("denied"))
+        com.example.music.FilePickAndPermissionLogger.logPermissionMissing("media", "Test")
+
+        val logged = com.example.diagnostics.JarvisTerminalLog.events.value
+        assertTrue(logged.any { it.stage == "NO_TOOL_CALL" && it.status == com.example.diagnostics.TerminalStatus.WARN })
+        assertTrue(logged.any { it.stage == "PLAY_FAILED" && it.message.contains("not found") })
+        assertTrue(logged.any { it.stage == "FILE_PICK_START" })
+        assertTrue(logged.any { it.stage == "FILE_PICK_RESULT" && it.message.contains("count=1") && it.message.contains("ext=mp3") })
+        assertTrue(logged.any { it.stage == "FILE_PICK_ERROR" && it.message.contains("SecurityException") })
+        assertTrue(logged.any { it.stage == "PERMISSION_MISSING" && it.message.contains("media") })
+
+        // 2. safePersistUriPermission never throws/crashes even on bad URI
+        val res = com.example.music.FilePickAndPermissionLogger.safePersistUriPermission(
+            ctx,
+            android.net.Uri.parse("content://nonexistent/bad/uri")
+        )
+        assertNotNull(res)
+
+        // 3. Permission status reader runs safely without crashing
+        val permStatus = com.example.ui.screens.readAppPermissionStatus(ctx, "")
+        assertFalse(permStatus.musicFilesGranted)
+
+        // 4. Zero 404 placeholder URLs in SkillManager asset catalog
+        val mgr = com.example.skills.SkillManager(ctx)
+        assertTrue(mgr.catalogEntries.value.none { it.downloadUrl.contains("mdtohidulislam/jarvis-skills") })
+
+        // 5. Exact v2.53 EN & BN strings
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("অনুমতি", bnRes.getString(R.string.permissions_page_title))
+        assertEquals("Permissions", enRes.getString(R.string.permissions_page_title))
+        assertEquals("দেওয়া আছে", bnRes.getString(R.string.perm_status_granted))
+        assertEquals("দেওয়া নেই", bnRes.getString(R.string.perm_status_not_granted))
+        assertEquals("অনুমতি দিন", bnRes.getString(R.string.perm_grant_button))
+        assertEquals("ফাইলটি যোগ করা যায়নি, আবার চেষ্টা করুন।", bnRes.getString(R.string.file_pick_error_retry))
+        assertEquals("গানের ফাইলের অনুমতি দিলে গান চালাতে পারব।", bnRes.getString(R.string.music_voice_permission_needed))
+    }
 }
 
 
