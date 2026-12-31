@@ -1087,6 +1087,14 @@
     <string name="music_seek_back_10s">১০ সেকেন্ড পিছে</string>
     <string name="music_seek_forward_10s">১০ সেকেন্ড আগে</string>
     <string name="music_deferred_notice">কথা শেষ করেই গানটি চালু করছি।</string>
+
+    <!-- v2.55 Turn Completion Guard, Music Reliability & Skill Proof -->
+    <string name="live_continue_prompt">কথাটা শেষ করো।</string>
+    <string name="live_response_incomplete_notice">উত্তরটি অসম্পূর্ণ মনে হচ্ছে — শেষ করতে বলছি…</string>
+    <string name="music_perm_saf_required">অ্যাপের ভেতরে গান চালাতে Settings → অনুমতি থেকে গানের ফোল্ডার (স্টোরেজ/SAF) অনুমতি দিন।</string>
+    <string name="music_audio_focus_busy">এই মুহূর্তে অডিও ফোকাস পাওয়া যায়নি। একটু পরে অ্যাপের ভেতরে আবার চেষ্টা করুন।</string>
+    <string name="music_xiaomi_bg_warning">Xiaomi/MIUI ফোনে ব্যাকগ্রাউন্ডে গান বন্ধ হতে পারে। ব্যাটারি সেটিংসে Autostart ও No restrictions চালু করুন।</string>
+    <string name="music_in_app_only_hint">সব গান এই অ্যাপের ভেতরেই চলবে, বাইরের প্লেয়ার দরকার নেই।</string>
 </resources>
 
 

@@ -1087,6 +1087,14 @@
     <string name="music_seek_back_10s">Back 10 seconds</string>
     <string name="music_seek_forward_10s">Forward 10 seconds</string>
     <string name="music_deferred_notice">Starting the song right after I finish speaking.</string>
+
+    <!-- v2.55 Turn Completion Guard, Music Reliability & Skill Proof -->
+    <string name="live_continue_prompt">Please finish your response.</string>
+    <string name="live_response_incomplete_notice">Response paused — asking to finish…</string>
+    <string name="music_perm_saf_required">Please grant Music Folder (Storage/SAF) permission in Settings → Permissions so I can play songs inside the app.</string>
+    <string name="music_audio_focus_busy">Could not get audio focus right now. Please try again inside the app.</string>
+    <string name="music_xiaomi_bg_warning">Xiaomi/MIUI may stop music in the background. Allow Autostart and No restrictions in Battery settings.</string>
+    <string name="music_in_app_only_hint">All songs play inside Jarvis — no external player needed.</string>
 </resources>
 
 

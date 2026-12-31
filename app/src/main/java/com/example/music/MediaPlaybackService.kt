@@ -21,10 +21,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.diagnostics.BatteryOptimizationHelper
 import com.example.diagnostics.JarvisTerminalLog
 import com.example.diagnostics.TerminalCategory
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -417,6 +419,7 @@ object MediaPlaybackBus {
 
     const val STAGE_PLAY_TAP = "PLAY_TAP"
     const val STAGE_SERVICE_START = "SERVICE_START"
+    const val STAGE_SERVICE_STOPPED = "SERVICE_STOPPED"
     const val STAGE_FGS_START = "FGS_START"
     const val STAGE_PREPARE = "PREPARE"
     const val STAGE_PLAY_START = "PLAY_START"
@@ -661,6 +664,18 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        val prevState = MediaPlaybackBus.state.value
+        val unexpectedStop = !stoppedByUser && (prevState.isPlaying || prevState.isPreparing)
+        val miuiRisk = BatteryOptimizationHelper.isMiuiManufacturer()
+        if (unexpectedStop) {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.SERVICE,
+                stage = MediaPlaybackBus.STAGE_SERVICE_STOPPED,
+                component = "MediaPlaybackService",
+                message = "SERVICE_STOPPED unexpected while playing=${prevState.isPlaying} miuiRisk=$miuiRisk title=${prevState.currentTrackTitle.orEmpty()}",
+                reason = if (miuiRisk) "miui_background_stop" else "service_destroyed_while_active"
+            )
+        }
         releasePlayer()
         abandonAudioFocus()
         releaseMediaSession(reason = "service_destroyed")
@@ -670,7 +685,7 @@ class MediaPlaybackService : Service() {
         JarvisTerminalLog.recordOk(
             category = TerminalCategory.SERVICE,
             component = "MediaPlaybackService",
-            message = "MediaPlaybackService destroyed"
+            message = "MediaPlaybackService destroyed unexpected=$unexpectedStop miuiRisk=$miuiRisk"
         )
         super.onDestroy()
     }
@@ -870,12 +885,39 @@ class MediaPlaybackService : Service() {
             )
             false
         }
+        val hasDirectUriGrant = runCatching {
+            checkUriPermission(
+                parsedUri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
         val persistedCount = runCatching { contentResolver.persistedUriPermissions.size }.getOrDefault(-1)
+        if (!hasPersistedGrant && !hasDirectUriGrant) {
+            FilePickAndPermissionLogger.logPermissionMissing(
+                permissionName = "saf_music_uri",
+                source = "MediaPlaybackService.handlePlayTrack"
+            )
+            MusicPlaybackGuard.logPlayFailed(
+                trackTitle = track.title,
+                reason = "missing_saf_permission",
+                component = "MediaPlaybackService.handlePlayTrack"
+            )
+            reportError(
+                track.title,
+                SecurityException("Missing SAF read permission"),
+                getString(R.string.music_perm_saf_required),
+                stage = MediaPlaybackBus.STAGE_PLAY_FAILED,
+                errorCode = -1001
+            )
+            return
+        }
         JarvisTerminalLog.recordOk(
             category = TerminalCategory.MUSIC,
             stage = MediaPlaybackBus.STAGE_PREPARE,
             component = "MediaPlaybackService",
-            message = "PREPARE opening SAF fd persistedGrant=$hasPersistedGrant persistedCount=$persistedCount title=${track.title}"
+            message = "PREPARE opening SAF fd persistedGrant=$hasPersistedGrant directGrant=$hasDirectUriGrant persistedCount=$persistedCount title=${track.title}"
         )
 
         val pfd = try {
@@ -953,13 +995,13 @@ class MediaPlaybackService : Service() {
         }
         activePfd = pfd
 
-        if (!requestAudioFocus()) {
+        if (!requestAudioFocusWithRetry()) {
             releaseActivePfd()
             reportError(
                 track.title,
                 IllegalStateException("Audio focus denied"),
-                "Another app is holding audio focus",
-                stage = MediaPlaybackBus.STAGE_PREPARE
+                getString(R.string.music_audio_focus_busy),
+                stage = MediaPlaybackBus.STAGE_PLAY_FAILED
             )
             return
         }
@@ -1017,11 +1059,12 @@ class MediaPlaybackService : Service() {
                         ensureMediaSessionActive()
                         updateMediaSessionState(title = track.title, isPlaying = true, isPaused = false, keepActive = true)
                         promoteForegroundOrLog(title = track.title, isPlaying = true)
+                        val miuiRisk = BatteryOptimizationHelper.isMiuiManufacturer()
                         JarvisTerminalLog.recordOk(
                             category = TerminalCategory.MUSIC,
                             stage = MediaPlaybackBus.STAGE_PLAY_START,
                             component = "MediaPlaybackService",
-                            message = "PLAY_START audible playback started title=${track.title}"
+                            message = "PLAY_START audible playback started title=${track.title} miuiBgRisk=$miuiRisk"
                         )
                     } catch (e: Exception) {
                         reportError(track.title, e, "PLAY: Failed to start MediaPlayer", stage = MediaPlaybackBus.STAGE_PLAY_START)
@@ -1144,13 +1187,13 @@ class MediaPlaybackService : Service() {
             }
             return
         }
-        if (!requestAudioFocus()) {
+        if (!requestAudioFocusWithRetry()) {
             JarvisTerminalLog.recordFailure(
                 category = TerminalCategory.MUSIC,
-                stage = MediaPlaybackBus.STAGE_PLAY_START,
+                stage = MediaPlaybackBus.STAGE_PLAY_FAILED,
                 component = "MediaPlaybackService",
-                message = "Cannot resume: audio focus denied",
-                reason = "Another app is holding audio focus"
+                message = "PLAY_FAILED Cannot resume: audio focus denied",
+                reason = getString(R.string.music_audio_focus_busy)
             )
             return
         }
@@ -1369,6 +1412,16 @@ class MediaPlaybackService : Service() {
         )
         updateMediaSessionState(title = trackTitle, isPlaying = false, isPaused = false, keepActive = false)
         refreshNotification(title = trackTitle, isPlaying = false)
+    }
+
+    /**
+     * v2.55 FIX 2: Requests USAGE_MEDIA audio focus, retrying once after a brief yield
+     * so local music can still start cleanly even if the Live mic session held focus.
+     */
+    private fun requestAudioFocusWithRetry(): Boolean {
+        if (requestAudioFocus()) return true
+        runCatching { Thread.sleep(120L) }
+        return requestAudioFocus()
     }
 
     private fun requestAudioFocus(): Boolean {

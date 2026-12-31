@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(65, BuildConfig.VERSION_CODE)
-        assertEquals("2.54", BuildConfig.VERSION_NAME)
+        assertEquals(66, BuildConfig.VERSION_CODE)
+        assertEquals("2.55", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(65, parsed!!.versionCode)
-        assertEquals("2.54", parsed.versionName)
+        assertEquals(66, parsed!!.versionCode)
+        assertEquals("2.55", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.54"))
-        assertTrue(parsed.changelogBn.contains("v2.54"))
+        assertTrue(parsed.changelogEn.contains("v2.55"))
+        assertTrue(parsed.changelogBn.contains("v2.55"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.54 / 65)
-        assertEquals(65, BuildConfig.VERSION_CODE)
-        assertEquals("2.54", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.55 / 66)
+        assertEquals(66, BuildConfig.VERSION_CODE)
+        assertEquals("2.55", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -3831,6 +3831,100 @@ class ExampleUnitTest {
         }
         val cappedStages = com.example.diagnostics.TerminalLogFormatter.capEvents(events520).map { it.stage }.toSet()
         v254Stages.forEach { assertTrue("Missing v2.54 stage: $it", it in cappedStages) }
+    }
+
+    @Test
+    fun v255IncompleteTurnMusicReliabilityAndSkillProofTest() {
+        // 1. Response is NEVER treated as complete without turnComplete (even after audio/text pause)
+        assertTrue(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "আমি উত্তর বলছি।",
+                hadTurnComplete = false,
+                hadAudio = true,
+                interrupted = false
+            )
+        )
+        assertTrue(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "",
+                hadTurnComplete = false,
+                hadAudio = true,
+                interrupted = false
+            )
+        )
+        assertFalse(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "আমি উত্তর বলছি।",
+                hadTurnComplete = true,
+                hadAudio = true,
+                interrupted = false
+            )
+        )
+        assertFalse(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "মাঝখানে থেমে",
+                hadTurnComplete = false,
+                hadAudio = true,
+                interrupted = true
+            )
+        )
+
+        // 2. Abrupt mid-sentence endings trigger continuation prompt "কথাটা শেষ করো।"
+        assertTrue(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "এটি একটি বড় উত্তর যেখানে আমি বলছিলাম,",
+                hadTurnComplete = true,
+                hadAudio = true
+            )
+        )
+        assertTrue(
+            com.example.voice.LiveTurnCompletionGuard.looksIncomplete(
+                text = "This is a detailed explanation about Android audio focus and",
+                hadTurnComplete = true,
+                hadAudio = false
+            )
+        )
+        assertEquals("কথাটা শেষ করো।", com.example.voice.LiveTurnCompletionGuard.CONTINUE_PROMPT_BN)
+
+        // 3. All 7 new v2.55 stages + music reliability stages appear intact in Copy Full Log
+        val v255Stages = listOf(
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_INCOMPLETE,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_CONTINUE,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_TURN_COMPLETE,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_AUDIO_END,
+            com.example.voice.LiveTurnCompletionGuard.STAGE_TEXT_END,
+            com.example.music.MediaPlaybackBus.STAGE_SERVICE_STOPPED,
+            com.example.skills.SkillStages.STAGE_SKILL_NOT_APPLIED,
+            com.example.music.LocalMusicToolRegistry.STAGE_TOOL_CALL,
+            com.example.music.LocalMusicToolRegistry.STAGE_MUSIC_INTENT,
+            com.example.music.MediaPlaybackBus.STAGE_PLAY_START,
+            com.example.music.MediaPlaybackBus.STAGE_PLAY_FAILED,
+            com.example.music.LocalMusicToolRegistry.STAGE_TOOL_RESPONSE,
+            com.example.music.FilePickAndPermissionLogger.STAGE_PERMISSION_MISSING
+        )
+        val formattedLines = v255Stages.mapIndexed { idx, st ->
+            com.example.diagnostics.TerminalLogFormatter.formatLine(
+                com.example.diagnostics.TerminalEvent(
+                    id = idx.toLong() + 1L,
+                    timestampMillis = 1_700_000_000_000L + idx,
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = st,
+                    status = if (st == com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_INCOMPLETE ||
+                        st == com.example.skills.SkillStages.STAGE_SKILL_NOT_APPLIED
+                    ) {
+                        com.example.diagnostics.TerminalStatus.WARN
+                    } else {
+                        com.example.diagnostics.TerminalStatus.OK
+                    },
+                    message = "stage_check=$st"
+                )
+            )
+        }
+        v255Stages.forEachIndexed { idx, st ->
+            assertTrue("Missing stage in Full Log: $st", formattedLines[idx].contains("stage=$st"))
+        }
+        assertTrue(formattedLines[0].contains("[WARN]"))
+        assertTrue(formattedLines[6].contains("[WARN]"))
     }
 }
 

@@ -125,6 +125,13 @@ class LiveVoiceController(
     private val turnHadInputTranscript = AtomicBoolean(false)
     private val turnHadAudioOutput = AtomicBoolean(false)
     private val turnCompleteForAudio = AtomicBoolean(false)
+    private val turnStartedAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+    private val turnTextCharsAccum = java.util.concurrent.atomic.AtomicInteger(0)
+    private val turnAudioEndLogged = AtomicBoolean(false)
+    private val turnTextEndLogged = AtomicBoolean(false)
+    private val turnInterrupted = AtomicBoolean(false)
+    private val turnContinuationAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+    private val stallWatchdogSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val toolCallCountInTurn = java.util.concurrent.atomic.AtomicInteger(0)
     private val turnAudioBytesEnqueued = java.util.concurrent.atomic.AtomicLong(0L)
     private val turnAudioBytesWritten = java.util.concurrent.atomic.AtomicLong(0L)
@@ -350,6 +357,13 @@ class LiveVoiceController(
         turnHadInputTranscript.set(false)
         turnHadAudioOutput.set(false)
         turnCompleteForAudio.set(false)
+        turnStartedAtMs.set(0L)
+        turnTextCharsAccum.set(0)
+        turnAudioEndLogged.set(false)
+        turnTextEndLogged.set(false)
+        turnInterrupted.set(false)
+        turnContinuationAttempts.set(0)
+        stallWatchdogSeq.incrementAndGet()
         turnAudioBytesEnqueued.set(0L)
         turnAudioBytesWritten.set(0L)
         lastAudioProgressPostedAtMs.set(0L)
@@ -1077,6 +1091,13 @@ class LiveVoiceController(
             val serverContent = json.optJSONObject("serverContent") ?: return
 
             if (serverContent.optBoolean("interrupted", false)) {
+                turnInterrupted.set(true)
+                stallWatchdogSeq.incrementAndGet()
+                turnContinuationAttempts.set(0)
+                turnStartedAtMs.set(0L)
+                turnTextCharsAccum.set(0)
+                turnAudioEndLogged.set(false)
+                turnTextEndLogged.set(false)
                 flushAudioPlayback()
                 synchronized(transcriptLock) {
                     pendingOutputTranscript.clear()
@@ -1108,6 +1129,8 @@ class LiveVoiceController(
             filteredThoughtPartsCount += outputTranscriptFiltered.filteredCount
             val outputTranscript = outputTranscriptFiltered.cleanedText
             if (outputTranscript.isNotBlank()) {
+                beginModelTurnIfNeeded()
+                turnTextCharsAccum.addAndGet(outputTranscript.length)
                 logFirstTokenIfNeeded("outputTranscription")
                 val partialOut = synchronized(transcriptLock) {
                     pendingOutputTranscript.append(outputTranscriptRaw)
@@ -1117,6 +1140,7 @@ class LiveVoiceController(
                 if (partialClean.cleanedText.isNotEmpty()) {
                     postToMain { onAssistantTranscriptPartial(partialClean.cleanedText) }
                 }
+                scheduleStallCheckIfAwaitingTurnComplete(sessionId)
             }
 
             val modelTurn = serverContent.optJSONObject("modelTurn")
@@ -1125,14 +1149,18 @@ class LiveVoiceController(
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
                     if (part.optBoolean("thought", false)) {
+                        // v2.55 FIX 1: Thinking/internal parts do NOT end the turn — keep awaiting turnComplete.
+                        beginModelTurnIfNeeded()
                         filteredThoughtPartsCount++
                         continue
                     }
                     val partTextRaw = part.optString("text")
                     if (partTextRaw.isNotBlank()) {
+                        beginModelTurnIfNeeded()
                         val partFiltered = LiveThoughtFilter.filterResponseText(partTextRaw)
                         filteredThoughtPartsCount += partFiltered.filteredCount
                         if (partFiltered.cleanedText.isNotBlank()) {
+                            turnTextCharsAccum.addAndGet(partFiltered.cleanedText.length)
                             logFirstTokenIfNeeded("modelTurnText")
                             if (outputTranscriptRaw.isBlank()) {
                                 val partialOut = synchronized(transcriptLock) {
@@ -1144,13 +1172,16 @@ class LiveVoiceController(
                                     postToMain { onAssistantTranscriptPartial(partialClean.cleanedText) }
                                 }
                             }
+                            scheduleStallCheckIfAwaitingTurnComplete(sessionId)
                         }
                     }
                     val inlineData = part.optJSONObject("inlineData")
                     val mimeType = inlineData?.optString("mimeType").orEmpty()
                     val base64Audio = inlineData?.optString("data").orEmpty()
                     if (mimeType.startsWith("audio/pcm") && base64Audio.isNotEmpty()) {
+                        beginModelTurnIfNeeded()
                         turnHadAudioOutput.set(true)
+                        turnAudioEndLogged.set(false)
                         val decoded = Base64.decode(base64Audio, Base64.DEFAULT)
                         val nowAudio = System.currentTimeMillis()
                         val setupToAudioMs = if (setupCompletedAtMs > 0L) (nowAudio - setupCompletedAtMs).coerceAtLeast(0L) else -1L
@@ -1187,8 +1218,13 @@ class LiveVoiceController(
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                stallWatchdogSeq.incrementAndGet()
                 val hadAudio = turnHadAudioOutput.getAndSet(false)
                 val hadInput = turnHadInputTranscript.getAndSet(false)
+                val wasInterrupted = turnInterrupted.getAndSet(false)
+                val startedAt = turnStartedAtMs.getAndSet(0L)
+                val turnDurationMs = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else -1L
+                val writtenBytes = turnAudioBytesWritten.get()
                 turnCompleteForAudio.set(true)
                 turnFirstTokenLogged.set(false)
                 turnFirstAudioLogged.set(false)
@@ -1222,6 +1258,34 @@ class LiveVoiceController(
                 } else {
                     rawVerifiedReply
                 }
+
+                // v2.55 FIX 1: Log distinct TEXT_END, AUDIO_END, and TURN_COMPLETE signals
+                val charsCount = maxOf(reply.length, turnTextCharsAccum.getAndSet(0))
+                if (charsCount > 0 && !turnTextEndLogged.getAndSet(true)) {
+                    LiveTurnCompletionGuard.logTextEnd(
+                        turnComplete = true,
+                        textChars = charsCount,
+                        durationMs = turnDurationMs
+                    )
+                }
+                if (hadAudio && !turnAudioEndLogged.getAndSet(true)) {
+                    LiveTurnCompletionGuard.logAudioEnd(
+                        turnComplete = true,
+                        bytesWritten = writtenBytes,
+                        durationMs = turnDurationMs,
+                        component = "LiveVoiceController.handleServerMessage"
+                    )
+                }
+                LiveTurnCompletionGuard.logTurnComplete(
+                    hadAudio = hadAudio,
+                    textChars = charsCount,
+                    hadToolCall = hadToolCall,
+                    durationMs = turnDurationMs,
+                    filteredThoughts = finalFiltered.filteredCount + filteredThoughtPartsCount
+                )
+                turnAudioEndLogged.set(false)
+                turnTextEndLogged.set(false)
+
                 if (reply.isNotEmpty()) {
                     postToMain { onAssistantTurnComplete(reply) }
                 } else if (hadAudio) {
@@ -1241,10 +1305,103 @@ class LiveVoiceController(
                         message = "missing=input hadAudio=true hadOutput=true"
                     )
                 }
-                postToMain { onTurnCompleteSignal?.invoke() }
+
+                // v2.55 FIX 1: Detect abruptly truncated responses and ask the model to finish
+                val looksCutOff = !hadToolCall && LiveTurnCompletionGuard.looksIncomplete(
+                    text = reply,
+                    hadTurnComplete = true,
+                    hadAudio = hadAudio,
+                    interrupted = wasInterrupted
+                )
+                if (looksCutOff && turnContinuationAttempts.get() < LiveTurnCompletionGuard.MAX_CONTINUATION_ATTEMPTS) {
+                    val attempt = turnContinuationAttempts.incrementAndGet()
+                    LiveTurnCompletionGuard.logResponseIncomplete(
+                        lengthChars = reply.length,
+                        durationMs = turnDurationMs,
+                        reason = "abrupt_end",
+                        component = "LiveVoiceController.handleServerMessage"
+                    )
+                    val sent = sendContinuationPrompt(LiveTurnCompletionGuard.CONTINUE_PROMPT_BN)
+                    LiveTurnCompletionGuard.logResponseContinue(
+                        attempt = attempt,
+                        sent = sent,
+                        reason = "abrupt_end",
+                        component = "LiveVoiceController.handleServerMessage"
+                    )
+                } else {
+                    turnContinuationAttempts.set(0)
+                    postToMain { onTurnCompleteSignal?.invoke() }
+                }
             }
         } catch (e: Exception) {
             postToMain { onDiagnosticEvent("Live frame note: ${e.message}") }
+        }
+    }
+
+    private fun beginModelTurnIfNeeded() {
+        if (turnStartedAtMs.compareAndSet(0L, System.currentTimeMillis())) {
+            turnCompleteForAudio.set(false)
+            turnInterrupted.set(false)
+            turnAudioEndLogged.set(false)
+            turnTextEndLogged.set(false)
+        }
+    }
+
+    private fun scheduleStallCheckIfAwaitingTurnComplete(sessionId: Int) {
+        val seq = stallWatchdogSeq.incrementAndGet()
+        thread(start = true, isDaemon = true, name = "LiveTurnStallCheck-$seq") {
+            try {
+                Thread.sleep(LiveTurnCompletionGuard.STALL_WAIT_BEFORE_CONTINUE_MS)
+                if (stallWatchdogSeq.get() != seq) return@thread
+                if (sessionSeq.get() != sessionId || !isRunning || !setupCompleted) return@thread
+                if (turnCompleteForAudio.get() || turnInterrupted.get()) return@thread
+                if (isModelSpeaking.get()) return@thread
+                if (toolCallCountInTurn.get() > 0) return@thread
+                val startedAt = turnStartedAtMs.get()
+                if (startedAt <= 0L) return@thread
+                val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                val charsSoFar = synchronized(transcriptLock) { pendingOutputTranscript.length }
+                    .coerceAtLeast(turnTextCharsAccum.get())
+                if (charsSoFar > 0 && !turnTextEndLogged.getAndSet(true)) {
+                    LiveTurnCompletionGuard.logTextEnd(
+                        turnComplete = false,
+                        textChars = charsSoFar,
+                        durationMs = elapsedMs,
+                        component = "LiveVoiceController.stallWatchdog"
+                    )
+                }
+                if (turnContinuationAttempts.get() < LiveTurnCompletionGuard.MAX_CONTINUATION_ATTEMPTS) {
+                    val attempt = turnContinuationAttempts.incrementAndGet()
+                    LiveTurnCompletionGuard.logResponseIncomplete(
+                        lengthChars = charsSoFar,
+                        durationMs = elapsedMs,
+                        reason = "missing_turn_complete",
+                        component = "LiveVoiceController.stallWatchdog"
+                    )
+                    val sent = sendContinuationPrompt(LiveTurnCompletionGuard.CONTINUE_PROMPT_BN)
+                    LiveTurnCompletionGuard.logResponseContinue(
+                        attempt = attempt,
+                        sent = sent,
+                        reason = "missing_turn_complete",
+                        component = "LiveVoiceController.stallWatchdog"
+                    )
+                }
+            } catch (_: InterruptedException) {
+            }
+        }
+    }
+
+    /**
+     * v2.55 FIX 1: Sends "কথাটা শেষ করো।" (clientContent) when the model paused without finishing.
+     */
+    fun sendContinuationPrompt(promptText: String = LiveTurnCompletionGuard.CONTINUE_PROMPT_BN): Boolean {
+        if (!isRunning || !setupCompleted) return false
+        val socket = synchronized(socketLock) { webSocket } ?: return false
+        val payload = LiveTurnCompletionGuard.buildClientContentContinuePayload(promptText)
+        return try {
+            socket.send(payload.toString())
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -2135,9 +2292,24 @@ class LiveVoiceController(
                             System.currentTimeMillis() - lastAudioEnqueuedAtMs > 550L
                         ) {
                             prebuffering = true
+                            val isTurnDone = turnCompleteForAudio.get()
+                            val startedAt = turnStartedAtMs.get()
+                            val elapsedMs = if (startedAt > 0L) (System.currentTimeMillis() - startedAt).coerceAtLeast(0L) else -1L
+                            if (!turnAudioEndLogged.getAndSet(true)) {
+                                LiveTurnCompletionGuard.logAudioEnd(
+                                    turnComplete = isTurnDone,
+                                    bytesWritten = turnAudioBytesWritten.get(),
+                                    durationMs = elapsedMs,
+                                    component = "LiveVoiceController.playbackLoop"
+                                )
+                            }
+                            if (!isTurnDone && !turnInterrupted.get()) {
+                                // v2.55 FIX 1: Audio paused without turnComplete — keep waiting & check for stall.
+                                scheduleStallCheckIfAwaitingTurnComplete(sessionId)
+                            }
                             postToMain {
                                 if (isRunning && sessionSeq.get() == sessionId) {
-                                    onAssistantAudioProgress(1f)
+                                    onAssistantAudioProgress(if (isTurnDone) 1f else 0.95f)
                                 }
                             }
                             updateModelSpeaking(false)

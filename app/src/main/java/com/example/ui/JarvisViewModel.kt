@@ -1622,6 +1622,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
+                // v2.55 FIX 3: Proof log on every Live response (SKILL_APPLIED or WARN SKILL_NOT_APPLIED; no skill text)
+                skillManager.verifySkillApplicationOnResponse(
+                    persona = state.activePersona,
+                    component = "JarvisViewModel.LiveTurn"
+                )
                 if (hasByeTag) {
                     delay(1200L)
                     handleSleepPhraseTriggered(speakGoodbye = false)
@@ -1866,7 +1871,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             reason = "missing music files permission",
                             component = "JarvisViewModel.handleLiveMusicToolCall"
                         )
-                        val say = AppStrings.get(lang, R.string.music_voice_permission_needed)
+                        val say = AppStrings.get(lang, R.string.music_perm_saf_required)
                         "permission missing" to say
                     }
                     rejection != null -> {
@@ -2672,7 +2677,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val voiceLockHint = "\nIf user asks 'শুধু আমার কথায় উত্তর দাও' or 'Only respond to my voice', respond with '[ENABLE_ONLY_MY_VOICE]'. " +
                     "If user asks 'সবার কথায় উত্তর দাও' or 'Respond to everyone', respond with '[DISABLE_ONLY_MY_VOICE]'."
-                val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint
+                val inAppMusicRule = "\nPlay all songs inside this app using play_local_track; never suggest external music players."
+                val sysPrompt = appendInstalledResourceContext(baseSysPrompt) + wakeHint + voiceLockHint + inAppMusicRule
                 val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
                     persona = state.activePersona,
                     jarvisVoice = state.selectedVoice,
@@ -2936,7 +2942,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             recurringRequests = state.recurringRequests,
             sharedMemoryEnabled = state.sharedMemoryEnabled,
             capabilitiesBlock = currentCapabilitiesPromptBlock()
-        )
+        ) + "\nPlay all songs inside this app using play_local_track; never suggest external music players."
         val resolvedVoice = com.example.model.PersonaVoiceResolver.resolveVoice(
             persona = state.activePersona,
             jarvisVoice = state.selectedVoice,
@@ -3565,6 +3571,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             providerId = provider.id,
                             modelName = model,
                             languageCode = state.language.code
+                        )
+                        // v2.55 FIX 3: Proof log on every REST/text response (SKILL_APPLIED or WARN SKILL_NOT_APPLIED)
+                        skillManager.verifySkillApplicationOnResponse(
+                            persona = state.activePersona,
+                            component = "JarvisViewModel.sendMessage"
                         )
                         val shouldSpeakFull = state.autoSpeakReplies && !spokeStreamingSentence.get() && reply.isNotBlank()
                         if (shouldSpeakFull) {

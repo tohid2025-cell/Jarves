@@ -2066,6 +2066,82 @@ class ExampleRobolectricTest {
         assertEquals("১০ সেকেন্ড পিছে", bnRes.getString(R.string.music_seek_back_10s))
         assertEquals("১০ সেকেন্ড আগে", bnRes.getString(R.string.music_seek_forward_10s))
     }
+
+    @Test
+    fun v255RobolectricTurnSignalsPermissionsSkillProofAndStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+
+        // 1. RESPONSE_INCOMPLETE logs length & duration ONLY (never response text)
+        val payload = com.example.voice.LiveTurnCompletionGuard.buildClientContentContinuePayload()
+        val turns = payload.getJSONObject("clientContent").getJSONArray("turns")
+        assertEquals(
+            "কথাটা শেষ করো।",
+            turns.getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text")
+        )
+        assertTrue(payload.getJSONObject("clientContent").getBoolean("turnComplete"))
+        com.example.voice.LiveTurnCompletionGuard.logResponseIncomplete(
+            lengthChars = 84,
+            durationMs = 3100L,
+            reason = "missing_turn_complete"
+        )
+        com.example.voice.LiveTurnCompletionGuard.logResponseContinue(
+            attempt = 1,
+            sent = true,
+            reason = "missing_turn_complete"
+        )
+        com.example.voice.LiveTurnCompletionGuard.logAudioEnd(true, 16000L, 3100L)
+        com.example.voice.LiveTurnCompletionGuard.logTextEnd(true, 84, 3100L)
+        com.example.voice.LiveTurnCompletionGuard.logTurnComplete(true, 84, false, 3100L, 1)
+
+        // 2. Missing permission logs PERMISSION_MISSING
+        com.example.music.FilePickAndPermissionLogger.logPermissionMissing("saf_music_uri", "test")
+
+        // 3. Enabled skill not applied logs WARN SKILL_NOT_APPLIED without leaking skill text
+        val mgr = com.example.skills.SkillManager(ctx)
+        val secretBody = "PRIVATE_SKILL_INSTRUCTION_XYZ_255"
+        mgr.saveSkillFileLocally(
+            skillId = "v255_proof_skill",
+            displayName = "Proof Skill",
+            markdownContent = secretBody,
+            keywords = listOf("proof"),
+            enabled = true
+        )
+        val appliedBefore = mgr.verifySkillApplicationOnResponse(com.example.model.AssistantPersona.MAYA, "Test")
+        assertFalse(appliedBefore)
+        val block = mgr.resolveActiveSkillsPromptBlock("hello", com.example.model.AppLanguage.BENGALI, com.example.model.AssistantPersona.MAYA)
+        assertTrue(block.contains(secretBody))
+        val appliedAfter = mgr.verifySkillApplicationOnResponse(com.example.model.AssistantPersona.MAYA, "Test")
+        assertTrue(appliedAfter)
+        mgr.deleteSkill("v255_proof_skill")
+
+        // 4. Verify MIUI / Xiaomi risk detector
+        assertTrue(com.example.diagnostics.BatteryOptimizationHelper.isMiuiManufacturer("Xiaomi", "Redmi"))
+        assertFalse(com.example.diagnostics.BatteryOptimizationHelper.isMiuiManufacturer("Google", "Pixel"))
+
+        val events = com.example.diagnostics.JarvisTerminalLog.events.value
+        assertTrue(events.any { it.stage == com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_INCOMPLETE && it.status == com.example.diagnostics.TerminalStatus.WARN && it.message.contains("len=84") })
+        assertTrue(events.any { it.stage == com.example.voice.LiveTurnCompletionGuard.STAGE_RESPONSE_CONTINUE && it.message.contains("attempt=1/2") })
+        assertTrue(events.any { it.stage == com.example.voice.LiveTurnCompletionGuard.STAGE_AUDIO_END })
+        assertTrue(events.any { it.stage == com.example.voice.LiveTurnCompletionGuard.STAGE_TEXT_END })
+        assertTrue(events.any { it.stage == com.example.voice.LiveTurnCompletionGuard.STAGE_TURN_COMPLETE })
+        assertTrue(events.any { it.stage == com.example.music.FilePickAndPermissionLogger.STAGE_PERMISSION_MISSING })
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_NOT_APPLIED && it.status == com.example.diagnostics.TerminalStatus.WARN && !it.message.contains(secretBody) })
+        assertTrue(events.any { it.stage == com.example.skills.SkillStages.STAGE_SKILL_APPLIED && !it.message.contains(secretBody) })
+
+        // 5. Bilingual v2.55 strings check
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+        assertEquals("কথাটা শেষ করো।", bnRes.getString(R.string.live_continue_prompt))
+        assertEquals("Please finish your response.", enRes.getString(R.string.live_continue_prompt))
+        assertTrue(bnRes.getString(R.string.music_perm_saf_required).contains("অনুমতি"))
+        assertTrue(enRes.getString(R.string.music_perm_saf_required).contains("Permissions"))
+        assertTrue(bnRes.getString(R.string.music_in_app_only_hint).contains("অ্যাপের ভেতরেই"))
+        assertTrue(enRes.getString(R.string.music_xiaomi_bg_warning).contains("Xiaomi"))
+    }
 }
 
 

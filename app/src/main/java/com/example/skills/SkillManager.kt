@@ -453,6 +453,10 @@ class SkillManager(
         current[idx] = current[idx].copy(enabled = enabled)
         _installedSkills.value = current
         saveRecords(current)
+        if (!enabled) {
+            lastAppliedSkillNames = lastAppliedSkillNames.filterNot { it == current[idx].name }
+            if (lastAppliedSkillNames.isEmpty()) lastAppliedSkillChars = 0
+        }
         recordSkillEvent(
             stage = SkillStages.STAGE_SKILL_SELECT,
             status = TerminalStatus.OK,
@@ -465,6 +469,8 @@ class SkillManager(
         val existing = _installedSkills.value.firstOrNull { it.id == safeId }
         if (existing != null) {
             SkillFileSecurity.resolveSafeSkillFile(skillsDir, existing.fileName)?.delete()
+            lastAppliedSkillNames = lastAppliedSkillNames.filterNot { it == existing.name }
+            if (lastAppliedSkillNames.isEmpty()) lastAppliedSkillChars = 0
         }
         val updated = _installedSkills.value.filterNot { it.id == safeId }
         _installedSkills.value = updated
@@ -475,6 +481,12 @@ class SkillManager(
             message = "SKILL_SELECT id=$safeId deleted=true"
         )
     }
+
+    @Volatile
+    private var lastAppliedSkillNames: List<String> = emptyList()
+
+    @Volatile
+    private var lastAppliedSkillChars: Int = 0
 
     /**
      * Reads relevant enabled & verified skill `.md` files ONLY when needed for [userMessage].
@@ -492,7 +504,11 @@ class SkillManager(
             catalog = _catalogEntries.value,
             userMessage = userMessage
         )
-        if (relevant.isEmpty()) return ""
+        if (relevant.isEmpty()) {
+            lastAppliedSkillNames = emptyList()
+            lastAppliedSkillChars = 0
+            return ""
+        }
 
         val snippets = relevant.mapNotNull { record ->
             val snippet = SkillPromptInjector.readAndFilterSkillSafely(skillsDir, record) ?: return@mapNotNull null
@@ -514,14 +530,53 @@ class SkillManager(
                 snippet
             }
         }
-        if (snippets.isEmpty()) return ""
+        if (snippets.isEmpty()) {
+            lastAppliedSkillNames = emptyList()
+            lastAppliedSkillChars = 0
+            return ""
+        }
         val totalChars = snippets.sumOf { it.safeContent.length }
+        lastAppliedSkillNames = snippets.map { it.record.name }
+        lastAppliedSkillChars = totalChars
         recordSkillEvent(
             stage = SkillStages.STAGE_SKILL_APPLIED,
             status = TerminalStatus.OK,
-            message = "SKILL_APPLIED persona=${persona.id} count=${snippets.size} chars=$totalChars"
+            message = "SKILL_APPLIED persona=${persona.id} count=${snippets.size} chars=$totalChars names=${snippets.joinToString(",") { it.record.name }}"
         )
         return SkillPromptInjector.formatActiveSkillsBlock(snippets, language)
+    }
+
+    /**
+     * v2.55 FIX 3: Confirms proof that enabled skills reached the model turn on every response.
+     * Logs ONLY counts and names (never skill text).
+     * Returns true if no skills are enabled or enabled skills were applied; false (and logs WARN
+     * `SKILL_NOT_APPLIED`) if enabled skills existed but were NOT applied.
+     */
+    fun verifySkillApplicationOnResponse(
+        persona: AssistantPersona,
+        component: String = "SkillManager"
+    ): Boolean {
+        val enabled = _installedSkills.value.filter { it.enabled && it.verified }
+        if (enabled.isEmpty()) return true
+        val appliedNames = lastAppliedSkillNames
+        return if (appliedNames.isNotEmpty()) {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.LLM,
+                stage = SkillStages.STAGE_SKILL_APPLIED,
+                component = component,
+                message = "SKILL_APPLIED persona=${persona.id} count=${appliedNames.size} chars=$lastAppliedSkillChars names=${appliedNames.joinToString(",")}"
+            )
+            true
+        } else {
+            JarvisTerminalLog.recordWarn(
+                category = TerminalCategory.LLM,
+                stage = SkillStages.STAGE_SKILL_NOT_APPLIED,
+                component = component,
+                message = "SKILL_NOT_APPLIED persona=${persona.id} enabledCount=${enabled.size} names=${enabled.joinToString(",") { it.name }}",
+                reason = "enabled_skill_not_applied"
+            )
+            false
+        }
     }
 
     /**
