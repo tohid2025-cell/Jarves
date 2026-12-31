@@ -1,9 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -22,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -30,15 +30,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.model.MayaBubbleDefaults
 import com.example.model.VoiceSessionState
+import com.example.ui.theme.JarvisMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Floating chat-head Maya avatar bubble (v2.37):
- * - Single-finger drag freely to any edge; springs back to its home position on release.
- * - Two-finger pinch to resize smoothly between [MayaBubbleDefaults.MIN_SIZE_DP] and [MAX_SIZE_DP].
- * - Tap to start/stop the active voice session.
+ * Floating chat-head Maya avatar bubble (v2.57):
+ * - Single-finger drag freely to any edge; springs back smoothly on release (interruptible mid-flight).
+ * - Two-finger pinch or settings preset resize animates with spring physics.
+ * - Tap gives a light iOS spring bounce and opens/stops the active voice session.
  */
 @Composable
 fun MayaAvatarBubble(
@@ -66,14 +67,28 @@ fun MayaAvatarBubble(
     val currentMaxY by rememberUpdatedState(maxDragYFractionPx)
 
     val offsetAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    var liveSizeDp by remember { mutableFloatStateOf(MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)) }
+    var targetSizeDp by remember { mutableFloatStateOf(MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)) }
     var isDragging by remember { mutableStateOf(false) }
+    var isPinching by remember { mutableStateOf(false) }
+    var isPressed by remember { mutableStateOf(false) }
 
     LaunchedEffect(bubbleSizeDp) {
-        liveSizeDp = MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)
+        if (!isPinching) {
+            targetSizeDp = MayaBubbleDefaults.sanitizeSizeDp(bubbleSizeDp)
+        }
     }
 
-    val safeSizeDp = MayaBubbleDefaults.sanitizeSizeDp(liveSizeDp)
+    val animatedSizeDp by animateFloatAsState(
+        targetValue = MayaBubbleDefaults.sanitizeSizeDp(targetSizeDp),
+        animationSpec = JarvisMotion.BubbleResizeSpring,
+        label = "maya_bubble_spring_size"
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !isDragging) 0.93f else 1f,
+        animationSpec = JarvisMotion.ButtonBounceSpring,
+        label = "maya_bubble_press_scale"
+    )
+    val safeSizeDp = MayaBubbleDefaults.sanitizeSizeDp(if (isPinching) targetSizeDp else animatedSizeDp)
 
     Box(
         modifier = modifier
@@ -83,14 +98,19 @@ fun MayaAvatarBubble(
                     y = offsetAnim.value.y.roundToInt()
                 )
             }
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .testTag("maya_floating_bubble")
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
                     var totalPan = Offset.Zero
                     var didDrag = false
                     var didPinch = false
-                    var latestSize = liveSizeDp
+                    var latestSize = targetSizeDp
 
                     do {
                         val event = awaitPointerEvent()
@@ -99,8 +119,9 @@ fun MayaAvatarBubble(
                             val zoom = event.calculateZoom()
                             if (zoom.isFinite() && abs(zoom - 1f) > 0.005f) {
                                 didPinch = true
+                                isPinching = true
                                 latestSize = MayaBubbleDefaults.sanitizeSizeDp(latestSize * zoom)
-                                liveSizeDp = latestSize
+                                targetSizeDp = latestSize
                                 event.changes.forEach { it.consume() }
                             }
                         } else if (pressedCount == 1 && !didPinch) {
@@ -128,19 +149,18 @@ fun MayaAvatarBubble(
                         }
                     } while (event.changes.any { it.pressed })
 
+                    isPressed = false
+                    isPinching = false
                     if (didPinch) {
                         currentOnSizeChanged(latestSize)
                     }
                     isDragging = false
                     if (didDrag) {
-                        // Return smoothly to original home position on release
+                        // Interruptible spring snap-back to original home position on release
                         scope.launch {
                             offsetAnim.animateTo(
                                 targetValue = Offset.Zero,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
+                                animationSpec = JarvisMotion.BubbleReturnSpring
                             )
                         }
                     } else if (!didPinch) {

@@ -25,6 +25,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
@@ -116,6 +121,8 @@ import com.example.ui.theme.RoseAlert
 import com.example.data.network.ApkUpdateUiState
 import com.example.data.resources.CustomModelDownloadState
 import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.JarvisGlassPalette
+import com.example.ui.theme.JarvisMotion
 import com.example.ui.theme.SkyAccent
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
@@ -125,12 +132,18 @@ import com.example.overlay.FloatingOrbBus
 import com.example.overlay.FloatingOrbState
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.glassPanel
+import com.example.ui.theme.refGlassCard
+import com.example.ui.theme.refGlassPill
+import com.example.ui.theme.springPressScale
 import androidx.compose.foundation.Canvas
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
@@ -452,8 +465,8 @@ fun SettingsScreen(
             targetState = selectedCategory,
             transitionSpec = {
                 val forward = targetState != null
-                (slideInHorizontally(tween(180)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(160))) togetherWith
-                    (slideOutHorizontally(tween(180)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(140)))
+                (slideInHorizontally(JarvisMotion.PanelSpringOffset) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(170))) togetherWith
+                    (slideOutHorizontally(JarvisMotion.PanelSpringOffset) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(140)))
             },
             label = "settings_hub_transition",
             modifier = Modifier
@@ -471,346 +484,450 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        JarvisTerminalLog.recordUiTap(
-                                            action = "SETTINGS_BACK",
-                                            screen = "Settings",
-                                            source = "Settings > Hub Header"
-                                        )
-                                        onBack()
-                                    },
-                                    modifier = Modifier.testTag("settings_hub_back_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.settings_back_to_home),
-                                        tint = TextPrimary
-                                    )
-                                }
-                                Text(
-                                    text = strings.settingsTitle,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = TextPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(com.example.R.string.settings_hub_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(start = 12.dp)
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                    // v2.37 Quick Controls: Language, App Icon, Maya Bubble Size, and Memory Hub
-                    item(key = "settings_quick_appearance_card") {
-                        SettingsSectionCard(
-                            title = androidx.compose.ui.res.stringResource(
-                                com.example.R.string.settings_quick_appearance_title
-                            )
-                        ) {
-                            // 1. Language switch (moved from Home top-right)
-                            Text(
-                                text = strings.languageSection,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CyanPulse
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_quick_lang_switch"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    val selected = lang == uiState.language
-                                    val shortLabel = if (lang == AppLanguage.BENGALI) {
-                                        strings.langSwitchBn
-                                    } else {
-                                        strings.langSwitchEn
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            JarvisTerminalLog.recordUiTap(
-                                                action = "LANGUAGE_SWITCH",
-                                                screen = "Settings",
-                                                source = "Settings > Quick Appearance",
-                                                detail = "lang=${lang.code}"
-                                            )
-                                            onSelectLanguage(lang)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) CyanPulse.copy(alpha = 0.20f) else SurfaceElevated,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) CyanPulse else BorderSubtle
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("settings_quick_lang_${lang.code}")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "$shortLabel • ${lang.displayName}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (selected) CyanPulse else TextPrimary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-
-                            // 2. App Icon Choice (4 styles reflected immediately on Home header)
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(
-                                    com.example.R.string.app_icon_section_title
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CyanPulse
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_app_icon_row"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val iconMeta = listOf(
-                                    com.example.model.AppIconChoice.CLASSIC to com.example.R.string.app_icon_classic,
-                                    com.example.model.AppIconChoice.HOLOGRAM to com.example.R.string.app_icon_hologram,
-                                    com.example.model.AppIconChoice.ORBIT to com.example.R.string.app_icon_orbit,
-                                    com.example.model.AppIconChoice.MINIMAL to com.example.R.string.app_icon_minimal
-                                )
-                                iconMeta.forEach { (choice, labelRes) ->
-                                    val selected = uiState.appIconChoice == choice
-                                    Surface(
-                                        onClick = {
-                                            JarvisTerminalLog.recordUiTap(
-                                                action = "APP_ICON_SELECT",
-                                                screen = "Settings",
-                                                source = "Settings > Quick Appearance",
-                                                detail = "icon=${choice.id}"
-                                            )
-                                            onSelectAppIcon(choice)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) CyanPulse.copy(alpha = 0.16f) else SurfaceElevated,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) CyanPulse else BorderSubtle
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("app_icon_choice_${choice.id}")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            com.example.ui.components.JarvisAppIconBadge(
-                                                choice = choice,
-                                                contentDescription = androidx.compose.ui.res.stringResource(labelRes),
-                                                size = 36.dp
-                                            )
-                                            Text(
-                                                text = androidx.compose.ui.res.stringResource(labelRes),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (selected) CyanPulse else TextPrimary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(14.dp))
-
-                            // 3. Maya Avatar Bubble Size (2 quick presets + slider)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(
-                                        com.example.R.string.maya_bubble_size_title
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = CyanPulse
-                                )
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(
-                                        com.example.R.string.maya_bubble_size_value_fmt,
-                                        uiState.mayaBubbleSizeDp.roundToInt()
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.testTag("maya_bubble_size_value")
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    com.example.model.MayaBubbleDefaults.SMALL_SIZE_DP to com.example.R.string.maya_bubble_size_small,
-                                    com.example.model.MayaBubbleDefaults.LARGE_SIZE_DP to com.example.R.string.maya_bubble_size_large
-                                ).forEach { (presetDp, labelRes) ->
-                                    val isNear = kotlin.math.abs(uiState.mayaBubbleSizeDp - presetDp) <= 8f
-                                    OutlinedButton(
-                                        onClick = {
-                                            JarvisTerminalLog.recordUiTap(
-                                                action = "BUBBLE_SIZE_PRESET",
-                                                screen = "Settings",
-                                                source = "Settings > Quick Appearance",
-                                                detail = "dp=${presetDp.roundToInt()}"
-                                            )
-                                            onUpdateMayaBubbleSize(presetDp)
-                                        },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isNear) CyanPulse else BorderSubtle
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("maya_bubble_preset_${presetDp.roundToInt()}")
-                                    ) {
-                                        Text(
-                                            text = androidx.compose.ui.res.stringResource(labelRes),
-                                            color = if (isNear) CyanPulse else TextPrimary,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                            Slider(
-                                value = uiState.mayaBubbleSizeDp.coerceIn(
-                                    com.example.model.MayaBubbleDefaults.MIN_SIZE_DP,
-                                    com.example.model.MayaBubbleDefaults.MAX_SIZE_DP
-                                ),
-                                onValueChange = onUpdateMayaBubbleSize,
-                                valueRange = com.example.model.MayaBubbleDefaults.MIN_SIZE_DP..com.example.model.MayaBubbleDefaults.MAX_SIZE_DP,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = CyanPulse,
-                                    activeTrackColor = CyanPulse,
-                                    inactiveTrackColor = BorderSubtle
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("maya_bubble_size_slider")
-                            )
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(
-                                    com.example.R.string.maya_bubble_drag_hint
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-
-                            Spacer(Modifier.height(12.dp))
-
-                            // 4. Memory Hub option (moved from old Home top bar)
-                            Surface(
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            IconButton(
                                 onClick = {
                                     JarvisTerminalLog.recordUiTap(
-                                        action = "MEMORY_HUB_OPEN",
+                                        action = "SETTINGS_BACK",
                                         screen = "Settings",
-                                        source = "Settings > Quick Appearance"
+                                        source = "Settings > Hub Header"
                                     )
-                                    onOpenMemoryHub()
+                                    onBack()
                                 },
-                                shape = RoundedCornerShape(14.dp),
-                                color = SurfaceElevated,
-                                border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f)),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_open_memory_hub_button")
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_hub_back_button")
                             ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = androidx.compose.ui.res.stringResource(com.example.R.string.settings_back_to_home),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            Text(
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.settings_hub_subtitle),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary.copy(alpha = 0.85f),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    // v2.57 Quick Controls glass card matching Ref 1: Language, App Icon, Maya Bubble Size, Memory Hub
+                    item(key = "settings_quick_appearance_card") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .refGlassCard(
+                                    shape = RoundedCornerShape(24.dp),
+                                    borderColor = JarvisGlassPalette.CardBorder,
+                                    elevation = 14.dp
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        com.example.R.string.settings_quick_appearance_title
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = TextPrimary
+                                )
+                                Spacer(Modifier.height(14.dp))
+
+                                // 1. Language switch inside sleek outer capsule (Ref 1)
+                                Text(
+                                    text = strings.languageSection,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextSecondary
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x55122029))
+                                        .border(1.dp, JarvisGlassPalette.CardBorderSoft, RoundedCornerShape(999.dp))
+                                        .padding(3.dp)
+                                        .testTag("settings_quick_lang_switch"),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = JarvisIcons.Psychology,
-                                        contentDescription = null,
-                                        tint = CyanPulse,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = androidx.compose.ui.res.stringResource(
-                                                com.example.R.string.settings_open_memory_hub
-                                            ),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = TextPrimary
-                                        )
-                                        Text(
-                                            text = androidx.compose.ui.res.stringResource(
-                                                com.example.R.string.settings_open_memory_hub_desc
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
+                                    AppLanguage.entries.forEach { lang ->
+                                        val selected = lang == uiState.language
+                                        val langInteraction = remember { MutableInteractionSource() }
+                                        val shortLabel = if (lang == AppLanguage.BENGALI) {
+                                            strings.langSwitchBn
+                                        } else {
+                                            strings.langSwitchEn
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                JarvisTerminalLog.recordUiTap(
+                                                    action = "LANGUAGE_SWITCH",
+                                                    screen = "Settings",
+                                                    source = "Settings > Quick Appearance",
+                                                    detail = "lang=${lang.code}"
+                                                )
+                                                onSelectLanguage(lang)
+                                            },
+                                            interactionSource = langInteraction,
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (selected) JarvisGlassPalette.ActiveCyanFill else Color.Transparent,
+                                            border = if (selected) {
+                                                BorderStroke(1.3.dp, JarvisGlassPalette.ActiveCyanBorder)
+                                            } else null,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .springPressScale(langInteraction, 0.96f)
+                                                .let { base ->
+                                                    if (selected) {
+                                                        base.shadow(8.dp, RoundedCornerShape(999.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
+                                                    } else base
+                                                }
+                                                .testTag("settings_quick_lang_${lang.code}")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$shortLabel • ${lang.displayName}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (selected) Color.White else TextPrimary.copy(alpha = 0.85f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = CyanPulse.copy(alpha = 0.16f)
+                                }
+
+                                Spacer(Modifier.height(16.dp))
+
+                                // 2. App Icon Choice (4 glass tiles with glowing cyan border on selected)
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        com.example.R.string.app_icon_section_title
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextSecondary
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_app_icon_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val iconMeta = listOf(
+                                        com.example.model.AppIconChoice.CLASSIC to com.example.R.string.app_icon_classic,
+                                        com.example.model.AppIconChoice.HOLOGRAM to com.example.R.string.app_icon_hologram,
+                                        com.example.model.AppIconChoice.ORBIT to com.example.R.string.app_icon_orbit,
+                                        com.example.model.AppIconChoice.MINIMAL to com.example.R.string.app_icon_minimal
+                                    )
+                                    iconMeta.forEach { (choice, labelRes) ->
+                                        val selected = uiState.appIconChoice == choice
+                                        val iconInteraction = remember { MutableInteractionSource() }
+                                        Surface(
+                                            onClick = {
+                                                JarvisTerminalLog.recordUiTap(
+                                                    action = "APP_ICON_SELECT",
+                                                    screen = "Settings",
+                                                    source = "Settings > Quick Appearance",
+                                                    detail = "icon=${choice.id}"
+                                                )
+                                                onSelectAppIcon(choice)
+                                            },
+                                            interactionSource = iconInteraction,
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) JarvisGlassPalette.ActiveCyanFill else Color(0x661C2E39),
+                                            border = BorderStroke(
+                                                width = if (selected) 1.6.dp else 1.dp,
+                                                color = if (selected) JarvisGlassPalette.ActiveCyanBorder else JarvisGlassPalette.CardBorderSoft
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .springPressScale(iconInteraction, 0.92f)
+                                                .let { base ->
+                                                    if (selected) {
+                                                        base.shadow(10.dp, RoundedCornerShape(16.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
+                                                    } else base
+                                                }
+                                                .testTag("app_icon_choice_${choice.id}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                com.example.ui.components.JarvisAppIconBadge(
+                                                    choice = choice,
+                                                    contentDescription = androidx.compose.ui.res.stringResource(labelRes),
+                                                    size = 38.dp
+                                                )
+                                                Text(
+                                                    text = androidx.compose.ui.res.stringResource(labelRes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) Color.White else TextSecondary,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(16.dp))
+
+                                // 3. Maya Avatar Bubble Size (segmented capsule + glowing cyan slider)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(
+                                            com.example.R.string.maya_bubble_size_title
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(
+                                            com.example.R.string.maya_bubble_size_value_fmt,
+                                            uiState.mayaBubbleSizeDp.roundToInt()
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = JarvisGlassPalette.CyanGlow,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("maya_bubble_size_value")
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x55122029))
+                                        .border(1.dp, JarvisGlassPalette.CardBorderSoft, RoundedCornerShape(999.dp))
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        com.example.model.MayaBubbleDefaults.SMALL_SIZE_DP to com.example.R.string.maya_bubble_size_small,
+                                        com.example.model.MayaBubbleDefaults.LARGE_SIZE_DP to com.example.R.string.maya_bubble_size_large
+                                    ).forEach { (presetDp, labelRes) ->
+                                        val isNear = kotlin.math.abs(uiState.mayaBubbleSizeDp - presetDp) <= 8f
+                                        val presetInteraction = remember { MutableInteractionSource() }
+                                        Surface(
+                                            onClick = {
+                                                JarvisTerminalLog.recordUiTap(
+                                                    action = "BUBBLE_SIZE_PRESET",
+                                                    screen = "Settings",
+                                                    source = "Settings > Quick Appearance",
+                                                    detail = "dp=${presetDp.roundToInt()}"
+                                                )
+                                                onUpdateMayaBubbleSize(presetDp)
+                                            },
+                                            interactionSource = presetInteraction,
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isNear) Color(0xCC3B5566) else Color.Transparent,
+                                            border = if (isNear) BorderStroke(1.dp, JarvisGlassPalette.PillBorder) else null,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .springPressScale(presetInteraction, 0.96f)
+                                                .testTag("maya_bubble_preset_${presetDp.roundToInt()}")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = androidx.compose.ui.res.stringResource(labelRes),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (isNear) Color.White else TextSecondary,
+                                                    fontWeight = if (isNear) FontWeight.SemiBold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Slider(
+                                    value = uiState.mayaBubbleSizeDp.coerceIn(
+                                        com.example.model.MayaBubbleDefaults.MIN_SIZE_DP,
+                                        com.example.model.MayaBubbleDefaults.MAX_SIZE_DP
+                                    ),
+                                    onValueChange = onUpdateMayaBubbleSize,
+                                    valueRange = com.example.model.MayaBubbleDefaults.MIN_SIZE_DP..com.example.model.MayaBubbleDefaults.MAX_SIZE_DP,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = JarvisGlassPalette.CyanGlow,
+                                        activeTrackColor = JarvisGlassPalette.CyanGlow,
+                                        inactiveTrackColor = Color(0x55223846)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("maya_bubble_size_slider")
+                                )
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        com.example.R.string.maya_bubble_drag_hint
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary.copy(alpha = 0.80f)
+                                )
+
+                                Spacer(Modifier.height(14.dp))
+
+                                // 4. Memory Hub glass row matching Ref 1
+                                val memRowInteraction = remember { MutableInteractionSource() }
+                                Surface(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "MEMORY_HUB_OPEN",
+                                            screen = "Settings",
+                                            source = "Settings > Quick Appearance"
+                                        )
+                                        onOpenMemoryHub()
+                                    },
+                                    interactionSource = memRowInteraction,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0x55203542),
+                                    border = BorderStroke(1.dp, JarvisGlassPalette.CardBorderSoft),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .springPressScale(memRowInteraction, 0.97f)
+                                        .testTag("settings_open_memory_hub_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Text(
-                                            text = "${uiState.memoryNotes.size}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = CyanPulse,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(JarvisGlassPalette.IconTileTint),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = JarvisIcons.Psychology,
+                                                contentDescription = null,
+                                                tint = JarvisGlassPalette.CyanGlow,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(
+                                                    com.example.R.string.settings_open_memory_hub
+                                                ),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(
+                                                    com.example.R.string.settings_open_memory_hub_desc
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary.copy(alpha = 0.85f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(JarvisGlassPalette.BadgePillFill),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${uiState.memoryNotes.size}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = JarvisGlassPalette.CyanGlow
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = TextSecondary.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                    items(SettingsCategory.entries, key = { it.name }) { category ->
-                        val badge = when (category) {
-                            SettingsCategory.DIAGNOSTICS -> if (crashAnrEventCount > 0) "$crashAnrEventCount" else null
-                            SettingsCategory.PERMISSIONS -> {
-                                val missing = readAppPermissionStatus(context, uiState.musicFolderUri).missingCount
-                                if (missing > 0) "$missing" else null
-                            }
-                            SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
-                            SettingsCategory.SKILLS -> if (installedSkills.any { it.enabled }) "${installedSkills.count { it.enabled }}" else null
-                            SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
-                            else -> null
-                        }
-                        SettingsCategoryCard(
-                            category = category,
-                            badgeText = badge,
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "SETTINGS_CATEGORY_OPEN",
-                                    screen = "Settings",
-                                    source = "Settings > Hub",
-                                    detail = "cat=${category.name}"
+                    // v2.57 Grouped category glass card with hairline dividers matching Ref 1
+                    item(key = "settings_categories_grouped_card") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .refGlassCard(
+                                    shape = RoundedCornerShape(24.dp),
+                                    borderColor = JarvisGlassPalette.CardBorder,
+                                    elevation = 14.dp
                                 )
-                                selectedCategory = category
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                val allCategories = SettingsCategory.entries
+                                allCategories.forEachIndexed { idx, category ->
+                                    val badge = when (category) {
+                                        SettingsCategory.DIAGNOSTICS -> if (crashAnrEventCount > 0) "$crashAnrEventCount" else null
+                                        SettingsCategory.PERMISSIONS -> {
+                                            val missing = readAppPermissionStatus(context, uiState.musicFolderUri).missingCount
+                                            if (missing > 0) "$missing" else null
+                                        }
+                                        SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
+                                        SettingsCategory.SKILLS -> if (installedSkills.any { it.enabled }) "${installedSkills.count { it.enabled }}" else null
+                                        SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
+                                        else -> null
+                                    }
+                                    SettingsCategoryRow(
+                                        category = category,
+                                        badgeText = badge,
+                                        onClick = {
+                                            JarvisTerminalLog.recordUiTap(
+                                                action = "SETTINGS_CATEGORY_OPEN",
+                                                screen = "Settings",
+                                                source = "Settings > Hub",
+                                                detail = "cat=${category.name}"
+                                            )
+                                            selectedCategory = category
+                                        }
+                                    )
+                                    if (idx < allCategories.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                                            thickness = 0.8.dp,
+                                            color = JarvisGlassPalette.DividerSubtle
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
                     }
                     item { Spacer(Modifier.height(16.dp)) }
                 }
@@ -4742,16 +4859,12 @@ internal fun SettingsSectionCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        border = null,
-        shape = RoundedCornerShape(20.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPanel(
-                shape = RoundedCornerShape(20.dp),
-                borderColor = JarvisGlass.BorderLight,
-                tint = SurfaceCard.copy(alpha = 0.25f),
+            .refGlassCard(
+                shape = RoundedCornerShape(22.dp),
+                borderColor = JarvisGlassPalette.CardBorder,
                 elevation = 10.dp
             )
     ) {
@@ -4759,7 +4872,8 @@ internal fun SettingsSectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = CyanPulse
+                fontWeight = FontWeight.SemiBold,
+                color = JarvisGlassPalette.CyanGlow
             )
             Spacer(Modifier.height(12.dp))
             content()

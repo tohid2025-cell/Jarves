@@ -3,6 +3,13 @@ package com.example.ui
 import android.app.Activity
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -66,6 +74,7 @@ import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.JarvisMotion
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
@@ -341,7 +350,53 @@ fun JarvisApp(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = JarvisRoutes.TALK
+                startDestination = JarvisRoutes.TALK,
+                enterTransition = {
+                    val dest = targetState.destination.route
+                    val origin = when (dest) {
+                        JarvisRoutes.SETTINGS, JarvisRoutes.TERMINAL -> TransformOrigin(0.90f, 0.08f)
+                        JarvisRoutes.MEMORY -> TransformOrigin(0.50f, 0.92f)
+                        else -> null
+                    }
+                    if (origin != null) {
+                        scaleIn(
+                            initialScale = 0.88f,
+                            transformOrigin = origin,
+                            animationSpec = JarvisMotion.ScreenTransitionSpring
+                        ) + fadeIn(tween(180))
+                    } else {
+                        slideInHorizontally(JarvisMotion.PanelSpringOffset) { it / 4 } + fadeIn(tween(160))
+                    }
+                },
+                exitTransition = {
+                    scaleOut(
+                        targetScale = 0.96f,
+                        animationSpec = JarvisMotion.ScreenTransitionSpring
+                    ) + fadeOut(tween(130))
+                },
+                popEnterTransition = {
+                    scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = JarvisMotion.ScreenTransitionSpring
+                    ) + fadeIn(tween(170))
+                },
+                popExitTransition = {
+                    val src = initialState.destination.route
+                    val origin = when (src) {
+                        JarvisRoutes.SETTINGS, JarvisRoutes.TERMINAL -> TransformOrigin(0.90f, 0.08f)
+                        JarvisRoutes.MEMORY -> TransformOrigin(0.50f, 0.92f)
+                        else -> null
+                    }
+                    if (origin != null) {
+                        scaleOut(
+                            targetScale = 0.88f,
+                            transformOrigin = origin,
+                            animationSpec = JarvisMotion.ScreenTransitionSpring
+                        ) + fadeOut(tween(150))
+                    } else {
+                        slideOutHorizontally(JarvisMotion.PanelSpringOffset) { it / 4 } + fadeOut(tween(140))
+                    }
+                }
             ) {
                 composable(JarvisRoutes.TALK) {
                     TalkScreen(

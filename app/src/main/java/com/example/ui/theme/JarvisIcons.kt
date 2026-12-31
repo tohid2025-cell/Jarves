@@ -1138,6 +1138,37 @@ object JarvisIcons {
         }
     }
 
+    val PauseCircleOutline: ImageVector by lazy {
+        materialIcon("PauseCircleOutline") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(9f, 16f)
+                horizontalLineToRelative(2f)
+                verticalLineTo(8f)
+                horizontalLineTo(9f)
+                verticalLineToRelative(8f)
+                close()
+                moveTo(12f, 2f)
+                curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+                reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+                reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+                reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+                close()
+                moveTo(12f, 20f)
+                curveToRelative(-4.41f, 0f, -8f, -3.59f, -8f, -8f)
+                reflectiveCurveToRelative(3.59f, -8f, 8f, -8f)
+                reflectiveCurveToRelative(8f, 3.59f, 8f, 8f)
+                reflectiveCurveToRelative(-3.59f, 8f, -8f, 8f)
+                close()
+                moveTo(13f, 16f)
+                horizontalLineToRelative(2f)
+                verticalLineTo(8f)
+                horizontalLineToRelative(-2f)
+                verticalLineToRelative(8f)
+                close()
+            }
+        }
+    }
+
     private fun materialIcon(
         name: String,
         autoMirror: Boolean = false,

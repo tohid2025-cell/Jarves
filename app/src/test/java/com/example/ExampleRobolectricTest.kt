@@ -2234,6 +2234,45 @@ class ExampleRobolectricTest {
         assertTrue(enRes.getString(R.string.skills_voice_downloading_fmt, "Theme").contains("Theme"))
         assertTrue(bnRes.getString(R.string.skills_voice_downloading_fmt, "থিম").contains("থিম"))
     }
+
+    @Test
+    fun v257RobolectricDesignStringsAndControlsTest() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val enRes = ctx.resources
+        val bnConfig = android.content.res.Configuration(enRes.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        val requiredStringIds = listOf(
+            R.string.home_gemini_chip_label,
+            R.string.home_bottom_memory_button,
+            R.string.live_transcript_title,
+            R.string.live_transcript_clear,
+            R.string.live_transcript_empty,
+            R.string.live_options_stop_speech,
+            R.string.live_options_end_voice,
+            R.string.live_transcript_hide_option,
+            R.string.live_transcript_show_option,
+            R.string.settings_quick_appearance_title,
+            R.string.settings_open_memory_hub,
+            R.string.maya_bubble_size_title,
+            R.string.maya_bubble_size_small,
+            R.string.maya_bubble_size_large,
+            R.string.voice_mode_online,
+            R.string.voice_mode_offline
+        )
+        requiredStringIds.forEach { resId ->
+            assertTrue("EN string must be non-blank for $resId", enRes.getString(resId).isNotBlank())
+            assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
+        }
+
+        // Verify live options title format works cleanly with both EN and BN persona labels
+        val enTitle = enRes.getString(R.string.live_options_title_fmt, enRes.getString(R.string.str_persona_maya))
+        val bnTitle = bnRes.getString(R.string.live_options_title_fmt, bnRes.getString(R.string.str_persona_maya))
+        assertTrue(enTitle.contains("Maya") && enTitle.contains("Live"))
+        assertTrue(bnTitle.contains("মায়া") && bnTitle.contains("লাইভ"))
+    }
 }
 
 

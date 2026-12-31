@@ -108,15 +108,18 @@ fun LiveStatusSoundBar(
 
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = SurfaceCard.copy(alpha = if (status == LiveStatusKind.OFF) 0.56f else 0.84f),
+        color = Color.Transparent,
         border = BorderStroke(
             width = 1.dp,
-            color = if (status == LiveStatusKind.OFF) BorderSubtle.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.65f)
+            color = if (status == LiveStatusKind.OFF) com.example.ui.theme.JarvisGlassPalette.PillBorder else accentColor.copy(alpha = 0.65f)
         ),
-        modifier = modifier.testTag("live_status_sound_bar")
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(com.example.ui.theme.JarvisGlassPalette.cardBrush())
+            .testTag("live_status_sound_bar")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -163,7 +166,7 @@ fun LiveStatusSoundBar(
 
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(accentColor)
             )
@@ -176,6 +179,7 @@ fun LiveStatusSoundBar(
                 color = if (status == LiveStatusKind.OFF) TextSecondary else TextPrimary,
                 fontWeight = if (status == LiveStatusKind.OFF) FontWeight.Medium else FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("live_status_label")
             )
         }
@@ -183,7 +187,7 @@ fun LiveStatusSoundBar(
 }
 
 /**
- * Claude-style two-sided session-only live transcript panel (v2.46 PART 6):
+ * Claude-style two-sided session-only live transcript panel (v2.57 glassmorphic polish):
  * - User speech on the RIGHT in a subtle rounded bubble.
  * - Maya speech on the LEFT as plain full-width reading text (no heavy bordered box),
  *   highlighting the current word in step with actual AudioTrack playback.
@@ -211,35 +215,56 @@ fun LiveTranscriptPanel(
         if (isMayaPersona) R.string.str_persona_maya else R.string.str_persona_jarvis
     )
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = SurfaceCard.copy(alpha = 0.82f),
-        border = BorderStroke(1.dp, BorderSubtle.copy(alpha = 0.55f)),
-        shadowElevation = 6.dp,
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 560.dp)
+            .let { base ->
+                with(com.example.ui.theme.JarvisGlassPalette) {
+                    base
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(cardBrush())
+                }
+            }
+            .background(Color.Transparent)
             .testTag("live_transcript_panel")
     ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, com.example.ui.theme.JarvisGlassPalette.CardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
         Column(
-            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp),
+                    .padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = stringResource(R.string.live_transcript_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CyanPulse,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Text(
+                        text = stringResource(R.string.live_transcript_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = com.example.ui.theme.JarvisGlassPalette.CyanGlow,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(com.example.ui.theme.JarvisGlassPalette.CyanGlow)
+                    )
+                }
                 TextButton(
                     onClick = {
                         JarvisTerminalLog.recordUiTap(
@@ -288,12 +313,38 @@ fun LiveTranscriptPanel(
             }
 
             if (messages.isEmpty() && !transcriptMissing) {
-                Text(
-                    text = stringResource(R.string.live_transcript_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary.copy(alpha = 0.8f),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.live_transcript_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary.copy(alpha = 0.88f)
+                    )
+                    // Subtle decorative waveform strip matching reference image 2
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val pattern = listOf(2, 2, 3, 2, 4, 6, 4, 9, 12, 8, 5, 3, 7, 14, 18, 13, 8, 4, 6, 10, 7, 4, 3, 2, 3, 2, 2)
+                        pattern.forEachIndexed { idx, h ->
+                            val alpha = if (idx in 10..17) 0.72f else 0.30f
+                            Box(
+                                modifier = Modifier
+                                    .width(2.5.dp)
+                                    .height(h.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(TextPrimary.copy(alpha = alpha))
+                            )
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -388,6 +439,7 @@ fun LiveTranscriptPanel(
                 }
             }
         }
+    }
     }
 }
 

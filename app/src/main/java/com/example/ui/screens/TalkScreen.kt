@@ -8,9 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,14 +67,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -100,7 +111,9 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.JarvisGlassPalette
 import com.example.ui.theme.JarvisIcons
+import com.example.ui.theme.JarvisMotion
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
@@ -108,6 +121,9 @@ import com.example.ui.theme.SurfaceNavy
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.glassPanel
+import com.example.ui.theme.refGlassCard
+import com.example.ui.theme.refGlassPill
+import com.example.ui.theme.springPressScale
 import com.example.vision.LiveCameraPreview
 import com.example.voice.EnrollmentStagePolicy
 import com.example.voice.LiveTranscriptReducer
@@ -338,31 +354,52 @@ fun TalkScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("home_jarvis_title")
                         )
+                        Icon(
+                            imageVector = JarvisIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = JarvisGlassPalette.CyanGlow.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                JarvisTerminalLog.recordUiTap(
-                                    action = "SETTINGS_OPEN",
-                                    screen = "Home",
-                                    source = "Home > Top-right Settings Gear"
-                                )
-                                onOpenSettings()
-                            },
+                        val settingsInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_settings_gear_button")
+                                .size(48.dp)
+                                .springPressScale(settingsInteraction, 0.90f)
+                                .refGlassPill(
+                                    shape = CircleShape,
+                                    borderColor = JarvisGlassPalette.PillBorder,
+                                    elevation = 8.dp
+                                )
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Settings,
-                                contentDescription = strings.navSettings,
-                                tint = CyanPulse,
-                                modifier = Modifier.size(28.dp)
-                            )
+                            IconButton(
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "SETTINGS_OPEN",
+                                        screen = "Home",
+                                        source = "Home > Top-right Settings Gear"
+                                    )
+                                    onOpenSettings()
+                                },
+                                interactionSource = settingsInteraction,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_settings_gear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = strings.navSettings,
+                                    tint = Color(0xFFBDE6F2),
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
                         }
                         // Reserve space for the always-visible pinned Terminal button overlay
                         Spacer(Modifier.width(48.dp))
@@ -413,29 +450,43 @@ fun TalkScreen(
                     }
                 }
 
-                // v2.54 FIX 2: Show active skill banner when any verified skill is enabled
+                // v2.54 FIX 2: Show active skill banner when any verified skill is enabled (Ref 4 glass pill)
                 if (activeSkillNames.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = EmeraldOk.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.65f)),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = 14.dp)
+                            .refGlassPill(
+                                shape = RoundedCornerShape(999.dp),
+                                borderColor = JarvisGlassPalette.PillBorder,
+                                elevation = 4.dp
+                            )
                             .testTag("home_active_skill_banner")
                     ) {
-                        Text(
-                            text = AppStrings.get(
-                                uiState.language,
-                                R.string.skills_active_banner_fmt,
-                                activeSkillNames.joinToString(", ")
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldOk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldOk)
+                            )
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    R.string.skills_active_banner_fmt,
+                                    activeSkillNames.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -574,7 +625,8 @@ fun TalkScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // 5. Single "Gemini" provider chip directly under the Jarvis / Maya switch
+                // 5. Single "Gemini" provider chip directly under the Jarvis / Maya switch (Ref 4 frosted pill)
+                val geminiChipInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = {
                         JarvisTerminalLog.recordUiTap(
@@ -584,15 +636,21 @@ fun TalkScreen(
                         )
                         onSelectProvider(AiProvider.GEMINI)
                     },
-                    shape = RoundedCornerShape(50),
-                    color = CyanPulse.copy(alpha = 0.16f),
-                    border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.72f)),
+                    interactionSource = geminiChipInteraction,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Transparent,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .springPressScale(geminiChipInteraction, 0.94f)
+                        .refGlassPill(
+                            shape = RoundedCornerShape(999.dp),
+                            borderColor = JarvisGlassPalette.PillBorder,
+                            elevation = 6.dp
+                        )
                         .testTag("home_gemini_provider_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -604,7 +662,7 @@ fun TalkScreen(
                                     if (uiState.hasKeyByProvider[AiProvider.GEMINI] == true || uiState.hasActiveKey) {
                                         EmeraldOk
                                     } else {
-                                        CyanPulse
+                                        JarvisGlassPalette.CyanGlow
                                     }
                                 )
                         )
@@ -612,35 +670,40 @@ fun TalkScreen(
                             text = stringResource(R.string.home_gemini_chip_label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = CyanPulse,
+                            color = JarvisGlassPalette.CyanGlow,
                             maxLines = 1
                         )
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
 
-                // 4. Live model line: ONLY the live model name (no "Gemini", no "Mode", no dropdown)
+                // 4. Live model line: ONLY the live model name (monospace matching Ref 4)
                 Text(
                     text = liveModelName,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.2.sp
+                    ),
+                    color = TextSecondary.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 8.dp)
                         .testTag("home_live_model_name")
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // 6. Voice enrollment: ONLY the progress bar (no step text, no 4/20 counter, no yellow banner)
+                // 6. Voice enrollment: glowing cyan progress bar with thumb dot matching Ref 4
+                val enrollBarColor = if (enrolledCount >= uiState.enrollmentTotalTarget) EmeraldOk else JarvisGlassPalette.CyanGlow
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.86f)
+                        .fillMaxWidth(0.88f)
                         .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable {
                             JarvisTerminalLog.recordUiTap(
@@ -654,21 +717,63 @@ fun TalkScreen(
                         .testTag("home_enrollment_progress_bar_touch"),
                     contentAlignment = Alignment.Center
                 ) {
-                    LinearProgressIndicator(
-                        progress = { enrollFraction },
-                        color = if (enrolledCount >= uiState.enrollmentTotalTarget) EmeraldOk else CyanPulse,
-                        trackColor = SurfaceElevated,
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(50))
+                            .height(22.dp)
                             .testTag("home_enrollment_progress_bar")
-                    )
+                    ) {
+                        val trackHeight = 6.dp.toPx()
+                        val trackY = (size.height - trackHeight) / 2f
+                        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                        // Subtle translucent track
+                        drawRoundRect(
+                            color = Color(0x55213744),
+                            topLeft = Offset(0f, trackY),
+                            size = Size(size.width, trackHeight),
+                            cornerRadius = radius
+                        )
+                        val clamped = enrollFraction.coerceIn(0f, 1f)
+                        val fillWidth = (size.width * clamped).coerceAtLeast(trackHeight)
+                        // Soft outer glow behind filled bar
+                        drawRoundRect(
+                            color = enrollBarColor.copy(alpha = 0.28f),
+                            topLeft = Offset(0f, trackY - 2.dp.toPx()),
+                            size = Size(fillWidth, trackHeight + 4.dp.toPx()),
+                            cornerRadius = CornerRadius(trackHeight, trackHeight)
+                        )
+                        // Active cyan track
+                        drawRoundRect(
+                            color = enrollBarColor,
+                            topLeft = Offset(0f, trackY),
+                            size = Size(fillWidth, trackHeight),
+                            cornerRadius = radius
+                        )
+                        // Glowing thumb dot at progress tip (matching Ref 4)
+                        val thumbX = (size.width * clamped).coerceIn(8.dp.toPx(), size.width - 8.dp.toPx())
+                        val thumbCenter = Offset(thumbX, size.height / 2f)
+                        drawCircle(
+                            color = enrollBarColor.copy(alpha = 0.32f),
+                            radius = 11.dp.toPx(),
+                            center = thumbCenter
+                        )
+                        drawCircle(
+                            color = enrollBarColor,
+                            radius = 7.dp.toPx(),
+                            center = thumbCenter
+                        )
+                        drawCircle(
+                            color = Color(0xFFD8FAFF),
+                            radius = 3.2.dp.toPx(),
+                            center = thumbCenter
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // 7. Single "একা কথা বলছি" (Talking alone) button
+                // 7. Single "একা কথা বলছি" (Talking alone) frosted glass pill (Ref 4)
+                val speakingAloneInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = {
                         val next = !uiState.speakingAloneEnabled
@@ -680,35 +785,42 @@ fun TalkScreen(
                         )
                         onToggleSpeakingAlone(next)
                     },
-                    shape = RoundedCornerShape(50),
-                    color = if (uiState.speakingAloneEnabled) {
-                        EmeraldOk.copy(alpha = 0.20f)
-                    } else {
-                        SurfaceCard.copy(alpha = 0.72f)
-                    },
-                    border = BorderStroke(
-                        width = 1.2.dp,
-                        color = if (uiState.speakingAloneEnabled) {
-                            EmeraldOk.copy(alpha = 0.78f)
-                        } else {
-                            JarvisGlass.BorderLight
-                        }
-                    ),
+                    interactionSource = speakingAloneInteraction,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Transparent,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .minimumInteractiveComponentSize()
+                        .springPressScale(speakingAloneInteraction, 0.94f)
+                        .let { base ->
+                            if (uiState.speakingAloneEnabled) {
+                                base
+                                    .shadow(8.dp, RoundedCornerShape(999.dp), spotColor = EmeraldOk.copy(alpha = 0.45f))
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(EmeraldOk.copy(alpha = 0.22f))
+                                    .border(BorderStroke(1.2.dp, EmeraldOk.copy(alpha = 0.80f)), RoundedCornerShape(999.dp))
+                            } else {
+                                base.refGlassPill(
+                                    shape = RoundedCornerShape(999.dp),
+                                    borderColor = JarvisGlassPalette.PillBorder,
+                                    elevation = 6.dp
+                                )
+                            }
+                        }
                         .testTag("home_speaking_alone_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(9.dp)
                                 .clip(CircleShape)
-                                .background(if (uiState.speakingAloneEnabled) EmeraldOk else TextSecondary)
+                                .background(
+                                    if (uiState.speakingAloneEnabled) EmeraldOk else Color(0xFFB5CBD4)
+                                )
                         )
                         Text(
                             text = AppStrings.get(
@@ -722,7 +834,8 @@ fun TalkScreen(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = if (uiState.speakingAloneEnabled) EmeraldOk else TextPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -899,6 +1012,7 @@ fun TalkScreen(
                         amplitude = uiState.audioAmplitude,
                         isOfflineMode = uiState.offlineModeEnabled
                     )
+                    val modeSwitchInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             val nextOffline = !uiState.offlineModeEnabled
@@ -910,27 +1024,32 @@ fun TalkScreen(
                             )
                             onToggleOfflineMode(nextOffline)
                         },
+                        interactionSource = modeSwitchInteraction,
                         shape = RoundedCornerShape(999.dp),
-                        color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.22f) else CyanPulse.copy(alpha = 0.16f),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.72f) else CyanPulse.copy(alpha = 0.62f)
-                        ),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .heightIn(min = 48.dp)
+                            .springPressScale(modeSwitchInteraction, 0.93f)
+                            .refGlassPill(
+                                shape = RoundedCornerShape(999.dp),
+                                borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
+                                borderWidth = 1.2.dp,
+                                elevation = 8.dp,
+                                spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
+                            )
                             .testTag("home_mode_switch_button")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = stringResource(
                                     if (uiState.offlineModeEnabled) R.string.voice_mode_offline else R.string.voice_mode_online
                                 ),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (uiState.offlineModeEnabled) AmberWarn else CyanPulse,
+                                color = if (uiState.offlineModeEnabled) AmberWarn else JarvisGlassPalette.CyanGlow,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
@@ -938,7 +1057,8 @@ fun TalkScreen(
                     }
                 }
 
-                // 9. Bottom: single "মেমোরি" (Memory) button opening the Memory Hub
+                // 9. Bottom: single frosted-glass "মেমোরি" (Memory) pill button opening the Memory Hub (Ref 4)
+                val memoryBtnInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
                         JarvisTerminalLog.recordUiTap(
@@ -948,27 +1068,29 @@ fun TalkScreen(
                         )
                         onOpenMemory()
                     },
-                    shape = RoundedCornerShape(28.dp),
+                    interactionSource = memoryBtnInteraction,
+                    shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.Transparent,
                         contentColor = TextPrimary
                     ),
                     modifier = Modifier
                         .padding(bottom = 16.dp)
-                        .glassPanel(
-                            shape = RoundedCornerShape(28.dp),
-                            borderColor = CyanPulse.copy(alpha = 0.62f),
-                            tint = SurfaceCard.copy(alpha = 0.72f),
+                        .springPressScale(memoryBtnInteraction, 0.95f)
+                        .refGlassPill(
+                            shape = RoundedCornerShape(999.dp),
+                            borderColor = JarvisGlassPalette.CardBorder,
+                            borderWidth = 1.1.dp,
                             elevation = 10.dp
                         )
-                        .heightIn(min = 54.dp)
-                        .widthIn(min = 190.dp)
+                        .heightIn(min = 56.dp)
+                        .widthIn(min = 216.dp)
                         .testTag("home_bottom_memory_button")
                 ) {
                     Icon(
                         imageVector = JarvisIcons.Psychology,
                         contentDescription = null,
-                        tint = CyanPulse,
+                        tint = JarvisGlassPalette.CyanGlow,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(10.dp))
@@ -977,7 +1099,8 @@ fun TalkScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1098,11 +1221,23 @@ fun TalkScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Live transcript panel (Claude-style: User RIGHT bubble, Maya LEFT plain text)
+                // Live transcript panel with interruptible spring slide + scale transition (Ref 2)
                 AnimatedVisibility(
                     visible = uiState.liveTranscriptOpen && !showLiveOptionsPanel,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                    enter = slideInVertically(
+                        animationSpec = JarvisMotion.PanelSpringOffset,
+                        initialOffsetY = { it / 2 }
+                    ) + scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = JarvisMotion.PanelSpringFloat
+                    ) + fadeIn(tween(150)),
+                    exit = slideOutVertically(
+                        animationSpec = JarvisMotion.PanelSpringOffset,
+                        targetOffsetY = { it / 2 }
+                    ) + scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = JarvisMotion.PanelSpringFloat
+                    ) + fadeOut(tween(130))
                 ) {
                     LiveTranscriptPanel(
                         messages = uiState.liveTranscriptMessages,
@@ -1118,20 +1253,33 @@ fun TalkScreen(
                     )
                 }
 
-                // Live options panel toggled by tapping the avatar during live voice
+                // Live options panel with interruptible spring slide + scale transition (Ref 3)
                 AnimatedVisibility(
                     visible = showLiveOptionsPanel,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                    enter = slideInVertically(
+                        animationSpec = JarvisMotion.PanelSpringOffset,
+                        initialOffsetY = { it / 2 }
+                    ) + scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = JarvisMotion.PanelSpringFloat
+                    ) + fadeIn(tween(150)),
+                    exit = slideOutVertically(
+                        animationSpec = JarvisMotion.PanelSpringOffset,
+                        targetOffsetY = { it / 2 }
+                    ) + scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = JarvisMotion.PanelSpringFloat
+                    ) + fadeOut(tween(130))
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = SurfaceCard.copy(alpha = 0.94f),
-                        border = BorderStroke(1.2.dp, CyanPulse.copy(alpha = 0.6f)),
-                        shadowElevation = 12.dp,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 420.dp)
+                            .refGlassCard(
+                                shape = RoundedCornerShape(26.dp),
+                                borderColor = JarvisGlassPalette.CardBorder,
+                                elevation = 16.dp
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -1140,7 +1288,7 @@ fun TalkScreen(
                             .testTag("live_options_panel")
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
@@ -1150,11 +1298,12 @@ fun TalkScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(9.dp)
+                                            .size(10.dp)
                                             .clip(CircleShape)
                                             .background(EmeraldOk)
                                     )
@@ -1170,8 +1319,8 @@ fun TalkScreen(
                                                 }
                                             )
                                         ),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
+                                        fontWeight = FontWeight.Bold,
                                         color = TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1202,7 +1351,8 @@ fun TalkScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(
+                                val stopInteraction = remember { MutableInteractionSource() }
+                                Surface(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
                                             action = "STOP_SPEECH_TAP",
@@ -1211,18 +1361,43 @@ fun TalkScreen(
                                         )
                                         onStopSpeechOnly()
                                     },
+                                    interactionSource = stopInteraction,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Transparent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .springPressScale(stopInteraction, 0.94f)
+                                        .refGlassPill(
+                                            shape = RoundedCornerShape(999.dp),
+                                            borderColor = JarvisGlassPalette.PillBorder,
+                                            elevation = 4.dp
+                                        )
                                         .testTag("live_stop_speech_button")
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.live_options_stop_speech),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Icon(
+                                            imageVector = JarvisIcons.PauseCircleOutline,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.live_options_stop_speech),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Button(
+
+                                val endVoiceInteraction = remember { MutableInteractionSource() }
+                                Surface(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
                                             action = "END_VOICE_TAP",
@@ -1232,20 +1407,39 @@ fun TalkScreen(
                                         showLiveOptionsPanel = false
                                         mayaTapAction()
                                     },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = RoseAlert,
-                                        contentColor = Color.White
-                                    ),
+                                    interactionSource = endVoiceInteraction,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Transparent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .springPressScale(endVoiceInteraction, 0.94f)
+                                        .shadow(
+                                            elevation = 10.dp,
+                                            shape = RoundedCornerShape(999.dp),
+                                            spotColor = JarvisGlassPalette.ShadowCoralSpot
+                                        )
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(JarvisGlassPalette.endVoiceGradient())
+                                        .border(
+                                            BorderStroke(1.dp, Color(0x66FFC4CF)),
+                                            RoundedCornerShape(999.dp)
+                                        )
                                         .testTag("end_live_voice_button")
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.live_options_end_voice),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.live_options_end_voice),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
@@ -1253,7 +1447,8 @@ fun TalkScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(
+                                val memoryOptInteraction = remember { MutableInteractionSource() }
+                                Surface(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
                                             action = "MEMORY_HUB_OPEN",
@@ -1263,18 +1458,43 @@ fun TalkScreen(
                                         showLiveOptionsPanel = false
                                         onOpenMemory()
                                     },
+                                    interactionSource = memoryOptInteraction,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Transparent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .springPressScale(memoryOptInteraction, 0.94f)
+                                        .refGlassPill(
+                                            shape = RoundedCornerShape(999.dp),
+                                            borderColor = JarvisGlassPalette.PillBorder,
+                                            elevation = 4.dp
+                                        )
                                         .testTag("live_open_memory_button")
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.home_bottom_memory_button),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Icon(
+                                            imageVector = JarvisIcons.Psychology,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.home_bottom_memory_button),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                OutlinedButton(
+
+                                val settingsOptInteraction = remember { MutableInteractionSource() }
+                                Surface(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
                                             action = "SETTINGS_OPEN",
@@ -1284,38 +1504,71 @@ fun TalkScreen(
                                         showLiveOptionsPanel = false
                                         onOpenSettings()
                                     },
+                                    interactionSource = settingsOptInteraction,
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.Transparent,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
+                                        .springPressScale(settingsOptInteraction, 0.94f)
+                                        .refGlassPill(
+                                            shape = RoundedCornerShape(999.dp),
+                                            borderColor = JarvisGlassPalette.PillBorder,
+                                            elevation = 4.dp
+                                        )
                                         .testTag("live_open_settings_button")
                                 ) {
-                                    Text(
-                                        text = strings.navSettings,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Settings,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = strings.navSettings,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            val toggleTranscriptInteraction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "LIVE_TRANSCRIPT_TOGGLE",
+                                        screen = "Home",
+                                        source = "Home > Live Options Panel",
+                                        detail = "open=${!uiState.liveTranscriptOpen}"
+                                    )
+                                    onSetLiveTranscriptOpen(!uiState.liveTranscriptOpen)
+                                    showLiveOptionsPanel = false
+                                },
+                                interactionSource = toggleTranscriptInteraction,
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .springPressScale(toggleTranscriptInteraction, 0.95f)
+                                    .refGlassPill(
+                                        shape = RoundedCornerShape(999.dp),
+                                        borderColor = JarvisGlassPalette.PillBorder,
+                                        elevation = 4.dp
+                                    )
+                                    .testTag("live_toggle_transcript_button")
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        JarvisTerminalLog.recordUiTap(
-                                            action = "LIVE_TRANSCRIPT_TOGGLE",
-                                            screen = "Home",
-                                            source = "Home > Live Options Panel",
-                                            detail = "open=${!uiState.liveTranscriptOpen}"
-                                        )
-                                        onSetLiveTranscriptOpen(!uiState.liveTranscriptOpen)
-                                        showLiveOptionsPanel = false
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("live_toggle_transcript_button")
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = stringResource(
@@ -1325,6 +1578,8 @@ fun TalkScreen(
                                                 R.string.live_transcript_show_option
                                             }
                                         ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1351,6 +1606,7 @@ fun TalkScreen(
                         amplitude = uiState.audioAmplitude,
                         isOfflineMode = uiState.offlineModeEnabled
                     )
+                    val liveModeSwitchInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             val nextOffline = !uiState.offlineModeEnabled
@@ -1362,27 +1618,32 @@ fun TalkScreen(
                             )
                             onToggleOfflineMode(nextOffline)
                         },
+                        interactionSource = liveModeSwitchInteraction,
                         shape = RoundedCornerShape(999.dp),
-                        color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.22f) else CyanPulse.copy(alpha = 0.16f),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.72f) else CyanPulse.copy(alpha = 0.62f)
-                        ),
+                        color = Color.Transparent,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .heightIn(min = 48.dp)
+                            .springPressScale(liveModeSwitchInteraction, 0.93f)
+                            .refGlassPill(
+                                shape = RoundedCornerShape(999.dp),
+                                borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
+                                borderWidth = 1.2.dp,
+                                elevation = 8.dp,
+                                spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
+                            )
                             .testTag("live_mode_switch_button")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = stringResource(
                                     if (uiState.offlineModeEnabled) R.string.voice_mode_offline else R.string.voice_mode_online
                                 ),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (uiState.offlineModeEnabled) AmberWarn else CyanPulse,
+                                color = if (uiState.offlineModeEnabled) AmberWarn else JarvisGlassPalette.CyanGlow,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
@@ -1392,18 +1653,24 @@ fun TalkScreen(
             }
         }
 
-        // Always-visible Terminal button in top-right corner (PART 3: visible even during live voice).
+        // Always-visible Terminal button in top-right corner (rounded-square cyan glass matching Refs 2, 3, 4)
+        val terminalInteraction = remember { MutableInteractionSource() }
+        val terminalShape = RoundedCornerShape(14.dp)
         Surface(
-            shape = CircleShape,
-            color = SurfaceCard.copy(alpha = if (isLiveSessionActive) 0.78f else 0.56f),
-            border = BorderStroke(
-                1.dp,
-                if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.85f) else CyanPulse.copy(alpha = 0.45f)
-            ),
+            shape = terminalShape,
+            color = Color.Transparent,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 14.dp, end = 20.dp)
                 .minimumInteractiveComponentSize()
+                .springPressScale(terminalInteraction, 0.90f)
+                .refGlassPill(
+                    shape = terminalShape,
+                    borderColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.88f) else JarvisGlassPalette.ActiveCyanBorder,
+                    borderWidth = 1.2.dp,
+                    elevation = 10.dp,
+                    spotColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.45f) else JarvisGlassPalette.ShadowCyanSpot
+                )
                 .testTag("home_terminal_button_container")
         ) {
             IconButton(
@@ -1416,6 +1683,7 @@ fun TalkScreen(
                     onDismissCrashNotice()
                     onOpenTerminal()
                 },
+                interactionSource = terminalInteraction,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("home_terminal_button")
@@ -1423,8 +1691,8 @@ fun TalkScreen(
                 Icon(
                     imageVector = JarvisIcons.Terminal,
                     contentDescription = stringResource(R.string.home_terminal_button_desc),
-                    tint = if (hasLastCrashNotice) RoseAlert else CyanPulse,
-                    modifier = Modifier.size(24.dp)
+                    tint = if (hasLastCrashNotice) RoseAlert else JarvisGlassPalette.CyanGlow,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

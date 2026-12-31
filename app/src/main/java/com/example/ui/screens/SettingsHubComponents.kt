@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -75,8 +77,12 @@ import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.JarvisGlassPalette
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.springPressScale
 
 /**
  * Modular Settings Hub categories (v2.31).
@@ -124,6 +130,105 @@ fun SettingsCategory.icon(): ImageVector = when (this) {
  * (avoids expensive full-screen RenderEffect blurs on mid-range phones).
  */
 @Composable
+fun SettingsCategoryRow(
+    category: SettingsCategory,
+    badgeText: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val iconColor = when (category) {
+        SettingsCategory.LANGUAGE -> Color(0xFF33D4FF)
+        SettingsCategory.VOICE -> Color(0xFF33D4FF)
+        SettingsCategory.MAYA -> Color(0xFF3BE3C8)
+        SettingsCategory.SKILLS -> Color(0xFF42A5F5)
+        SettingsCategory.MEMORY -> Color(0xFF2CE3B5)
+        SettingsCategory.MUSIC -> Color(0xFF5CE1E6)
+        SettingsCategory.PHONE_CONTROL -> Color(0xFF4DD0E1)
+        SettingsCategory.CAPABILITIES -> Color(0xFF2CE3B5)
+        SettingsCategory.PERMISSIONS -> Color(0xFFFFB74D)
+        SettingsCategory.DIAGNOSTICS -> Color(0xFFFF7A99)
+        SettingsCategory.UPDATES -> Color(0xFF33E2FF)
+        SettingsCategory.BATTERY -> Color(0xFF81C784)
+        SettingsCategory.ADVANCED -> Color(0xFF90CAF9)
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .springPressScale(interaction, 0.975f)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(color = JarvisGlassPalette.CyanGlow.copy(alpha = 0.22f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(category.testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconColor.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = category.icon(),
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(category.titleRes),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(category.descRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary.copy(alpha = 0.85f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 26.dp)
+                    .clip(CircleShape)
+                    .background(JarvisGlassPalette.BadgePillFill)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = JarvisGlassPalette.CyanGlow,
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TextSecondary.copy(alpha = 0.72f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
 fun SettingsCategoryCard(
     category: SettingsCategory,
     badgeText: String? = null,
@@ -139,67 +244,11 @@ fun SettingsCategoryCard(
         color = SurfaceCard.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, JarvisGlass.BorderLight)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = category.icon(),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(category.titleRes),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!badgeText.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(category.descRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        SettingsCategoryRow(
+            category = category,
+            badgeText = badgeText,
+            onClick = onClick
+        )
     }
 }
 

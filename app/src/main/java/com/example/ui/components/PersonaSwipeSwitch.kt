@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -30,24 +29,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AssistantPersona
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.CyanPulse
-import com.example.ui.theme.JarvisGlass
-import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.JarvisGlassPalette
 import com.example.ui.theme.TextPrimary
-
-private val MayaSwitchRose = Color(0xFFFF8AA6)
+import com.example.ui.theme.springPressScale
 
 /**
- * Large central swipe/tap switch between Jarvis and Maya personas (v2.37).
+ * Glassmorphic central swipe/tap switch between Jarvis and Maya personas (v2.57).
+ * Uses glowing coral/cyan gradient thumb and interruptible iOS-like spring physics.
  */
 @Composable
 fun PersonaSwipeSwitch(
@@ -59,18 +59,28 @@ fun PersonaSwipeSwitch(
     modifier: Modifier = Modifier
 ) {
     val isMaya = activePersona == AssistantPersona.MAYA
-    val accentColor by animateColorAsState(
-        targetValue = if (isMaya) MayaSwitchRose else CyanPulse,
+    val borderAccent by animateColorAsState(
+        targetValue = if (isMaya) JarvisGlassPalette.MayaCoralStart.copy(alpha = 0.55f) else CyanPulse.copy(alpha = 0.55f),
         label = "persona_switch_accent"
     )
     var cumulativeDragPx by remember { mutableFloatStateOf(0f) }
+    val jarvisInteraction = remember { MutableInteractionSource() }
+    val mayaInteraction = remember { MutableInteractionSource() }
 
     Surface(
-        shape = RoundedCornerShape(50),
-        color = SurfaceCard.copy(alpha = 0.85f),
-        border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, borderAccent),
         modifier = modifier
             .height(58.dp)
+            .shadow(
+                elevation = 12.dp,
+                shape = RoundedCornerShape(999.dp),
+                ambientColor = JarvisGlassPalette.ShadowAmbient,
+                spotColor = if (isMaya) JarvisGlassPalette.ShadowCoralSpot else JarvisGlassPalette.ShadowCyanSpot
+            )
+            .clip(RoundedCornerShape(999.dp))
+            .background(JarvisGlassPalette.cardBrush())
             .semantics { contentDescription = accessibilityDesc }
             .testTag("persona_switch_row")
             .pointerInput(activePersona) {
@@ -97,8 +107,8 @@ fun PersonaSwipeSwitch(
             val thumbOffset by animateDpAsState(
                 targetValue = if (isMaya) halfWidth else 0.dp,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
+                    dampingRatio = 0.74f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
                 ),
                 label = "persona_switch_thumb"
             )
@@ -108,8 +118,16 @@ fun PersonaSwipeSwitch(
                     .offset(x = thumbOffset)
                     .width(halfWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
-                    .background(accentColor)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = RoundedCornerShape(999.dp),
+                        spotColor = if (isMaya) JarvisGlassPalette.ShadowCoralSpot else JarvisGlassPalette.ShadowCyanSpot
+                    )
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        if (isMaya) JarvisGlassPalette.mayaGradient()
+                        else JarvisGlassPalette.jarvisGradient()
+                    )
             )
 
             Row(modifier = Modifier.fillMaxSize()) {
@@ -117,10 +135,11 @@ fun PersonaSwipeSwitch(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
+                        .springPressScale(jarvisInteraction, pressedScale = 0.94f)
+                        .clip(RoundedCornerShape(999.dp))
                         .testTag("persona_jarvis")
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = jarvisInteraction,
                             indication = null
                         ) { onSelectPersona(AssistantPersona.JARVIS) },
                     contentAlignment = Alignment.Center
@@ -129,18 +148,21 @@ fun PersonaSwipeSwitch(
                         text = jarvisLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (!isMaya) FontWeight.Bold else FontWeight.Medium,
-                        color = if (!isMaya) BgObsidian else TextPrimary,
-                        maxLines = 1
+                        color = if (!isMaya) BgObsidian else TextPrimary.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
+                        .springPressScale(mayaInteraction, pressedScale = 0.94f)
+                        .clip(RoundedCornerShape(999.dp))
                         .testTag("persona_maya")
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = mayaInteraction,
                             indication = null
                         ) { onSelectPersona(AssistantPersona.MAYA) },
                     contentAlignment = Alignment.Center
@@ -149,8 +171,10 @@ fun PersonaSwipeSwitch(
                         text = mayaLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (isMaya) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isMaya) BgObsidian else TextPrimary,
-                        maxLines = 1
+                        color = if (isMaya) Color.White else TextPrimary.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     )
                 }
             }

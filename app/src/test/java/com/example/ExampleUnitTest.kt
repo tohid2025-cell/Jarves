@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(67, BuildConfig.VERSION_CODE)
-        assertEquals("2.56", BuildConfig.VERSION_NAME)
+        assertEquals(68, BuildConfig.VERSION_CODE)
+        assertEquals("2.57", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(67, parsed!!.versionCode)
-        assertEquals("2.56", parsed.versionName)
+        assertEquals(68, parsed!!.versionCode)
+        assertEquals("2.57", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.56"))
-        assertTrue(parsed.changelogBn.contains("v2.56"))
+        assertTrue(parsed.changelogEn.contains("v2.57"))
+        assertTrue(parsed.changelogBn.contains("v2.57"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.56 / 67)
-        assertEquals(67, BuildConfig.VERSION_CODE)
-        assertEquals("2.56", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.57 / 68)
+        assertEquals(68, BuildConfig.VERSION_CODE)
+        assertEquals("2.57", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4054,6 +4054,41 @@ class ExampleUnitTest {
         v256Stages.forEach { st ->
             assertTrue("Copy Full Log must include stage=$st", fullLog.contains(st))
         }
+    }
+
+    @Test
+    fun v257MotionTokensGlassPaletteAndVersionTest() {
+        assertEquals(68, BuildConfig.VERSION_CODE)
+        assertEquals("2.57", BuildConfig.VERSION_NAME)
+
+        // Motion press-scale helper clamps safely
+        assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
+        assertEquals(0.92f, com.example.ui.theme.JarvisMotion.targetPressScale(true, 0.92f), 0.0001f)
+        assertEquals(0.80f, com.example.ui.theme.JarvisMotion.targetPressScale(true, 0.10f), 0.0001f)
+        assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(true, 1.50f), 0.0001f)
+
+        // All spring specs are valid physics springs with positive stiffness and damping
+        val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
+        val panelSpring = com.example.ui.theme.JarvisMotion.PanelSpringFloat
+        val bubbleResize = com.example.ui.theme.JarvisMotion.BubbleResizeSpring
+        val screenSpring = com.example.ui.theme.JarvisMotion.ScreenTransitionSpring
+        val thumbSpring = com.example.ui.theme.JarvisMotion.SegmentThumbSpring
+        listOf(buttonSpring, panelSpring, bubbleResize, screenSpring, thumbSpring).forEach { sp ->
+            assertTrue("Spring damping must be > 0", sp.dampingRatio > 0f && sp.dampingRatio <= 1f)
+            assertTrue("Spring stiffness must be > 0", sp.stiffness > 0f)
+        }
+        assertTrue(com.example.ui.theme.JarvisMotion.BubbleReturnSpring.stiffness > 0f)
+        assertTrue(com.example.ui.theme.JarvisMotion.PanelSpringOffset.stiffness > 0f)
+
+        // Glass palette tokens are translucent / non-empty brushes
+        org.junit.Assert.assertNotNull(com.example.ui.theme.JarvisGlassPalette.cardBrush())
+        org.junit.Assert.assertNotNull(com.example.ui.theme.JarvisGlassPalette.pillBrush())
+        org.junit.Assert.assertNotNull(com.example.ui.theme.JarvisGlassPalette.mayaGradient())
+        org.junit.Assert.assertNotNull(com.example.ui.theme.JarvisGlassPalette.endVoiceGradient())
+        org.junit.Assert.assertNotNull(com.example.ui.theme.JarvisGlassPalette.jarvisGradient())
+
+        // Bundled vector icon for Stop Speech pill is valid
+        assertEquals("PauseCircleOutline", com.example.ui.theme.JarvisIcons.PauseCircleOutline.name)
     }
 }
 
