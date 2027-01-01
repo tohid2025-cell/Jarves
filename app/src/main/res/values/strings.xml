@@ -1112,6 +1112,8 @@
     <string name="skills_voice_not_found">Could not find that skill in the available list.</string>
     <string name="skills_voice_downloading_fmt">Downloading skill: %1$s</string>
     <string name="live_transcript_waveform_desc">Animated live voice waveform</string>
+    <string name="home_update_dot_desc">New update available — tap to open Updates</string>
+    <string name="update_badge_new">New</string>
 </resources>
 
 

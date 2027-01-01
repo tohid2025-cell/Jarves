@@ -2360,6 +2360,39 @@ class ExampleRobolectricTest {
             assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
         }
     }
+
+    @Test
+    fun v260RobolectricUpdateDotAndInstallStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        assertEquals("New update available — tap to open Updates", enRes.getString(R.string.home_update_dot_desc))
+        assertEquals("নতুন আপডেট আছে — আপডেট খুলতে ট্যাপ করুন", bnRes.getString(R.string.home_update_dot_desc))
+        assertEquals("New", enRes.getString(R.string.update_badge_new))
+        assertEquals("নতুন", bnRes.getString(R.string.update_badge_new))
+
+        // Verify install & Maya bubble resize strings remain intact in EN & BN
+        listOf(
+            R.string.update_ready_banner,
+            R.string.update_install_button,
+            R.string.str_update_install_now_button,
+            R.string.maya_bubble_size_title,
+            R.string.maya_bubble_size_small,
+            R.string.maya_bubble_size_large,
+            R.string.maya_bubble_drag_hint,
+            R.string.maya_bubble_content_desc
+        ).forEach { resId ->
+            assertTrue("EN string must be non-blank for $resId", enRes.getString(resId).isNotBlank())
+            assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
+        }
+    }
 }
 
 

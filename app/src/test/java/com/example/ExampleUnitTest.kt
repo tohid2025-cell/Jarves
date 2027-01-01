@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(70, BuildConfig.VERSION_CODE)
-        assertEquals("2.59", BuildConfig.VERSION_NAME)
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(70, parsed!!.versionCode)
-        assertEquals("2.59", parsed.versionName)
+        assertEquals(71, parsed!!.versionCode)
+        assertEquals("2.60", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.59"))
-        assertTrue(parsed.changelogBn.contains("v2.59"))
+        assertTrue(parsed.changelogEn.contains("v2.60"))
+        assertTrue(parsed.changelogBn.contains("v2.60"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.59 / 70)
-        assertEquals(70, BuildConfig.VERSION_CODE)
-        assertEquals("2.59", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.60 / 71)
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(70, BuildConfig.VERSION_CODE)
-        assertEquals("2.59", BuildConfig.VERSION_NAME)
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(70, BuildConfig.VERSION_CODE)
-        assertEquals("2.59", BuildConfig.VERSION_NAME)
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4110,8 +4110,8 @@ class ExampleUnitTest {
 
     @Test
     fun v259LiveWaveformMathAndVersionTest() {
-        assertEquals(70, BuildConfig.VERSION_CODE)
-        assertEquals("2.59", BuildConfig.VERSION_NAME)
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
 
         val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
         assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
@@ -4141,6 +4141,24 @@ class ExampleUnitTest {
         val edgeAlpha = com.example.ui.components.LiveWaveformMath.barAlpha(0, bars, 1.2f, false)
         assertTrue(midAlpha in 0.22f..0.96f && midAlpha > edgeAlpha)
         assertTrue(edgeAlpha in 0.22f..0.96f)
+    }
+
+    @Test
+    fun v260MayaBubbleDefaultsAndUpdateIndicatorTest() {
+        assertEquals(71, BuildConfig.VERSION_CODE)
+        assertEquals("2.60", BuildConfig.VERSION_NAME)
+
+        // Restored larger default Maya bubble size and Large preset
+        assertEquals(184f, com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP, 0.01f)
+        assertEquals(216f, com.example.model.MayaBubbleDefaults.LARGE_SIZE_DP, 0.01f)
+        assertTrue(com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP >= 180f)
+        assertEquals(88f, com.example.model.MayaBubbleDefaults.sanitizeSizeDp(20f), 0.01f)
+        assertEquals(240f, com.example.model.MayaBubbleDefaults.sanitizeSizeDp(500f), 0.01f)
+        assertEquals(184f, com.example.model.MayaBubbleDefaults.sanitizeSizeDp(Float.NaN), 0.01f)
+
+        // Spring return & resize specs remain active and valid
+        assertTrue(com.example.ui.theme.JarvisMotion.BubbleReturnSpring.stiffness > 0f)
+        assertTrue(com.example.ui.theme.JarvisMotion.BubbleResizeSpring.stiffness > 0f)
     }
 }
 

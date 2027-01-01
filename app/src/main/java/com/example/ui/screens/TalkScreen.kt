@@ -157,6 +157,8 @@ fun TalkScreen(
     onToggleOfflineMode: (Boolean) -> Unit = {},
     activeSkillNames: List<String> = emptyList(),
     apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
+    hasUpdateAvailable: Boolean = false,
+    onOpenUpdates: () -> Unit = onOpenSettings,
     onInstallUpdateClick: () -> Unit = {},
     onOpenInstallPermissionSettings: () -> Unit = {},
     openTextInputTrigger: Int = 0,
@@ -367,38 +369,75 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val settingsInteraction = remember { MutableInteractionSource() }
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .springPressScale(settingsInteraction, 0.90f)
-                                .refGlassPill(
-                                    shape = CircleShape,
-                                    borderColor = JarvisGlassPalette.PillBorder,
-                                    elevation = 0.dp
-                                )
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    JarvisTerminalLog.recordUiTap(
-                                        action = "SETTINGS_OPEN",
-                                        screen = "Home",
-                                        source = "Home > Top-right Settings Gear"
-                                    )
-                                    onOpenSettings()
-                                },
-                                interactionSource = settingsInteraction,
+                        val dotColor = if (apkUpdateState is ApkUpdateUiState.ReadyToInstall) {
+                            EmeraldOk
+                        } else {
+                            RoseAlert
+                        }
+                        Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Transparent,
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("home_settings_gear_button")
+                                    .size(48.dp)
+                                    .springPressScale(settingsInteraction, 0.90f)
+                                    .refGlassPill(
+                                        shape = CircleShape,
+                                        borderColor = JarvisGlassPalette.PillBorder,
+                                        elevation = 0.dp
+                                    )
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Settings,
-                                    contentDescription = strings.navSettings,
-                                    tint = Color(0xFFBDE6F2),
-                                    modifier = Modifier.size(23.dp)
-                                )
+                                IconButton(
+                                    onClick = {
+                                        JarvisTerminalLog.recordUiTap(
+                                            action = "SETTINGS_OPEN",
+                                            screen = "Home",
+                                            source = "Home > Top-right Settings Gear"
+                                        )
+                                        onOpenSettings()
+                                    },
+                                    interactionSource = settingsInteraction,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("home_settings_gear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = strings.navSettings,
+                                        tint = Color(0xFFBDE6F2),
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
+                            }
+                            if (hasUpdateAvailable) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(
+                                            onClickLabel = stringResource(R.string.home_update_dot_desc)
+                                        ) {
+                                            JarvisTerminalLog.recordUiTap(
+                                                action = "UPDATE_DOT_TAP",
+                                                screen = "Home",
+                                                source = "Home > Settings Update Dot"
+                                            )
+                                            onOpenUpdates()
+                                        }
+                                        .testTag("home_update_indicator_dot"),
+                                    contentAlignment = Alignment.TopEnd
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp, end = 4.dp)
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(BgObsidian)
+                                            .padding(1.5.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                }
                             }
                         }
                         // Reserve space for the always-visible pinned Terminal button overlay
@@ -1139,7 +1178,7 @@ fun TalkScreen(
         // Floating avatar bubble — draggable to any edge (springs back on release), pinch-resizable.
         // Generous breathing space between Maya orb and bottom controls (Ref Image 1)
         val isAnyLivePanelOpen = isLiveSessionActive && (uiState.liveTranscriptOpen || showLiveOptionsPanel)
-        val idleAvatarBottomPad = if (maxHeight < 760.dp) 142.dp else 166.dp
+        val idleAvatarBottomPad = if (maxHeight < 760.dp) 136.dp else 156.dp
         MayaAvatarBubble(
             voiceState = uiState.voiceState,
             amplitude = uiState.audioAmplitude,

@@ -272,7 +272,7 @@ fun MayaAnimatedPortrait(
             )
         }
 
-        val innerSize = size * 0.76f
+        val innerSize = size * 0.78f
         Box(
             modifier = Modifier
                 .size(innerSize)

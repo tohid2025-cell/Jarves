@@ -1112,6 +1112,8 @@
     <string name="skills_voice_not_found">তালিকায় এই স্কিলটি পাওয়া যায়নি।</string>
     <string name="skills_voice_downloading_fmt">স্কিল ডাউনলোড হচ্ছে: %1$s</string>
     <string name="live_transcript_waveform_desc">চলমান লাইভ ভয়েস ওয়েভফর্ম</string>
+    <string name="home_update_dot_desc">নতুন আপডেট আছে — আপডেট খুলতে ট্যাপ করুন</string>
+    <string name="update_badge_new">নতুন</string>
 </resources>
 
 

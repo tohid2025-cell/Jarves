@@ -278,6 +278,8 @@ fun SettingsScreen(
     onRefreshOfflineModels: () -> Unit = {},
     onBack: () -> Unit = {},
     scrollToSpeakerTrigger: Int = 0,
+    openUpdatesTrigger: Int = 0,
+    onConsumeOpenUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = AppStrings.forLanguage(uiState.language)
@@ -452,6 +454,13 @@ fun SettingsScreen(
             selectedCategory = SettingsCategory.VOICE
             delay(220L)
             speakerSectionRequester.bringIntoView()
+        }
+    }
+
+    LaunchedEffect(openUpdatesTrigger) {
+        if (openUpdatesTrigger > 0) {
+            selectedCategory = SettingsCategory.UPDATES
+            onConsumeOpenUpdates()
         }
     }
 
@@ -903,6 +912,16 @@ fun SettingsScreen(
                                         SettingsCategory.CAPABILITIES -> "${uiState.capabilities.count { it.status == com.example.domain.CapabilityStatus.ENABLED }}/${uiState.capabilities.size.coerceAtLeast(12)}"
                                         SettingsCategory.SKILLS -> if (installedSkills.any { it.enabled }) "${installedSkills.count { it.enabled }}" else null
                                         SettingsCategory.MUSIC -> if (uiState.musicSavedUrls.isNotEmpty() || uiState.localMusicTracks.isNotEmpty()) "${uiState.musicSavedUrls.size + uiState.localMusicTracks.size}" else null
+                                        SettingsCategory.UPDATES -> if (
+                                            uiState.updateCheckResult is UpdateCheckResult.UpdateAvailable ||
+                                            apkUpdateState is ApkUpdateUiState.ReadyToInstall ||
+                                            apkUpdateState is ApkUpdateUiState.NeedsInstallPermission ||
+                                            apkUpdateState is ApkUpdateUiState.Downloading
+                                        ) {
+                                            androidx.compose.ui.res.stringResource(com.example.R.string.update_badge_new)
+                                        } else {
+                                            null
+                                        }
                                         else -> null
                                     }
                                     SettingsCategoryRow(
@@ -4309,6 +4328,50 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
+                                    is ApkUpdateUiState.ReadyToInstall -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = EmeraldOk.copy(alpha = 0.16f),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                EmeraldOk.copy(alpha = 0.7f)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_update_ready_card")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = androidx.compose.ui.res.stringResource(com.example.R.string.update_ready_banner),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = EmeraldOk
+                                                )
+                                                Button(
+                                                    onClick = onRetryInAppInstall,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = EmeraldOk,
+                                                        contentColor = BgObsidian
+                                                    ),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("settings_install_update_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = JarvisIcons.SystemUpdate,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(strings.updateInstallNowButton)
+                                                }
+                                            }
+                                        }
+                                    }
                                     is ApkUpdateUiState.NeedsInstallPermission -> {
                                         Text(
                                             text = "${strings.updateInstallPermissionTitle}: ${strings.updateInstallPermissionDesc}",
@@ -4387,6 +4450,62 @@ fun SettingsScreen(
                         }
                     }
                     else -> Unit
+                }
+
+                // Also show inline Download/Ready-to-Install status if user opened Updates right after a completed download
+                if (uiState.updateCheckResult !is UpdateCheckResult.UpdateAvailable &&
+                    apkUpdateState is ApkUpdateUiState.ReadyToInstall
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = EmeraldOk.copy(alpha = 0.16f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_standalone_update_ready_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(com.example.R.string.update_ready_banner),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EmeraldOk
+                            )
+                            Button(
+                                onClick = onRetryInAppInstall,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldOk,
+                                    contentColor = BgObsidian
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_install_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = JarvisIcons.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.updateInstallNowButton)
+                            }
+                        }
+                    }
+                } else if (uiState.updateCheckResult !is UpdateCheckResult.UpdateAvailable &&
+                    apkUpdateState is ApkUpdateUiState.Downloading
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = { apkUpdateState.progress },
+                        color = CyanPulse,
+                        trackColor = Color.White.copy(alpha = 0.16f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 

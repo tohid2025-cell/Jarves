@@ -1,7 +1,7 @@
 {
-  "versionCode": 70,
-  "versionName": "2.59",
+  "versionCode": 71,
+  "versionName": "2.60",
   "apk_path": "apk/Jarvis.apk",
-  "changelog_en": "v2.59: Refines Home and Live voice layouts to match reference proportions on deep-obsidian border-first glass without heavy shadows or blur. Enforces single-line ellipsis (...) on the active skills pill so long names never break layout. Adds ultra-slim 48.dp Jarvis/Maya toggle and bottom pills with clean breathing room below the Maya orb. Live voice mode now shows only the orb, top-right Terminal button, Live Transcript panel, and bottom status pills (hiding Home controls and mini player while live). Upgrades Live Transcript with a 60 FPS GPU-accelerated animated Canvas waveform and rhythmic edge dots alongside undulating orb aura rings and Home side soundwaves.",
-  "changelog_bn": "v2.59: রেফারেন্স ছবির মতো হোম ও লাইভ ভয়েস লেআউট গভীর-কালো (obsidian) বর্ডার-ফার্স্ট হালকা কাচের স্তরে সাজানো হয়েছে (ভারী ছায়া বা বেশি ব্লার ছাড়া)। চালু স্কিলের পিলটি এক লাইনে রেখে বড় নাম হলে '...' দিয়ে কাটবে যাতে লেআউট না ভাঙে। জারভিস/মায়া স্যুইচ ও নিচের বাটনগুলো আরও স্লিম করা হয়েছে এবং মায়ার অর্ব ও নিচের বাটনের মধ্যে পরিষ্কার খালি জায়গা রাখা হয়েছে। লাইভ অবস্থায় শুধু মায়ার অর্ব, টার্মিনাল আইকন, লাইভ ট্রান্সক্রিপ্ট প্যানেল ও নিচের স্ট্যাটাস পিল দেখাবে (বাকি সব ও মিনি প্লেয়ার লুকানো থাকবে)। লাইভ ট্রান্সক্রিপ্টে ৬০ FPS চলমান ওয়েভফর্ম ও ডট এবং অর্বের চারপাশে মসৃণ সাউন্ডওয়েভ অরা যুক্ত হয়েছে।"
+  "changelog_en": "v2.60: Restores larger default Maya bubble size (184.dp, Large preset 216.dp) while preserving full drag, pinch-resize, slider resize, and spring snap-back return. Restores an inline Install Update button right inside Settings > Updates as soon as download finishes (while keeping the Home install banner too). Adds a glowing update indicator dot next to the Settings gear on Home whenever an update is available or downloading; tapping it opens Settings > Updates directly.",
+  "changelog_bn": "v2.60: মায়া বাবলের ডিফল্ট আকার আবার বড় (১৮৪ dp, বড় প্রিসেট ২১৬ dp) করা হয়েছে এবং ড্র্যাগ, চিমটি/স্লাইডার দিয়ে ছোট-বড় ও স্প্রিং দিয়ে ফিরে আসার সব সুবিধা অক্ষুণ্ন রাখা হয়েছে। আপডেট ডাউনলোড শেষ হলে সেটিংস > আপডেট প্যানেলেই ইনস্টল বাটন দেখাবে (হোম স্ক্রিনেও থাকবে)। নতুন আপডেট থাকলে হোম স্ক্রিনের সেটিংস গিয়ারের পাশে একটি উজ্জ্বল বিন্দু দেখাবে, যাতে চাপলে সরাসরি আপডেট প্যানেল খুলবে।"
 }

@@ -124,8 +124,14 @@ fun JarvisApp(
     val currentRoute = backStackEntry?.destination?.route ?: JarvisRoutes.TALK
     val snackbarHostState = remember { SnackbarHostState() }
     var scrollToSpeakerTrigger by remember { mutableIntStateOf(0) }
+    var openUpdatesTrigger by remember { mutableIntStateOf(0) }
     var openTextInputTrigger by remember { mutableIntStateOf(0) }
     var crashAnrEventCount by remember { mutableIntStateOf(0) }
+
+    val hasUpdateAvailable = uiState.updateCheckResult is com.example.data.network.UpdateCheckResult.UpdateAvailable ||
+        apkUpdateState is com.example.data.network.ApkUpdateUiState.ReadyToInstall ||
+        apkUpdateState is com.example.data.network.ApkUpdateUiState.NeedsInstallPermission ||
+        apkUpdateState is com.example.data.network.ApkUpdateUiState.Downloading
 
     val hasLastCrashNotice by JarvisTerminalLog.lastCrashNoticePending.collectAsStateWithLifecycle()
 
@@ -440,6 +446,11 @@ fun JarvisApp(
                         onSetLiveTranscriptOpen = viewModel::setLiveTranscriptOpen,
                         activeSkillNames = activeSkillNames,
                         apkUpdateState = apkUpdateState,
+                        hasUpdateAvailable = hasUpdateAvailable,
+                        onOpenUpdates = {
+                            openUpdatesTrigger += 1
+                            navigateTo(JarvisRoutes.SETTINGS)
+                        },
                         onInstallUpdateClick = viewModel::retryInAppInstall,
                         onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                         openTextInputTrigger = openTextInputTrigger,
@@ -573,6 +584,8 @@ fun JarvisApp(
                         onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                         onRetryInAppInstall = viewModel::retryInAppInstall,
                         apkUpdateState = apkUpdateState,
+                        openUpdatesTrigger = openUpdatesTrigger,
+                        onConsumeOpenUpdates = { openUpdatesTrigger = 0 },
                         onDownloadCustomModel = viewModel::downloadCustomModel,
                         customModelDownloadState = customModelDownloadState,
                         offlinePacks = offlinePacks,

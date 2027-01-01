@@ -22,8 +22,8 @@ object MayaBubbleDefaults {
     const val MIN_SIZE_DP = 88f
     const val MAX_SIZE_DP = 240f
     const val SMALL_SIZE_DP = 112f
-    const val DEFAULT_SIZE_DP = 152f
-    const val LARGE_SIZE_DP = 204f
+    const val DEFAULT_SIZE_DP = 184f
+    const val LARGE_SIZE_DP = 216f
 
     fun sanitizeSizeDp(raw: Float): Float =
         if (raw.isFinite()) raw.coerceIn(MIN_SIZE_DP, MAX_SIZE_DP) else DEFAULT_SIZE_DP
