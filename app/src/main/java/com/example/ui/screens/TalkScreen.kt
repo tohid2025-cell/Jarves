@@ -98,7 +98,9 @@ import com.example.model.AiProvider
 import com.example.model.AssistantPersona
 import com.example.model.VoiceSessionState
 import com.example.ui.JarvisUiState
+import com.example.data.network.UpdateCheckResult
 import com.example.ui.components.HomeMiniMusicPlayer
+import com.example.ui.components.HomeUpdatePanelDialog
 import com.example.ui.components.JarvisAppIconBadge
 import com.example.ui.components.JarvisFullScreenHologramBackdrop
 import com.example.ui.components.LiveStatusSoundBar
@@ -158,7 +160,12 @@ fun TalkScreen(
     activeSkillNames: List<String> = emptyList(),
     apkUpdateState: ApkUpdateUiState = ApkUpdateUiState.Idle,
     hasUpdateAvailable: Boolean = false,
+    homeUpdatePanelOpen: Boolean = false,
     onOpenUpdates: () -> Unit = onOpenSettings,
+    onUpdateButtonClick: () -> Unit = onOpenUpdates,
+    onDismissUpdatePanel: () -> Unit = {},
+    onStartUpdateDownload: (String) -> Unit = {},
+    onCheckUpdatesNow: () -> Unit = {},
     onInstallUpdateClick: () -> Unit = {},
     onOpenInstallPermissionSettings: () -> Unit = {},
     openTextInputTrigger: Int = 0,
@@ -337,24 +344,27 @@ fun TalkScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         JarvisAppIconBadge(
                             choice = uiState.appIconChoice,
                             contentDescription = strings.jarvisLogoDesc,
-                            size = 42.dp,
+                            size = 40.dp,
                             modifier = Modifier.testTag("home_app_icon_badge")
                         )
                         Text(
                             text = strings.appTitle,
                             style = MaterialTheme.typography.headlineLarge.copy(
-                                fontSize = 32.sp,
+                                fontSize = 28.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("home_jarvis_title")
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("home_jarvis_title")
                         )
                         Icon(
                             imageVector = JarvisIcons.AutoAwesome,
@@ -369,7 +379,45 @@ fun TalkScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val settingsInteraction = remember { MutableInteractionSource() }
-                        val dotColor = if (apkUpdateState is ApkUpdateUiState.ReadyToInstall) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .springPressScale(settingsInteraction, 0.90f)
+                                .refGlassPill(
+                                    shape = CircleShape,
+                                    borderColor = JarvisGlassPalette.PillBorder,
+                                    elevation = 0.dp
+                                )
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    JarvisTerminalLog.recordUiTap(
+                                        action = "SETTINGS_OPEN",
+                                        screen = "Home",
+                                        source = "Home > Top-right Settings Gear"
+                                    )
+                                    onOpenSettings()
+                                },
+                                interactionSource = settingsInteraction,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_settings_gear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = strings.navSettings,
+                                    tint = Color(0xFFBDE6F2),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        // v2.61 FIX 1: Dedicated Update button between Settings gear and Terminal icon
+                        val updateInteraction = remember { MutableInteractionSource() }
+                        val isCheckingUpdate = uiState.updateCheckResult is UpdateCheckResult.Checking
+                        val badgeColor = if (apkUpdateState is ApkUpdateUiState.ReadyToInstall) {
                             EmeraldOk
                         } else {
                             RoseAlert
@@ -380,66 +428,63 @@ fun TalkScreen(
                                 color = Color.Transparent,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .springPressScale(settingsInteraction, 0.90f)
+                                    .springPressScale(updateInteraction, 0.90f)
                                     .refGlassPill(
                                         shape = CircleShape,
-                                        borderColor = JarvisGlassPalette.PillBorder,
+                                        borderColor = if (hasUpdateAvailable) {
+                                            badgeColor.copy(alpha = 0.85f)
+                                        } else {
+                                            JarvisGlassPalette.PillBorder
+                                        },
                                         elevation = 0.dp
                                     )
                             ) {
                                 IconButton(
                                     onClick = {
                                         JarvisTerminalLog.recordUiTap(
-                                            action = "SETTINGS_OPEN",
+                                            action = "UPDATE_BUTTON_TAP",
                                             screen = "Home",
-                                            source = "Home > Top-right Settings Gear"
+                                            source = "Home > Top-right Update Button"
                                         )
-                                        onOpenSettings()
+                                        onUpdateButtonClick()
                                     },
-                                    interactionSource = settingsInteraction,
+                                    interactionSource = updateInteraction,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .testTag("home_settings_gear_button")
+                                        .testTag("home_update_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Settings,
-                                        contentDescription = strings.navSettings,
-                                        tint = Color(0xFFBDE6F2),
-                                        modifier = Modifier.size(23.dp)
-                                    )
+                                    if (isCheckingUpdate) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            color = JarvisGlassPalette.CyanGlow,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = JarvisIcons.SystemUpdate,
+                                            contentDescription = stringResource(R.string.home_update_button_desc),
+                                            tint = if (hasUpdateAvailable) badgeColor else Color(0xFFBDE6F2),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (hasUpdateAvailable) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .minimumInteractiveComponentSize()
-                                        .clickable(
-                                            onClickLabel = stringResource(R.string.home_update_dot_desc)
-                                        ) {
-                                            JarvisTerminalLog.recordUiTap(
-                                                action = "UPDATE_DOT_TAP",
-                                                screen = "Home",
-                                                source = "Home > Settings Update Dot"
-                                            )
-                                            onOpenUpdates()
-                                        }
-                                        .testTag("home_update_indicator_dot"),
-                                    contentAlignment = Alignment.TopEnd
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 4.dp, end = 4.dp)
-                                            .size(11.dp)
-                                            .clip(CircleShape)
-                                            .background(BgObsidian)
-                                            .padding(1.5.dp)
-                                            .clip(CircleShape)
-                                            .background(dotColor)
-                                    )
-                                }
+                                        .padding(top = 5.dp, end = 5.dp)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(BgObsidian)
+                                        .padding(1.5.dp)
+                                        .clip(CircleShape)
+                                        .background(badgeColor)
+                                        .testTag("home_update_indicator_dot")
+                                )
                             }
                         }
+
                         // Reserve space for the always-visible pinned Terminal button overlay
                         Spacer(Modifier.width(48.dp))
                     }
@@ -1733,6 +1778,19 @@ fun TalkScreen(
                     modifier = Modifier.size(22.dp)
                 )
             }
+        }
+
+        if (homeUpdatePanelOpen) {
+            HomeUpdatePanelDialog(
+                language = uiState.language,
+                updateCheckResult = uiState.updateCheckResult,
+                apkUpdateState = apkUpdateState,
+                onCheckAgain = onCheckUpdatesNow,
+                onStartDownload = onStartUpdateDownload,
+                onInstallClick = onInstallUpdateClick,
+                onOpenPermissionSettings = onOpenInstallPermissionSettings,
+                onDismiss = onDismissUpdatePanel
+            )
         }
     }
 }

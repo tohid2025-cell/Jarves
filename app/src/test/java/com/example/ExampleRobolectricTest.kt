@@ -2393,6 +2393,36 @@ class ExampleRobolectricTest {
             assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
         }
     }
+
+    @Test
+    fun v261RobolectricHomeUpdateStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        assertEquals("Check for app updates", enRes.getString(R.string.home_update_button_desc))
+        assertEquals("অ্যাপ আপডেট যাচাই করুন", bnRes.getString(R.string.home_update_button_desc))
+        assertEquals("App Update", enRes.getString(R.string.home_update_panel_title))
+        assertEquals("অ্যাপ আপডেট", bnRes.getString(R.string.home_update_panel_title))
+        assertEquals("Your app is on the latest version", enRes.getString(R.string.home_update_up_to_date_msg))
+        assertEquals("আপনার অ্যাপ সর্বশেষ ভার্সনে আছে", bnRes.getString(R.string.home_update_up_to_date_msg))
+        assertEquals("Download", enRes.getString(R.string.home_update_download_short))
+        assertEquals("ডাউনলোড", bnRes.getString(R.string.home_update_download_short))
+        assertEquals("Downloading", enRes.getString(R.string.home_update_downloading_voice))
+        assertEquals("ডাউনলোড হচ্ছে", bnRes.getString(R.string.home_update_downloading_voice))
+        assertTrue(enRes.getString(R.string.home_update_new_version_fmt, "2.62").contains("2.62"))
+        assertTrue(bnRes.getString(R.string.home_update_new_version_fmt, "2.62").contains("2.62"))
+        assertTrue(enRes.getString(R.string.home_update_current_version_fmt, "2.61").contains("2.61"))
+        assertTrue(bnRes.getString(R.string.home_update_current_version_fmt, "2.61").contains("2.61"))
+        assertTrue(enRes.getString(R.string.home_update_checking_msg).isNotBlank())
+        assertTrue(bnRes.getString(R.string.home_update_checking_msg).isNotBlank())
+    }
 }
 
 

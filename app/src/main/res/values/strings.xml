@@ -1114,6 +1114,14 @@
     <string name="live_transcript_waveform_desc">Animated live voice waveform</string>
     <string name="home_update_dot_desc">New update available — tap to open Updates</string>
     <string name="update_badge_new">New</string>
+    <string name="home_update_button_desc">Check for app updates</string>
+    <string name="home_update_panel_title">App Update</string>
+    <string name="home_update_up_to_date_msg">Your app is on the latest version</string>
+    <string name="home_update_download_short">Download</string>
+    <string name="home_update_downloading_voice">Downloading</string>
+    <string name="home_update_new_version_fmt">New version v%1$s available</string>
+    <string name="home_update_current_version_fmt">Current version: v%1$s</string>
+    <string name="home_update_checking_msg">Checking for updates…</string>
 </resources>
 
 

@@ -372,6 +372,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var wikiBuildJob: Job? = null
 
     val apkUpdateState: StateFlow<ApkUpdateUiState> = apkUpdater.state
+    private val _homeUpdatePanelOpen = MutableStateFlow(false)
+    val homeUpdatePanelOpen: StateFlow<Boolean> = _homeUpdatePanelOpen
     val customModelDownloadState: StateFlow<CustomModelDownloadState> = customModelDownloader.downloadState
     val savedCustomModels: StateFlow<List<SavedCustomModel>> = customModelDownloader.savedModels
     val offlinePacks: StateFlow<List<OfflineTextPack>> = offlinePackManager.packs
@@ -5386,7 +5388,65 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun startInAppUpdate(downloadUrl: String) {
+    fun setHomeUpdatePanelOpen(open: Boolean) {
+        _homeUpdatePanelOpen.value = open
+    }
+
+    fun onHomeUpdateButtonTapped() {
+        val currentApk = apkUpdater.state.value
+        val currentCheck = runtimeState.value.updateCheckResult
+        if (currentApk is ApkUpdateUiState.ReadyToInstall ||
+            currentApk is ApkUpdateUiState.Downloading ||
+            currentApk is ApkUpdateUiState.NeedsInstallPermission ||
+            currentCheck is UpdateCheckResult.UpdateAvailable
+        ) {
+            _homeUpdatePanelOpen.value = true
+            return
+        }
+        if (currentCheck is UpdateCheckResult.Checking) return
+        viewModelScope.launch {
+            val lang = uiState.value.language
+            val checkingMsg = AppStrings.get(lang, R.string.home_update_checking_msg)
+            runtimeState.update {
+                it.copy(
+                    updateCheckResult = UpdateCheckResult.Checking,
+                    statusBanner = checkingMsg
+                )
+            }
+            val result = updateChecker.checkForUpdate(
+                repoInput = JarvisPreferencesSnapshot.DEFAULT_GITHUB_REPO,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                githubToken = keyVault.getGithubToken()
+            )
+            runtimeState.update {
+                it.copy(updateCheckResult = result, pendingUpdateDownloadUrl = null)
+            }
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _homeUpdatePanelOpen.value = true
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    val msg = AppStrings.get(lang, R.string.home_update_up_to_date_msg)
+                    runtimeState.update { it.copy(statusBanner = msg, toastMessage = msg) }
+                }
+                is UpdateCheckResult.Error -> {
+                    runtimeState.update { it.copy(statusBanner = result.message, toastMessage = result.message) }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun startInAppUpdate(downloadUrl: String, speakStatus: Boolean = false) {
+        if (speakStatus) {
+            val state = uiState.value
+            val dlVoice = AppStrings.get(state.language, R.string.home_update_downloading_voice)
+            runtimeState.update { it.copy(statusBanner = dlVoice, toastMessage = dlVoice) }
+            if (state.autoSpeakReplies) {
+                speakAsActivePersona(dlVoice, state)
+            }
+        }
         viewModelScope.launch {
             apkUpdater.downloadAndInstall(downloadUrl)
         }
@@ -7202,6 +7262,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             com.example.voice.AppActionVoiceCommands.Command.InstallUpdate -> {
                 val currentUpd = apkUpdater.state.value
                 if (currentUpd is ApkUpdateUiState.ReadyToInstall || currentUpd is ApkUpdateUiState.NeedsInstallPermission) {
+                    _homeUpdatePanelOpen.value = true
                     val readyMsg = AppStrings.get(lang, R.string.update_ready_banner)
                     runtimeState.update { it.copy(statusBanner = readyMsg, toastMessage = readyMsg) }
                     if (state.autoSpeakReplies) speakAsActivePersona(readyMsg, state)
@@ -7209,13 +7270,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val available = runtimeState.value.updateCheckResult as? UpdateCheckResult.UpdateAvailable
                 if (available != null) {
-                    val dlMsg = AppStrings.get(lang, R.string.update_voice_downloading)
+                    _homeUpdatePanelOpen.value = true
+                    val dlMsg = AppStrings.get(lang, R.string.home_update_downloading_voice)
                     runtimeState.update { it.copy(statusBanner = dlMsg, toastMessage = dlMsg) }
                     if (state.autoSpeakReplies) speakAsActivePersona(dlMsg, state)
-                    startInAppUpdate(available.downloadUrl)
+                    startInAppUpdate(available.downloadUrl, speakStatus = false)
                     return true
                 }
-                // Check first strictly against user's GitHub repo config/version.json, then download & show Install button
+                // Check first strictly against user's GitHub repo config/version.json, then download & open top Update panel
                 val checkingMsg = AppStrings.get(lang, R.string.update_voice_checking)
                 runtimeState.update { it.copy(statusBanner = checkingMsg, toastMessage = checkingMsg) }
                 viewModelScope.launch {
@@ -7227,12 +7289,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     runtimeState.update { it.copy(updateCheckResult = result, pendingUpdateDownloadUrl = null) }
                     if (result is UpdateCheckResult.UpdateAvailable) {
-                        val dlMsg = AppStrings.get(lang, R.string.update_voice_downloading)
+                        _homeUpdatePanelOpen.value = true
+                        val dlMsg = AppStrings.get(lang, R.string.home_update_downloading_voice)
                         runtimeState.update { it.copy(statusBanner = dlMsg, toastMessage = dlMsg) }
                         if (state.autoSpeakReplies) speakAsActivePersona(dlMsg, state)
-                        startInAppUpdate(result.downloadUrl)
+                        startInAppUpdate(result.downloadUrl, speakStatus = false)
                     } else {
-                        val upToDateMsg = AppStrings.get(lang, R.string.update_voice_up_to_date_fmt, BuildConfig.VERSION_NAME)
+                        val upToDateMsg = AppStrings.get(lang, R.string.home_update_up_to_date_msg)
                         runtimeState.update { it.copy(statusBanner = upToDateMsg, toastMessage = upToDateMsg) }
                         if (state.autoSpeakReplies) speakAsActivePersona(upToDateMsg, state)
                     }

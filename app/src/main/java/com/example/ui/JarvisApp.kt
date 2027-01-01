@@ -111,6 +111,7 @@ fun JarvisApp(
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val apkUpdateState by viewModel.apkUpdateState.collectAsStateWithLifecycle()
+    val homeUpdatePanelOpen by viewModel.homeUpdatePanelOpen.collectAsStateWithLifecycle()
     val customModelDownloadState by viewModel.customModelDownloadState.collectAsStateWithLifecycle()
     val savedCustomModels by viewModel.savedCustomModels.collectAsStateWithLifecycle()
     val offlinePacks by viewModel.offlinePacks.collectAsStateWithLifecycle()
@@ -447,10 +448,15 @@ fun JarvisApp(
                         activeSkillNames = activeSkillNames,
                         apkUpdateState = apkUpdateState,
                         hasUpdateAvailable = hasUpdateAvailable,
+                        homeUpdatePanelOpen = homeUpdatePanelOpen,
                         onOpenUpdates = {
                             openUpdatesTrigger += 1
                             navigateTo(JarvisRoutes.SETTINGS)
                         },
+                        onUpdateButtonClick = viewModel::onHomeUpdateButtonTapped,
+                        onDismissUpdatePanel = { viewModel.setHomeUpdatePanelOpen(false) },
+                        onStartUpdateDownload = { url -> viewModel.startInAppUpdate(url, speakStatus = true) },
+                        onCheckUpdatesNow = { viewModel.checkForUpdates(autoDownloadIfAvailable = false) },
                         onInstallUpdateClick = viewModel::retryInAppInstall,
                         onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                         openTextInputTrigger = openTextInputTrigger,

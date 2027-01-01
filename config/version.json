@@ -1,7 +1,7 @@
 {
-  "versionCode": 71,
-  "versionName": "2.60",
+  "versionCode": 72,
+  "versionName": "2.61",
   "apk_path": "apk/Jarvis.apk",
-  "changelog_en": "v2.60: Restores larger default Maya bubble size (184.dp, Large preset 216.dp) while preserving full drag, pinch-resize, slider resize, and spring snap-back return. Restores an inline Install Update button right inside Settings > Updates as soon as download finishes (while keeping the Home install banner too). Adds a glowing update indicator dot next to the Settings gear on Home whenever an update is available or downloading; tapping it opens Settings > Updates directly.",
-  "changelog_bn": "v2.60: মায়া বাবলের ডিফল্ট আকার আবার বড় (১৮৪ dp, বড় প্রিসেট ২১৬ dp) করা হয়েছে এবং ড্র্যাগ, চিমটি/স্লাইডার দিয়ে ছোট-বড় ও স্প্রিং দিয়ে ফিরে আসার সব সুবিধা অক্ষুণ্ন রাখা হয়েছে। আপডেট ডাউনলোড শেষ হলে সেটিংস > আপডেট প্যানেলেই ইনস্টল বাটন দেখাবে (হোম স্ক্রিনেও থাকবে)। নতুন আপডেট থাকলে হোম স্ক্রিনের সেটিংস গিয়ারের পাশে একটি উজ্জ্বল বিন্দু দেখাবে, যাতে চাপলে সরাসরি আপডেট প্যানেল খুলবে।"
+  "changelog_en": "v2.61: Adds a dedicated Update icon button on the Home header between the Settings gear and Terminal button with a subtle badge dot when a GitHub update is available. Tapping checks config/version.json directly, notifies 'Your app is on the latest version' if up to date, or opens a compact glassmorphic Update panel showing the new version, Download button, progress bar, and inline Install button (never auto-installs). Voice commands ('check for update' / 'install update') share the same flow, speak 'Downloading', and open the Update panel.",
+  "changelog_bn": "v2.61: হোম স্ক্রিনের উপরে সেটিংস গিয়ার ও টার্মিনাল আইকনের মাঝে একটি নতুন আপডেট বোতাম যুক্ত হয়েছে (নতুন আপডেট থাকলে ছোট ব্যাজ বিন্দু দেখাবে)। চাপলে সরাসরি GitHub config/version.json যাচাই করে আপডেট না থাকলে 'আপনার অ্যাপ সর্বশেষ ভার্সনে আছে' জানাবে, আর আপডেট থাকলে নতুন ভার্সন, ডাউনলোড বাটন, অগ্রগতি ও একই প্যানেলে ইনস্টল বাটনসহ প্যানেল খুলবে (নিজে থেকে ইনস্টল হবে না)। ভয়েসে 'আপডেট আছে কিনা দেখো' ও 'ইনস্টল করো' বললে একই প্যানেল খুলবে এবং 'ডাউনলোড হচ্ছে' জানাবে।"
 }

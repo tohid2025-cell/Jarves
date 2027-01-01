@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(71, parsed!!.versionCode)
-        assertEquals("2.60", parsed.versionName)
+        assertEquals(72, parsed!!.versionCode)
+        assertEquals("2.61", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.60"))
-        assertTrue(parsed.changelogBn.contains("v2.60"))
+        assertTrue(parsed.changelogEn.contains("v2.61"))
+        assertTrue(parsed.changelogBn.contains("v2.61"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.60 / 71)
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.61 / 72)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4110,8 +4110,8 @@ class ExampleUnitTest {
 
     @Test
     fun v259LiveWaveformMathAndVersionTest() {
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
         assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
@@ -4145,8 +4145,8 @@ class ExampleUnitTest {
 
     @Test
     fun v260MayaBubbleDefaultsAndUpdateIndicatorTest() {
-        assertEquals(71, BuildConfig.VERSION_CODE)
-        assertEquals("2.60", BuildConfig.VERSION_NAME)
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
 
         // Restored larger default Maya bubble size and Large preset
         assertEquals(184f, com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP, 0.01f)
@@ -4159,6 +4159,44 @@ class ExampleUnitTest {
         // Spring return & resize specs remain active and valid
         assertTrue(com.example.ui.theme.JarvisMotion.BubbleReturnSpring.stiffness > 0f)
         assertTrue(com.example.ui.theme.JarvisMotion.BubbleResizeSpring.stiffness > 0f)
+    }
+
+    @Test
+    fun v261HomeUpdateButtonPanelAndVoiceTest() {
+        assertEquals(72, BuildConfig.VERSION_CODE)
+        assertEquals("2.61", BuildConfig.VERSION_NAME)
+
+        // Voice commands for checking and installing updates from Home panel
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.CheckUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("আপডেট আছে কিনা দেখো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.CheckUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("check for update")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("ইনস্টল করো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("install update")
+        )
+
+        // GitHub config/version.json parses cleanly for v2.61 (72)
+        val manifestFile = listOf(
+            java.io.File("config/version.json"),
+            java.io.File("../config/version.json")
+        ).firstOrNull { it.isFile }
+        org.junit.Assert.assertNotNull("config/version.json must exist", manifestFile)
+        val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(
+            manifestFile!!.readText(Charsets.UTF_8)
+        )
+        org.junit.Assert.assertNotNull(parsed)
+        assertEquals(72, parsed!!.versionCode)
+        assertEquals("2.61", parsed.versionName)
+        assertEquals("apk/Jarvis.apk", parsed.apkPath)
     }
 }
 

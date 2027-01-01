@@ -1114,6 +1114,14 @@
     <string name="live_transcript_waveform_desc">চলমান লাইভ ভয়েস ওয়েভফর্ম</string>
     <string name="home_update_dot_desc">নতুন আপডেট আছে — আপডেট খুলতে ট্যাপ করুন</string>
     <string name="update_badge_new">নতুন</string>
+    <string name="home_update_button_desc">অ্যাপ আপডেট যাচাই করুন</string>
+    <string name="home_update_panel_title">অ্যাপ আপডেট</string>
+    <string name="home_update_up_to_date_msg">আপনার অ্যাপ সর্বশেষ ভার্সনে আছে</string>
+    <string name="home_update_download_short">ডাউনলোড</string>
+    <string name="home_update_downloading_voice">ডাউনলোড হচ্ছে</string>
+    <string name="home_update_new_version_fmt">নতুন ভার্সন v%1$s পাওয়া গেছে</string>
+    <string name="home_update_current_version_fmt">বর্তমান ভার্সন: v%1$s</string>
+    <string name="home_update_checking_msg">আপডেট যাচাই করা হচ্ছে…</string>
 </resources>
 
 
