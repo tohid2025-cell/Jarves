@@ -45,6 +45,17 @@ class OfflineVoiceController(
 
     @Volatile
     private var activeAudioRecord: AudioRecord? = null
+    @Volatile
+    private var silencedMode: Boolean = false
+
+    fun setSilenced(silenced: Boolean) {
+        silencedMode = silenced
+        if (silenced) {
+            audioPlayer.stop()
+        }
+    }
+
+    fun isSilenced(): Boolean = silencedMode
 
     init {
         MicOwnershipManager.registerReleaser(MIC_OWNER_ID) {
@@ -123,6 +134,7 @@ class OfflineVoiceController(
                     if (userText.isEmpty()) continue
 
                     withContext(Dispatchers.Main) { onUserTranscript(userText) }
+                    if (silencedMode) continue
 
                     // Local music commands work offline with the same no-auto-pick rules
                     val musicCmd = MusicVoiceCommandParser.parse(userText)
@@ -199,6 +211,7 @@ class OfflineVoiceController(
 
     fun stop() {
         running.set(false)
+        silencedMode = false
         closeActiveRecord()
         audioPlayer.stop()
         sessionJob?.cancel()

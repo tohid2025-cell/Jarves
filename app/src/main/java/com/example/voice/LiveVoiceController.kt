@@ -178,6 +178,8 @@ class LiveVoiceController(
     var bargeInEnabled: Boolean = true
     @Volatile
     var crowdModeEnabled: Boolean = false
+    @Volatile
+    private var silencedMode: Boolean = false
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
@@ -221,6 +223,28 @@ class LiveVoiceController(
     fun interruptCurrentPlayback() {
         flushAudioPlayback()
     }
+
+    /**
+     * v2.62: Enables or disables silence mode without closing the live session or mic.
+     * While silenced, all assistant audio/text outputs and stall continuations are suppressed,
+     * while incoming user speech transcription remains active for resume/farewell commands.
+     */
+    fun setSilenced(silenced: Boolean) {
+        silencedMode = silenced
+        if (silenced) {
+            turnInterrupted.set(true)
+            stallWatchdogSeq.incrementAndGet()
+            turnContinuationAttempts.set(0)
+            turnStartedAtMs.set(0L)
+            turnTextCharsAccum.set(0)
+            synchronized(transcriptLock) {
+                pendingOutputTranscript.clear()
+            }
+            flushAudioPlayback()
+        }
+    }
+
+    fun isSilenced(): Boolean = silencedMode
 
     /** Public thread-safe flush invoked on every Live <-> VoiceController switch. */
     fun flushPlaybackBuffer() {
@@ -317,6 +341,7 @@ class LiveVoiceController(
         localTrackTitles: List<String> = emptyList()
     ) {
         stopSession(notifyEnded = false)
+        silencedMode = false
         if (apiKey.isBlank()) {
             postToMain {
                 onDiagnosticEvent("Aborted LiveVoiceController: Missing Gemini API key")
@@ -1117,6 +1142,30 @@ class LiveVoiceController(
                 postToMain { onUserTranscriptPartial(normalized) }
             }
 
+            if (silencedMode) {
+                // Keep inputTranscription running above so resume/farewell phrases are still heard,
+                // but drop all assistant text, audio, and stall checks while silenced.
+                if (serverContent.optBoolean("turnComplete", false)) {
+                    stallWatchdogSeq.incrementAndGet()
+                    turnHadAudioOutput.set(false)
+                    turnHadInputTranscript.set(false)
+                    turnInterrupted.set(false)
+                    turnStartedAtMs.set(0L)
+                    turnTextCharsAccum.set(0)
+                    turnCompleteForAudio.set(true)
+                    turnFirstTokenLogged.set(false)
+                    turnFirstAudioLogged.set(false)
+                    speechEndLoggedForBurst.set(false)
+                    toolCallCountInTurn.set(0)
+                    turnContinuationAttempts.set(0)
+                    synchronized(transcriptLock) {
+                        pendingOutputTranscript.clear()
+                    }
+                    flushRemainingUserTranscript()
+                }
+                return
+            }
+
             var filteredThoughtPartsCount = 0
             val outputTranscriptRaw = serverContent.optJSONObject("outputTranscription")
                 ?.optString("text")
@@ -1395,7 +1444,7 @@ class LiveVoiceController(
      * v2.55 FIX 1: Sends "কথাটা শেষ করো।" (clientContent) when the model paused without finishing.
      */
     fun sendContinuationPrompt(promptText: String = LiveTurnCompletionGuard.CONTINUE_PROMPT_BN): Boolean {
-        if (!isRunning || !setupCompleted) return false
+        if (!isRunning || !setupCompleted || silencedMode) return false
         val socket = synchronized(socketLock) { webSocket } ?: return false
         val payload = LiveTurnCompletionGuard.buildClientContentContinuePayload(promptText)
         return try {
@@ -2399,7 +2448,7 @@ class LiveVoiceController(
     }
 
     private fun enqueuePcmAudio(bytes: ByteArray) {
-        if (isRunning && bytes.isNotEmpty()) {
+        if (isRunning && !silencedMode && bytes.isNotEmpty()) {
             if (turnCompleteForAudio.compareAndSet(true, false) || !isModelSpeaking.get()) {
                 turnAudioBytesEnqueued.set(0L)
                 turnAudioBytesWritten.set(0L)
@@ -2456,6 +2505,7 @@ class LiveVoiceController(
         sessionSeq.incrementAndGet()
         isRunning = false
         setupCompleted = false
+        silencedMode = false
         isModelSpeaking.set(false)
 
         try {

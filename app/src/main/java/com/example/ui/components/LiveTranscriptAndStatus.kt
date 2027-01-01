@@ -104,11 +104,13 @@ fun LiveStatusSoundBar(
     val labelRes = when (status) {
         LiveStatusKind.SPEAKING -> R.string.live_status_speaking
         LiveStatusKind.LISTENING -> R.string.live_status_listening
+        LiveStatusKind.SILENT -> R.string.live_status_silent
         LiveStatusKind.OFF -> R.string.live_status_off
     }
     val accentColor = when (status) {
         LiveStatusKind.SPEAKING -> MayaBubbleAccent
         LiveStatusKind.LISTENING -> CyanPulse
+        LiveStatusKind.SILENT -> Color(0xFFFFB74D)
         LiveStatusKind.OFF -> TextSecondary.copy(alpha = 0.45f)
     }
     val safeAmp = amplitude.coerceIn(0f, 1f)
@@ -130,14 +132,14 @@ fun LiveStatusSoundBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (status == LiveStatusKind.OFF) {
+            if (status == LiveStatusKind.OFF || status == LiveStatusKind.SILENT) {
                 Box(
                     modifier = Modifier
                         .width(34.dp)
                         .height(2.5.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(accentColor)
-                        .testTag("live_status_flat_line")
+                        .testTag(if (status == LiveStatusKind.SILENT) "live_status_silent_line" else "live_status_flat_line")
                 )
             } else {
                 Row(
@@ -158,6 +160,7 @@ fun LiveStatusSoundBar(
                             LiveStatusKind.LISTENING -> {
                                 (4f + wave * 5f + safeAmp * 4f).coerceIn(4f, 12f)
                             }
+                            LiveStatusKind.SILENT,
                             LiveStatusKind.OFF -> 2.5f
                         }
                         Box(

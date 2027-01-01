@@ -171,6 +171,7 @@ data class JarvisUiState(
     val isStrangerRejected: Boolean = false,
     val strangerRejectedSeq: Int = 0,
     val isLiveSpeaking: Boolean = false,
+    val isSilenced: Boolean = false,
     val isVoiceCheckPausedForSpeech: Boolean = false,
     val noiseSuppressionEnabled: Boolean = true,
     val bargeInEnabled: Boolean = true,
@@ -450,6 +451,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val isStrangerRejected: Boolean = false,
         val strangerRejectedSeq: Int = 0,
         val isLiveSpeaking: Boolean = false,
+        val isSilenced: Boolean = false,
         val isVoiceCheckPausedForSpeech: Boolean = false,
         val missingResourcePrompt: ResourcePackUiItem? = null,
         val isAccessibilityLockEnabled: Boolean = false,
@@ -500,6 +502,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private var pendingEnableWakeWordAfterPermission = false
     private var resumeWakeAfterGoodbye = false
+    @Volatile
+    private var farewellManualRestartRequired = false
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
 
@@ -573,6 +577,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             isStrangerRejected = runtime.isStrangerRejected,
             strangerRejectedSeq = runtime.strangerRejectedSeq,
             isLiveSpeaking = runtime.isLiveSpeaking,
+            isSilenced = runtime.isSilenced,
             isVoiceCheckPausedForSpeech = runtime.isVoiceCheckPausedForSpeech,
             noiseSuppressionEnabled = prefs.noiseSuppressionEnabled,
             bargeInEnabled = prefs.bargeInEnabled,
@@ -1133,10 +1138,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     micSignalObservedInTurn = true
                     voiceStartupWatchdogJob?.cancel()
                     val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(partial)
-                    if (WakePhraseMatcher.isSleepPhrase(normalized)) {
-                        handleSleepPhraseTriggered(speakGoodbye = true)
-                    } else {
-                        runtimeState.update { it.copy(partialTranscript = normalized) }
+                    val ctrlCmd = com.example.voice.LiveSilenceAndFarewellPolicy.classify(normalized)
+                    when {
+                        ctrlCmd == com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
+                            handleFarewellMicOff(speakGoodbye = true)
+                        }
+                        ctrlCmd == com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON &&
+                            !runtimeState.value.isSilenced -> {
+                            enterSilenceMode()
+                        }
+                        WakePhraseMatcher.isSleepPhrase(normalized) -> {
+                            handleFarewellMicOff(speakGoodbye = true)
+                        }
+                        !runtimeState.value.isSilenced -> {
+                            runtimeState.update { it.copy(partialTranscript = normalized) }
+                        }
                     }
                 }
             },
@@ -1145,6 +1161,28 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     micSignalObservedInTurn = true
                     voiceStartupWatchdogJob?.cancel()
                     val normalized = BengaliCommandDictionary.normalizeTranscriptForAssistant(transcript)
+                    when (com.example.voice.LiveSilenceAndFarewellPolicy.classify(normalized)) {
+                        com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
+                            handleFarewellMicOff(speakGoodbye = true)
+                            return@launch
+                        }
+                        com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON -> {
+                            enterSilenceMode()
+                            return@launch
+                        }
+                        com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF -> {
+                            if (runtimeState.value.isSilenced) {
+                                exitSilenceMode()
+                            }
+                            return@launch
+                        }
+                        null -> {
+                            if (runtimeState.value.isSilenced) {
+                                // Stay silent while keeping mic open until explicit resume phrase
+                                return@launch
+                            }
+                        }
+                    }
                     val capturedSamples = voiceController.getLastCapturedSamples()
                     val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                     recordHeardPhrase(normalized, verifiedInTurn)
@@ -1164,7 +1202,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
                     when (BengaliCommandDictionary.classifyCommand(normalized)) {
                         BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
-                            handleSleepPhraseTriggered(speakGoodbye = true)
+                            handleFarewellMicOff(speakGoodbye = true)
                             return@launch
                         }
                         BengaliCommandDictionary.CommandKind.ENABLE_ONLY_MY_VOICE -> {
@@ -1336,16 +1374,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         bargeInListener.stop()
                     }
                     if (!speaking && !streamActive) {
-                        if (resumeWakeAfterGoodbye) {
+                        if (resumeWakeAfterGoodbye && !farewellManualRestartRequired) {
                             resumeWakeAfterGoodbye = false
                             delay(300)
                             startWakeWordStandbyIfAllowed()
                         } else if (runtimeState.value.isHandsFreeSession &&
+                            !farewellManualRestartRequired &&
                             runtimeState.value.voiceState == VoiceSessionState.IDLE
                         ) {
-                            // Continue hands-free conversation turn-by-turn until "Bye Jarvis"
+                            // Continue hands-free conversation turn-by-turn until farewell/stop
                             delay(320)
                             if (runtimeState.value.isHandsFreeSession &&
+                                !farewellManualRestartRequired &&
                                 runtimeState.value.voiceState == VoiceSessionState.IDLE &&
                                 activeSendJob?.isActive != true &&
                                 !voiceController.isSpeaking()
@@ -1353,6 +1393,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                                 startVoiceCapture()
                             }
                         } else if (uiState.value.wakeWordEnabled &&
+                            !farewellManualRestartRequired &&
                             runtimeState.value.voiceState == VoiceSessionState.IDLE &&
                             !runtimeState.value.isHandsFreeSession &&
                             activeSendJob?.isActive != true &&
@@ -1439,9 +1480,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         onUserTranscriptPartial = { partial ->
             viewModelScope.launch(Dispatchers.Main) {
                 micSignalObservedInTurn = true
-                if (WakePhraseMatcher.isSleepPhrase(partial)) {
-                    handleSleepPhraseTriggered(speakGoodbye = true)
-                } else {
+                val ctrlCmd = com.example.voice.LiveSilenceAndFarewellPolicy.classify(partial)
+                if (ctrlCmd == com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF) {
+                    handleFarewellMicOff(speakGoodbye = true)
+                } else if (ctrlCmd == com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON &&
+                    !runtimeState.value.isSilenced
+                ) {
+                    enterSilenceMode()
+                } else if (WakePhraseMatcher.isSleepPhrase(partial)) {
+                    handleFarewellMicOff(speakGoodbye = true)
+                } else if (!runtimeState.value.isSilenced) {
                     val now = System.currentTimeMillis()
                     runtimeState.update { cur ->
                         cur.copy(
@@ -1461,6 +1509,30 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onUserTranscript = { transcript ->
             viewModelScope.launch(Dispatchers.Main) {
+                // v2.62: Intercept Silence ON / OFF and Farewell Mic-Off before any reply or tool action
+                when (com.example.voice.LiveSilenceAndFarewellPolicy.classify(transcript)) {
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
+                        handleFarewellMicOff(speakGoodbye = true)
+                        return@launch
+                    }
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON -> {
+                        enterSilenceMode()
+                        return@launch
+                    }
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF -> {
+                        if (runtimeState.value.isSilenced) {
+                            exitSilenceMode()
+                        }
+                        return@launch
+                    }
+                    null -> {
+                        if (runtimeState.value.isSilenced) {
+                            // Remain silent with mic open; produce zero audio or text response
+                            runtimeState.update { it.copy(partialTranscript = "") }
+                            return@launch
+                        }
+                    }
+                }
                 val state = uiState.value
                 val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                 recordHeardPhrase(transcript, verifiedInTurn)
@@ -1515,7 +1587,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
                 when (BengaliCommandDictionary.classifyCommand(transcript)) {
                     BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
-                        handleSleepPhraseTriggered(speakGoodbye = true)
+                        handleFarewellMicOff(speakGoodbye = true)
                         return@launch
                     }
                     BengaliCommandDictionary.CommandKind.CLEAR_CACHE -> {
@@ -1590,6 +1662,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onAssistantTranscriptPartial = { partial ->
             viewModelScope.launch(Dispatchers.Main) {
+                if (runtimeState.value.isSilenced) return@launch
                 val strippedBye = partial.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
                 val cleanPartial = com.example.voice.LiveThoughtFilter.filterResponseText(strippedBye).cleanedText
                 if (cleanPartial.isNotEmpty()) {
@@ -1611,6 +1684,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onAssistantTurnComplete = { reply ->
             viewModelScope.launch(Dispatchers.Main) {
+                if (runtimeState.value.isSilenced) return@launch
                 val state = uiState.value
                 val hasByeTag = reply.contains("[BYE_JARVIS]", ignoreCase = true)
                 val strippedBye = reply.replace("[BYE_JARVIS]", "", ignoreCase = true).trim()
@@ -1641,7 +1715,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 if (hasByeTag) {
                     delay(1200L)
-                    handleSleepPhraseTriggered(speakGoodbye = false)
+                    handleFarewellMicOff(speakGoodbye = false)
                 }
             }
         },
@@ -1682,11 +1756,16 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         isCameraLiveActive = false,
                         isHandsFreeSession = false,
                         isLiveSpeaking = false,
+                        isSilenced = false,
                         liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
                         liveTranscriptMissing = false
                     )
                 }
-                if (uiState.value.wakeWordEnabled && !resumeWakeAfterGoodbye && !isEnrollmentActive) {
+                if (uiState.value.wakeWordEnabled &&
+                    !resumeWakeAfterGoodbye &&
+                    !farewellManualRestartRequired &&
+                    !isEnrollmentActive
+                ) {
                     delay(350)
                     startWakeWordStandbyIfAllowed()
                 }
@@ -2283,7 +2362,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         language: AppLanguage = uiState.value.language,
         wakeEnabledOverride: Boolean? = null
     ) {
-        if (isEnrollmentActive) return
+        if (isEnrollmentActive || farewellManualRestartRequired) return
         val wakeEnabled = wakeEnabledOverride ?: (latestPrefsSnapshot.wakeWordEnabled || uiState.value.wakeWordEnabled)
         if (!wakeEnabled && !pendingEnableWakeWordAfterPermission) return
         val strings = AppStrings.forLanguage(language)
@@ -2363,6 +2442,111 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         return cleaned
+    }
+
+    /**
+     * v2.62 FIX 1: Immediately halts ongoing speech and suppresses all audio/text replies
+     * while keeping the live session and microphone open so resume/farewell phrases still work.
+     */
+    private fun enterSilenceMode() {
+        val state = uiState.value
+        val alreadySilenced = runtimeState.value.isSilenced
+        activeSendJob?.cancel()
+        activeSendJob = null
+        liveVoiceController.setSilenced(true)
+        offlineVoiceController?.setSilenced(true)
+        voiceController.stopSpeaking()
+        bargeInListener.stop()
+        val banner = AppStrings.get(state.language, R.string.live_silence_on_banner)
+        runtimeState.update {
+            it.copy(
+                isSilenced = true,
+                isLiveSpeaking = false,
+                streamingReply = "",
+                statusBanner = banner
+            )
+        }
+        if (!alreadySilenced) {
+            com.example.voice.LiveSilenceAndFarewellPolicy.logSilenceOn("JarvisViewModel.enterSilenceMode")
+        }
+    }
+
+    /**
+     * v2.62 FIX 1: Exits silence mode after explicit resume phrase ("মায়া, আসো কথা বলো").
+     */
+    private fun exitSilenceMode() {
+        val state = uiState.value
+        liveVoiceController.setSilenced(false)
+        offlineVoiceController?.setSilenced(false)
+        val banner = AppStrings.get(state.language, R.string.live_silence_off_banner)
+        runtimeState.update {
+            it.copy(
+                isSilenced = false,
+                statusBanner = banner
+            )
+        }
+        com.example.voice.LiveSilenceAndFarewellPolicy.logSilenceOff("JarvisViewModel.exitSilenceMode")
+        val resumePrompt = AppStrings.get(state.language, R.string.live_silence_resumed_voice)
+        if (liveVoiceController.isLiveActive()) {
+            liveVoiceController.sendContinuationPrompt(resumePrompt)
+        } else if (offlineVoiceController?.isRunning() != true) {
+            speakAsActivePersona(resumePrompt, state, flushExisting = true)
+        }
+    }
+
+    /**
+     * v2.62 FIX 2: Says farewell, shuts down the microphone, releases mic ownership,
+     * and blocks automatic wake/restart until the user explicitly taps Start/Live.
+     */
+    private fun handleFarewellMicOff(speakGoodbye: Boolean) {
+        val state = uiState.value
+        farewellManualRestartRequired = true
+        resumeWakeAfterGoodbye = false
+        lastStopWasUserEnd = true
+
+        voiceStartupWatchdogJob?.cancel()
+        activeSendJob?.cancel()
+        activeSendJob = null
+        liveVoiceController.setSilenced(false)
+        liveVoiceController.stopSession(notifyEnded = false)
+        offlineVoiceController?.stop()
+        voiceController.stopListening()
+        wakeWordController.stopStandbyAndWait()
+        MicOwnershipManager.release(LiveVoiceController.MIC_OWNER_ID)
+        MicOwnershipManager.release(VoiceController.MIC_OWNER_ID)
+        LiveVoiceServiceBus.updateLiveState(getApplication(), isLiveActive = false)
+        LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+        ScreenFrameBus.stopSharing(getApplication())
+
+        com.example.voice.LiveSilenceAndFarewellPolicy.logFarewellMicOff("JarvisViewModel.handleFarewellMicOff")
+        val banner = AppStrings.get(state.language, R.string.farewell_mic_off_banner)
+        runtimeState.update {
+            it.copy(
+                voiceState = VoiceSessionState.IDLE,
+                partialTranscript = "",
+                audioAmplitude = 0f,
+                streamingReply = "",
+                isCameraLiveActive = false,
+                isHandsFreeSession = false,
+                isWakeWordStandby = false,
+                isLiveSpeaking = false,
+                isSilenced = false,
+                liveTranscriptMessages = com.example.voice.LiveTranscriptReducer.clear(),
+                liveTranscriptMissing = false,
+                statusBanner = banner,
+                lastRecognitionEvent = banner,
+                errorMessage = null
+            )
+        }
+
+        if (speakGoodbye) {
+            voiceController.speak(
+                text = AppStrings.get(state.language, R.string.farewell_voice_reply),
+                language = state.language,
+                voice = state.selectedVoice,
+                flushExisting = true
+            )
+        }
     }
 
     private fun handleSleepPhraseTriggered(speakGoodbye: Boolean) {
@@ -2467,7 +2651,14 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     liveVoiceController.stopSession(notifyEnded = true)
                 }
-                runtimeState.update { it.copy(voiceState = VoiceSessionState.IDLE, audioAmplitude = 0f, isLiveSpeaking = false) }
+                runtimeState.update {
+                    it.copy(
+                        voiceState = VoiceSessionState.IDLE,
+                        audioAmplitude = 0f,
+                        isLiveSpeaking = false,
+                        isSilenced = false
+                    )
+                }
                 return
             }
             VoiceSessionState.SPEAKING -> {
@@ -2604,6 +2795,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startVoiceCapture() {
+        farewellManualRestartRequired = false
+        liveVoiceController.setSilenced(false)
+        offlineVoiceController?.setSilenced(false)
+        runtimeState.update { it.copy(isSilenced = false) }
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
         com.example.diagnostics.JarvisTerminalLog.recordOk(
@@ -3293,9 +3488,26 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             if (tryHandleRandomSongRequest(text, fromLiveVoice = false)) {
                 return
             }
+            when (com.example.voice.LiveSilenceAndFarewellPolicy.classify(text)) {
+                com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
+                    handleFarewellMicOff(speakGoodbye = true)
+                    return
+                }
+                com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON -> {
+                    enterSilenceMode()
+                    return
+                }
+                com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF -> {
+                    if (runtimeState.value.isSilenced) {
+                        exitSilenceMode()
+                    }
+                    return
+                }
+                null -> Unit
+            }
             when (BengaliCommandDictionary.classifyCommand(text)) {
                 BengaliCommandDictionary.CommandKind.SLEEP_BYE_JARVIS -> {
-                    handleSleepPhraseTriggered(speakGoodbye = true)
+                    handleFarewellMicOff(speakGoodbye = true)
                     return
                 }
                 BengaliCommandDictionary.CommandKind.CLEAR_CACHE -> {
@@ -7733,11 +7945,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             systemPrompt = sysPrompt,
             onSessionStarted = {
                 lastStopWasUserEnd = false
+                farewellManualRestartRequired = false
                 runtimeState.update {
                     it.copy(
                         voiceState = VoiceSessionState.LIVE_ACTIVE,
                         isWakeWordStandby = false,
                         isLiveSpeaking = false,
+                        isSilenced = false,
                         errorMessage = null,
                         liveTranscriptMissing = false,
                         liveTranscriptOpen = true,
@@ -7746,6 +7960,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             onUserTranscript = { userText ->
+                when (com.example.voice.LiveSilenceAndFarewellPolicy.classify(userText)) {
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
+                        handleFarewellMicOff(speakGoodbye = true)
+                        return@start
+                    }
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON -> {
+                        enterSilenceMode()
+                        return@start
+                    }
+                    com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF -> {
+                        if (runtimeState.value.isSilenced) {
+                            exitSilenceMode()
+                        }
+                        return@start
+                    }
+                    null -> {
+                        if (runtimeState.value.isSilenced) return@start
+                    }
+                }
                 val now = System.currentTimeMillis()
                 runtimeState.update { cur ->
                     cur.copy(
@@ -7766,6 +7999,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             onAssistantReply = { reply ->
+                if (runtimeState.value.isSilenced) return@start
                 val clean = com.example.voice.LiveThoughtFilter.filterResponseText(reply).cleanedText
                 if (clean.isNotEmpty()) {
                     val now = System.currentTimeMillis()

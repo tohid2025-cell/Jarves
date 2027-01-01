@@ -2423,6 +2423,41 @@ class ExampleRobolectricTest {
         assertTrue(enRes.getString(R.string.home_update_checking_msg).isNotBlank())
         assertTrue(bnRes.getString(R.string.home_update_checking_msg).isNotBlank())
     }
+
+    @Test
+    fun v262RobolectricStatusAndSilenceStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        // All 4 required status labels in EN & BN
+        assertEquals("Listening", enRes.getString(R.string.live_status_listening))
+        assertEquals("শুনছি", bnRes.getString(R.string.live_status_listening))
+        assertEquals("Speaking", enRes.getString(R.string.live_status_speaking))
+        assertEquals("বলছি", bnRes.getString(R.string.live_status_speaking))
+        assertEquals("Silent", enRes.getString(R.string.live_status_silent))
+        assertEquals("চুপ", bnRes.getString(R.string.live_status_silent))
+        assertEquals("Off", enRes.getString(R.string.live_status_off))
+        assertEquals("বন্ধ", bnRes.getString(R.string.live_status_off))
+
+        // Silence & Farewell strings exist and contain key phrases
+        assertTrue(enRes.getString(R.string.live_silence_on_banner).contains("Maya"))
+        assertTrue(bnRes.getString(R.string.live_silence_on_banner).contains("মায়া"))
+        assertTrue(enRes.getString(R.string.live_silence_off_banner).isNotBlank())
+        assertTrue(bnRes.getString(R.string.live_silence_off_banner).isNotBlank())
+        assertTrue(enRes.getString(R.string.live_silence_resumed_voice).isNotBlank())
+        assertTrue(bnRes.getString(R.string.live_silence_resumed_voice).isNotBlank())
+        assertTrue(enRes.getString(R.string.farewell_voice_reply).contains("Allah hafiz"))
+        assertTrue(bnRes.getString(R.string.farewell_voice_reply).contains("আল্লাহ হাফেজ"))
+        assertTrue(enRes.getString(R.string.farewell_mic_off_banner).contains("Live"))
+        assertTrue(bnRes.getString(R.string.farewell_mic_off_banner).contains("মাইক বন্ধ"))
+    }
 }
 
 

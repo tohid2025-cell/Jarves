@@ -180,7 +180,8 @@ fun TalkScreen(
     val isLiveSessionActive = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
     val liveStatusKind = LiveTranscriptReducer.resolveStatus(
         voiceState = uiState.voiceState,
-        isLiveSpeaking = uiState.isLiveSpeaking
+        isLiveSpeaking = uiState.isLiveSpeaking,
+        isSilenced = uiState.isSilenced
     )
 
     var showTextInput by rememberSaveable { mutableStateOf(false) }

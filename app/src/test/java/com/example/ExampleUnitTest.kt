@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(72, parsed!!.versionCode)
-        assertEquals("2.61", parsed.versionName)
+        assertEquals(73, parsed!!.versionCode)
+        assertEquals("2.62", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.61"))
-        assertTrue(parsed.changelogBn.contains("v2.61"))
+        assertTrue(parsed.changelogEn.contains("v2.62"))
+        assertTrue(parsed.changelogBn.contains("v2.62"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.61 / 72)
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.62 / 73)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4110,8 +4110,8 @@ class ExampleUnitTest {
 
     @Test
     fun v259LiveWaveformMathAndVersionTest() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
         assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
@@ -4145,8 +4145,8 @@ class ExampleUnitTest {
 
     @Test
     fun v260MayaBubbleDefaultsAndUpdateIndicatorTest() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         // Restored larger default Maya bubble size and Large preset
         assertEquals(184f, com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP, 0.01f)
@@ -4163,8 +4163,8 @@ class ExampleUnitTest {
 
     @Test
     fun v261HomeUpdateButtonPanelAndVoiceTest() {
-        assertEquals(72, BuildConfig.VERSION_CODE)
-        assertEquals("2.61", BuildConfig.VERSION_NAME)
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
 
         // Voice commands for checking and installing updates from Home panel
         assertEquals(
@@ -4184,7 +4184,7 @@ class ExampleUnitTest {
             com.example.voice.AppActionVoiceCommands.parse("install update")
         )
 
-        // GitHub config/version.json parses cleanly for v2.61 (72)
+        // GitHub config/version.json parses cleanly for v2.62 (73)
         val manifestFile = listOf(
             java.io.File("config/version.json"),
             java.io.File("../config/version.json")
@@ -4194,9 +4194,120 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(72, parsed!!.versionCode)
-        assertEquals("2.61", parsed.versionName)
+        assertEquals(73, parsed!!.versionCode)
+        assertEquals("2.62", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
+    }
+
+    @Test
+    fun v262SilenceModeAndFarewellMicOffTest() {
+        assertEquals(73, BuildConfig.VERSION_CODE)
+        assertEquals("2.62", BuildConfig.VERSION_NAME)
+
+        val policy = com.example.voice.LiveSilenceAndFarewellPolicy
+        val cmd = com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand::class
+
+        // 1. Phrase classification (BN & EN)
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON, policy.classify("চুপ থাকো"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON, policy.classify("একটু চুপ করো"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON, policy.classify("কথা বলো না"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON, policy.classify("be quiet"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON, policy.classify("don't talk"))
+
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF, policy.classify("মায়া, আসো কথা বলো"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF, policy.classify("আবার কথা বলো"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_OFF, policy.classify("Maya, come talk"))
+
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF, policy.classify("আল্লাহ হাফেজ"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF, policy.classify("খোদা হাফেজ"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF, policy.classify("Allah hafiz"))
+        assertEquals(com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF, policy.classify("goodbye"))
+
+        // Non-control utterances return null
+        assertNull(policy.classify("আজ আবহাওয়া কেমন?"))
+        assertNull(policy.classify("আসসালামু আলাইকুম"))
+
+        // 2. State machine: "চুপ থাকো" suppresses ALL output while keeping session & mic open
+        var st = com.example.voice.LiveSilenceAndFarewellPolicy.LiveSessionControlState().onSessionStarted()
+        assertTrue(st.sessionActive && st.micActive && st.shouldEmitAssistantOutput())
+        assertEquals(com.example.voice.LiveStatusKind.LISTENING, st.toLiveStatusKind())
+
+        st = st.onSpeakingChanged(true)
+        assertEquals(com.example.voice.LiveStatusKind.SPEAKING, st.toLiveStatusKind())
+
+        st = policy.reduce(st, "চুপ থাকো")
+        assertTrue("Session must stay open in silence mode", st.sessionActive)
+        assertTrue("Mic must keep listening in silence mode", st.micActive)
+        assertTrue(st.isSilenced)
+        assertFalse("Ongoing speech must stop immediately", st.isSpeaking)
+        assertFalse("No output allowed while silenced", st.shouldEmitAssistantOutput())
+        assertTrue("Mic must still hear resume/farewell commands", st.shouldListenForUserSpeech())
+        assertEquals(com.example.voice.LiveStatusKind.SILENT, st.toLiveStatusKind())
+
+        // Ordinary questions must NOT exit silence mode or produce replies
+        st = policy.reduce(st, "তুমি কেমন আছো?")
+        st = st.onSpeakingChanged(true)
+        assertTrue(st.isSilenced)
+        assertFalse(st.isSpeaking)
+        assertFalse(st.shouldEmitAssistantOutput())
+        assertEquals(com.example.voice.LiveStatusKind.SILENT, st.toLiveStatusKind())
+
+        // 3. Resume: ONLY "মায়া, আসো কথা বলো" exits silence mode
+        st = policy.reduce(st, "মায়া, আসো কথা বলো")
+        assertTrue(st.sessionActive && st.micActive)
+        assertFalse(st.isSilenced)
+        assertTrue(st.shouldEmitAssistantOutput())
+        assertEquals(com.example.voice.LiveStatusKind.LISTENING, st.toLiveStatusKind())
+
+        // 4. Farewell: "আল্লাহ হাফেজ" shuts mic off & blocks listening until manual restart
+        st = policy.reduce(st, "আল্লাহ হাফেজ")
+        assertFalse(st.sessionActive)
+        assertFalse(st.micActive)
+        assertFalse(st.isSpeaking)
+        assertFalse(st.isSilenced)
+        assertTrue(st.manualRestartRequired)
+        assertFalse(st.shouldListenForUserSpeech())
+        assertFalse(st.shouldEmitAssistantOutput())
+        assertEquals(com.example.voice.LiveStatusKind.OFF, st.toLiveStatusKind())
+
+        // Subsequent ordinary speech cannot reopen mic after farewell
+        st = policy.reduce(st, "মায়া, আসো কথা বলো")
+        assertFalse(st.sessionActive)
+        assertFalse(st.micActive)
+        assertTrue(st.manualRestartRequired)
+
+        // Manual Start/Live button clears manualRestartRequired
+        st = st.onSessionStarted()
+        assertTrue(st.sessionActive && st.micActive && !st.manualRestartRequired)
+
+        // 5. Status resolver supports all 4 states cleanly
+        assertEquals(
+            com.example.voice.LiveStatusKind.SILENT,
+            com.example.voice.LiveTranscriptReducer.resolveStatus(com.example.model.VoiceSessionState.LIVE_ACTIVE, isLiveSpeaking = false, isSilenced = true)
+        )
+        assertEquals(
+            com.example.voice.LiveStatusKind.SPEAKING,
+            com.example.voice.LiveTranscriptReducer.resolveStatus(com.example.model.VoiceSessionState.LIVE_ACTIVE, isLiveSpeaking = true, isSilenced = false)
+        )
+        assertEquals(
+            com.example.voice.LiveStatusKind.LISTENING,
+            com.example.voice.LiveTranscriptReducer.resolveStatus(com.example.model.VoiceSessionState.LIVE_ACTIVE, isLiveSpeaking = false, isSilenced = false)
+        )
+        assertEquals(
+            com.example.voice.LiveStatusKind.OFF,
+            com.example.voice.LiveTranscriptReducer.resolveStatus(com.example.model.VoiceSessionState.IDLE, isLiveSpeaking = false, isSilenced = true)
+        )
+
+        // 6. Terminal event logs contain stage codes only (no spoken user transcript text)
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        policy.logSilenceOn("ExampleUnitTest")
+        policy.logSilenceOff("ExampleUnitTest")
+        policy.logFarewellMicOff("ExampleUnitTest")
+        val logText = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        assertTrue(logText.contains("SILENCE_ON"))
+        assertTrue(logText.contains("SILENCE_OFF"))
+        assertTrue(logText.contains("FAREWELL_MIC_OFF"))
+        assertFalse(logText.contains("তুমি কেমন আছো"))
     }
 }
 

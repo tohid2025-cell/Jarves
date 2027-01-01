@@ -5,7 +5,8 @@ import com.example.model.VoiceSessionState
 enum class LiveStatusKind(val label: String) {
     OFF("Off"),
     LISTENING("Listening"),
-    SPEAKING("Speaking")
+    SPEAKING("Speaking"),
+    SILENT("Silent")
 }
 
 data class LiveTranscriptMessage(
@@ -29,14 +30,19 @@ object LiveTranscriptReducer {
 
     fun resolveStatus(
         voiceState: VoiceSessionState,
-        isLiveSpeaking: Boolean
+        isLiveSpeaking: Boolean,
+        isSilenced: Boolean = false
     ): LiveStatusKind {
+        val isSessionOpen = voiceState == VoiceSessionState.LIVE_ACTIVE ||
+            voiceState == VoiceSessionState.LIVE_CONNECTING ||
+            voiceState == VoiceSessionState.LISTENING ||
+            voiceState == VoiceSessionState.THINKING ||
+            voiceState == VoiceSessionState.SPEAKING ||
+            isLiveSpeaking
         return when {
+            isSilenced && isSessionOpen -> LiveStatusKind.SILENT
             isLiveSpeaking || voiceState == VoiceSessionState.SPEAKING -> LiveStatusKind.SPEAKING
-            voiceState == VoiceSessionState.LIVE_ACTIVE ||
-                voiceState == VoiceSessionState.LIVE_CONNECTING ||
-                voiceState == VoiceSessionState.LISTENING ||
-                voiceState == VoiceSessionState.THINKING -> LiveStatusKind.LISTENING
+            isSessionOpen -> LiveStatusKind.LISTENING
             else -> LiveStatusKind.OFF
         }
     }

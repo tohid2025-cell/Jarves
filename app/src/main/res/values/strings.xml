@@ -1122,6 +1122,14 @@
     <string name="home_update_new_version_fmt">New version v%1$s available</string>
     <string name="home_update_current_version_fmt">Current version: v%1$s</string>
     <string name="home_update_checking_msg">Checking for updates…</string>
+
+    <!-- v2.62 Silence Mode & Farewell Mic-Off -->
+    <string name="live_status_silent">Silent</string>
+    <string name="live_silence_on_banner">Silent mode — say \"Maya, come talk\" to resume</string>
+    <string name="live_silence_off_banner">Listening again</string>
+    <string name="live_silence_resumed_voice">I am here! Let us talk.</string>
+    <string name="farewell_voice_reply">Allah hafiz. Press the Live button whenever you want to talk again.</string>
+    <string name="farewell_mic_off_banner">Allah hafiz — microphone is off. Tap Live to start again.</string>
 </resources>
 
 

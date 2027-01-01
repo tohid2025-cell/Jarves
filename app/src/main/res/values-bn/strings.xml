@@ -1122,6 +1122,14 @@
     <string name="home_update_new_version_fmt">নতুন ভার্সন v%1$s পাওয়া গেছে</string>
     <string name="home_update_current_version_fmt">বর্তমান ভার্সন: v%1$s</string>
     <string name="home_update_checking_msg">আপডেট যাচাই করা হচ্ছে…</string>
+
+    <!-- v2.62 Silence Mode & Farewell Mic-Off -->
+    <string name="live_status_silent">চুপ</string>
+    <string name="live_silence_on_banner">চুপ মোড — আবার কথা বলতে বলুন \"মায়া, আসো কথা বলো\"</string>
+    <string name="live_silence_off_banner">আবার শুনছি</string>
+    <string name="live_silence_resumed_voice">জি, আছি! বলুন, কী নিয়ে কথা বলব?</string>
+    <string name="farewell_voice_reply">আল্লাহ হাফেজ। আবার কথা বলতে চাইলে লাইভ বোতামে চাপ দিন।</string>
+    <string name="farewell_mic_off_banner">আল্লাহ হাফেজ — মাইক বন্ধ করা হয়েছে। আবার চালু করতে লাইভ বোতামে চাপ দিন।</string>
 </resources>
 
 

@@ -178,7 +178,8 @@ fun JarvisApp(
     val isLiveSessionActive = uiState.voiceState != VoiceSessionState.IDLE || uiState.isLiveSpeaking
     val liveStatusKind = com.example.voice.LiveTranscriptReducer.resolveStatus(
         voiceState = uiState.voiceState,
-        isLiveSpeaking = uiState.isLiveSpeaking
+        isLiveSpeaking = uiState.isLiveSpeaking,
+        isSilenced = uiState.isSilenced
     )
     var wasLiveOnSecondaryScreen by remember { androidx.compose.runtime.mutableStateOf(false) }
 
