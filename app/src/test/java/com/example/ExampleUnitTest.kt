@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(68, BuildConfig.VERSION_CODE)
-        assertEquals("2.57", BuildConfig.VERSION_NAME)
+        assertEquals(69, BuildConfig.VERSION_CODE)
+        assertEquals("2.58", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(68, parsed!!.versionCode)
-        assertEquals("2.57", parsed.versionName)
+        assertEquals(69, parsed!!.versionCode)
+        assertEquals("2.58", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.57"))
-        assertTrue(parsed.changelogBn.contains("v2.57"))
+        assertTrue(parsed.changelogEn.contains("v2.58"))
+        assertTrue(parsed.changelogBn.contains("v2.58"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.57 / 68)
-        assertEquals(68, BuildConfig.VERSION_CODE)
-        assertEquals("2.57", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.58 / 69)
+        assertEquals(69, BuildConfig.VERSION_CODE)
+        assertEquals("2.58", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(68, BuildConfig.VERSION_CODE)
-        assertEquals("2.57", BuildConfig.VERSION_NAME)
+        assertEquals(69, BuildConfig.VERSION_CODE)
+        assertEquals("2.58", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4089,6 +4089,23 @@ class ExampleUnitTest {
 
         // Bundled vector icon for Stop Speech pill is valid
         assertEquals("PauseCircleOutline", com.example.ui.theme.JarvisIcons.PauseCircleOutline.name)
+    }
+
+    @Test
+    fun v258LightweightGlassSpringAndVersionTest() {
+        assertEquals(69, BuildConfig.VERSION_CODE)
+        assertEquals("2.58", BuildConfig.VERSION_NAME)
+
+        // Button spring tuned for crisp, fast 60 FPS GPU feedback
+        val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
+        assertTrue("ButtonBounceSpring stiffness must be >= 600f", buttonSpring.stiffness >= 600f)
+        assertEquals(0.68f, buttonSpring.dampingRatio, 0.001f)
+
+        // Deep-obsidian border-first glass tokens stay translucent with crisp borders
+        assertTrue(com.example.ui.theme.JarvisGlassPalette.CardTop.alpha in 0.7f..0.95f)
+        assertTrue(com.example.ui.theme.JarvisGlassPalette.CardBottom.alpha in 0.7f..0.95f)
+        assertTrue(com.example.ui.theme.JarvisGlassPalette.PillTop.alpha in 0.7f..0.95f)
+        assertTrue(com.example.ui.theme.JarvisGlassPalette.CardBorder.alpha > 0.1f)
     }
 }
 

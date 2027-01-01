@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,9 +29,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -54,6 +57,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +67,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,7 +110,11 @@ import com.example.data.local.RecurringRequestItem
 import com.example.ui.theme.EmeraldOk
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.JarvisGlass
+import com.example.ui.theme.JarvisGlassPalette
 import com.example.ui.theme.glassPanel
+import com.example.ui.theme.refGlassCard
+import com.example.ui.theme.refGlassPill
+import com.example.ui.theme.springPressScale
 import androidx.compose.ui.graphics.Color
 
 @Composable
@@ -246,7 +256,9 @@ fun MemoryScreen(
         ) {
             item(key = "hub_header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -254,6 +266,7 @@ fun MemoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
+                        val backInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = {
                                 JarvisTerminalLog.recordUiTap(
@@ -263,38 +276,63 @@ fun MemoryScreen(
                                 )
                                 onBack()
                             },
-                            modifier = Modifier.testTag("memory_hub_back_button")
+                            interactionSource = backInteraction,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .springPressScale(backInteraction, 0.90f)
+                                .testTag("memory_hub_back_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                                 contentDescription = stringResource(R.string.memory_hub_back_home),
-                                tint = TextPrimary
+                                tint = TextPrimary,
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                         Text(
                             text = stringResource(R.string.memory_hub_title),
                             style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
                             color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = EmeraldOk.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, EmeraldOk.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("memory_json_count_badge")
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .refGlassPill(
+                                shape = RoundedCornerShape(999.dp),
+                                borderColor = EmeraldOk.copy(alpha = 0.55f),
+                                elevation = 0.dp
+                            )
+                            .testTag("memory_json_count_badge")
                     ) {
-                        Text(
-                            text = AppStrings.get(
-                                uiState.language,
-                                R.string.str_memory_file_count_badge,
-                                uiState.memoryJsonCount
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldOk,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldOk)
+                            )
+                            Text(
+                                text = AppStrings.get(
+                                    uiState.language,
+                                    R.string.str_memory_file_count_badge,
+                                    uiState.memoryJsonCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EmeraldOk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -322,27 +360,35 @@ fun MemoryScreen(
                 }
             }
 
-            // Unified Menu & Tools list (all old menu bar & bottom tab features in one place)
+            // Unified Menu & Tools grouped obsidian glass card (exact 13-item order)
             item(key = "hub_quick_menu") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SurfaceCard,
-                    border = BorderStroke(1.dp, JarvisGlass.BorderLight),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .refGlassCard(
+                            shape = RoundedCornerShape(22.dp),
+                            borderColor = JarvisGlassPalette.CardBorder,
+                            elevation = 0.dp
+                        )
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = stringResource(R.string.memory_hub_quick_menu),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = CyanPulse,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            color = JarvisGlassPalette.CyanGlow,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
                         )
+                        val rowTintCyan = Color(0xFF33D4FF)
+                        val rowTintTeal = Color(0xFF2CE3B5)
+                        val rowTintBlue = Color(0xFF42A5F5)
+                        val rowTintAmber = Color(0xFFFFB74D)
+                        val rowTintCoral = Color(0xFFFF7A99)
+                        val rowTintViolet = Color(0xFFB39DDB)
+
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Psychology,
+                            iconTint = rowTintTeal,
                             label = stringResource(R.string.memory_hub_memory_item),
                             badge = "${visibleNotes.size}",
                             testTag = "hub_item_memory",
@@ -351,8 +397,10 @@ fun MemoryScreen(
                                 selectedSubTab = 0
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.HelpOutline,
+                            iconTint = rowTintCyan,
                             label = stringResource(R.string.memory_hub_guide_item),
                             testTag = "hub_item_guide",
                             onClick = {
@@ -360,8 +408,10 @@ fun MemoryScreen(
                                 onOpenGuide()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
-                            icon = JarvisIcons.Keyboard,
+                            icon = JarvisIcons.Terminal,
+                            iconTint = rowTintCyan,
                             label = stringResource(R.string.memory_hub_terminal_item),
                             badge = stringResource(
                                 if (showTerminal) R.string.memory_hub_terminal_hide
@@ -373,8 +423,10 @@ fun MemoryScreen(
                                 showTerminal = !showTerminal
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = Icons.Filled.PlayArrow,
+                            iconTint = Color(0xFF5CE1E6),
                             label = stringResource(R.string.memory_hub_music_title),
                             badge = if (uiState.localMusicTracks.isNotEmpty()) "${uiState.localMusicTracks.size}" else null,
                             testTag = "hub_item_music",
@@ -383,8 +435,10 @@ fun MemoryScreen(
                                 showMusicPanel = !showMusicPanel
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = if (uiState.isCameraLiveActive) JarvisIcons.VideocamOff else JarvisIcons.Videocam,
+                            iconTint = rowTintBlue,
                             label = stringResource(R.string.memory_hub_camera_item),
                             testTag = "hub_item_camera",
                             onClick = {
@@ -401,8 +455,10 @@ fun MemoryScreen(
                                 }
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = if (uiState.isScreenSharing) JarvisIcons.StopScreenShare else JarvisIcons.ScreenShare,
+                            iconTint = rowTintViolet,
                             label = stringResource(R.string.memory_hub_screen_item),
                             testTag = "hub_item_screen",
                             onClick = {
@@ -423,8 +479,10 @@ fun MemoryScreen(
                                 }
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.AddPhotoAlternate,
+                            iconTint = Color(0xFF4DD0E1),
                             label = stringResource(R.string.memory_hub_photo_item),
                             testTag = "hub_item_photo",
                             onClick = {
@@ -434,8 +492,10 @@ fun MemoryScreen(
                                 )
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Forum,
+                            iconTint = rowTintTeal,
                             label = stringResource(R.string.memory_hub_keyboard_item),
                             testTag = "hub_item_keyboard",
                             onClick = {
@@ -443,8 +503,10 @@ fun MemoryScreen(
                                 onOpenTextInput()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Mic,
+                            iconTint = rowTintCoral,
                             label = stringResource(R.string.memory_hub_enrollment_item),
                             testTag = "hub_item_enrollment",
                             onClick = {
@@ -452,8 +514,10 @@ fun MemoryScreen(
                                 onOpenEnrollment()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.CloudDownload,
+                            iconTint = rowTintBlue,
                             label = stringResource(R.string.memory_hub_resources_item),
                             testTag = "hub_item_resources",
                             onClick = {
@@ -461,8 +525,10 @@ fun MemoryScreen(
                                 onOpenResourceManager()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.Sync,
+                            iconTint = rowTintCyan,
                             label = stringResource(R.string.memory_hub_phone_ctrl_item),
                             testTag = "hub_item_phone_control",
                             onClick = {
@@ -470,8 +536,10 @@ fun MemoryScreen(
                                 onOpenPhoneControl()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = JarvisIcons.AutoAwesome,
+                            iconTint = rowTintAmber,
                             label = stringResource(R.string.memory_hub_diagnostics_item),
                             testTag = "hub_item_diagnostics",
                             onClick = {
@@ -479,8 +547,10 @@ fun MemoryScreen(
                                 onOpenDiagnostics()
                             }
                         )
+                        MemoryHubRowDivider()
                         MemoryHubMenuRow(
                             icon = Icons.Filled.Settings,
+                            iconTint = Color(0xFF90CAF9),
                             label = stringResource(R.string.memory_hub_settings_item),
                             testTag = "hub_item_settings",
                             onClick = {
@@ -488,6 +558,7 @@ fun MemoryScreen(
                                 onOpenSettings()
                             }
                         )
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
@@ -500,12 +571,14 @@ fun MemoryScreen(
 
             if (showMusicPanel) {
                 item(key = "hub_offline_music") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfaceCard,
-                        border = BorderStroke(1.dp, JarvisGlass.BorderLight),
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .refGlassCard(
+                                shape = RoundedCornerShape(22.dp),
+                                borderColor = JarvisGlassPalette.CardBorder,
+                                elevation = 0.dp
+                            )
                             .testTag("hub_offline_music_panel")
                     ) {
                         Column(
@@ -1341,61 +1414,85 @@ private fun EmptyPlaceholderCard(
 }
 
 @Composable
+private fun MemoryHubRowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
+        thickness = 0.8.dp,
+        color = JarvisGlassPalette.DividerSubtle
+    )
+}
+
+@Composable
 private fun MemoryHubMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color = JarvisGlassPalette.CyanGlow,
     label: String,
     badge: String? = null,
     testTag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = SurfaceElevated.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, BorderSubtle),
+    val interaction = remember { MutableInteractionSource() }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(testTag)
+            .heightIn(min = 54.dp)
+            .springPressScale(interaction, 0.975f)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = JarvisGlassPalette.CyanGlow.copy(alpha = 0.22f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(iconTint.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = CyanPulse,
+                tint = iconTint,
                 modifier = Modifier.size(20.dp)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = TextPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            if (!badge.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = CyanPulse.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CyanPulse,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = TextSecondary,
-                modifier = Modifier.size(18.dp)
-            )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!badge.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 24.dp)
+                    .clip(CircleShape)
+                    .background(JarvisGlassPalette.BadgePillFill)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = JarvisGlassPalette.CyanGlow,
+                    maxLines = 1
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = TextSecondary.copy(alpha = 0.72f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

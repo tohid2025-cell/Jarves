@@ -1099,6 +1099,8 @@
     <!-- v2.56 Music Autostart Block, Random Pick, Terminal Copy Errors & Voice Update/Skill -->
     <string name="terminal_copy_errors">এরর কপি</string>
     <string name="terminal_errors_copied">এরর কপি হয়েছে</string>
+    <string name="terminal_refresh">রিফ্রেশ</string>
+    <string name="terminal_refreshed">লগ রিফ্রেশ হয়েছে</string>
     <string name="update_downloading_pct_fmt">আপডেট ডাউনলোড হচ্ছে… %1$d%%</string>
     <string name="update_ready_banner">আপডেট ইনস্টলের জন্য প্রস্তুত</string>
     <string name="update_install_button">ইনস্টল</string>

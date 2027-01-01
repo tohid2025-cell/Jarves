@@ -32,21 +32,21 @@ import androidx.compose.ui.unit.dp
  */
 object JarvisMotion {
 
-    /** Subtle tactile bounce on buttons, pills, and icon chips. */
+    /** Crisp, fast tactile bounce on buttons, pills, and icon chips (60 FPS GPU transform). */
     val ButtonBounceSpring = spring<Float>(
-        dampingRatio = 0.58f,
-        stiffness = Spring.StiffnessMedium
+        dampingRatio = 0.68f,
+        stiffness = 620f
     )
 
     /** Smooth interruptible spring for panels, sheets, and live overlays. */
     val PanelSpringFloat = spring<Float>(
-        dampingRatio = 0.82f,
+        dampingRatio = 0.84f,
         stiffness = Spring.StiffnessMediumLow
     )
 
     /** Smooth interruptible spring for vertical panel slide transitions. */
     val PanelSpringOffset = spring<IntOffset>(
-        dampingRatio = 0.84f,
+        dampingRatio = 0.86f,
         stiffness = Spring.StiffnessMediumLow
     )
 
@@ -58,7 +58,7 @@ object JarvisMotion {
 
     /** Smooth spring for Maya floating bubble resize & preset changes. */
     val BubbleResizeSpring = spring<Float>(
-        dampingRatio = 0.72f,
+        dampingRatio = 0.74f,
         stiffness = Spring.StiffnessMedium
     )
 
@@ -70,43 +70,44 @@ object JarvisMotion {
 
     /** Smooth spring for sliding segmented thumbs (Jarvis / Maya switch, Language pill). */
     val SegmentThumbSpring = spring<Float>(
-        dampingRatio = 0.74f,
+        dampingRatio = 0.76f,
         stiffness = Spring.StiffnessMediumLow
     )
 
     /**
      * Computes a clamped spring press scale for callers/unit tests.
      */
-    fun targetPressScale(isPressed: Boolean, pressedScale: Float = 0.94f): Float {
+    fun targetPressScale(isPressed: Boolean, pressedScale: Float = 0.95f): Float {
         return if (isPressed) pressedScale.coerceIn(0.80f, 1.0f) else 1f
     }
 }
 
 /**
- * Glassmorphic color palette matching the v2.57 reference screens
- * while leaving the app's background untouched.
+ * Lightweight deep-obsidian glassmorphic color palette (v2.58).
+ * Relies on crisp translucent fills and thin high-clarity borders instead of
+ * heavy multi-layer shadows or full-screen RenderEffect blurs so phones stay at 60 FPS.
  */
 object JarvisGlassPalette {
-    val CardTop = Color(0xD41B303C)
-    val CardBottom = Color(0xCC101E28)
-    val CardBorder = Color(0x478EDCF4)
-    val CardBorderSoft = Color(0x2E8AD4EA)
-    val PillTop = Color(0xCC243946)
-    val PillBottom = Color(0xC2172731)
-    val PillBorder = Color(0x3D9EDDF2)
-    val ActiveCyanFill = Color(0x3316BBD8)
-    val ActiveCyanBorder = Color(0xCC33E2FF)
+    val CardTop = Color(0xDC13212B)
+    val CardBottom = Color(0xD60C151D)
+    val CardBorder = Color(0x3D8EDCF4)
+    val CardBorderSoft = Color(0x268AD4EA)
+    val PillTop = Color(0xD61B2D39)
+    val PillBottom = Color(0xCC121F28)
+    val PillBorder = Color(0x389EDDF2)
+    val ActiveCyanFill = Color(0x2E16BBD8)
+    val ActiveCyanBorder = Color(0xBD33E2FF)
     val CyanGlow = Color(0xFF33E2FF)
     val MayaCoralStart = Color(0xFFFF7A99)
     val MayaCoralEnd = Color(0xFFFF4067)
     val EndVoiceRedStart = Color(0xFFFF5F7E)
     val EndVoiceRedEnd = Color(0xFFFF2E55)
-    val DividerSubtle = Color(0x249ED8EE)
-    val IconTileTint = Color(0x2E2EC6E3)
-    val BadgePillFill = Color(0x382EC6E3)
-    val ShadowAmbient = Color(0x80000000)
-    val ShadowCyanSpot = Color(0x3833E2FF)
-    val ShadowCoralSpot = Color(0x4DFF4067)
+    val DividerSubtle = Color(0x1F9ED8EE)
+    val IconTileTint = Color(0x292EC6E3)
+    val BadgePillFill = Color(0x332EC6E3)
+    val ShadowAmbient = Color(0x4D000000)
+    val ShadowCyanSpot = Color(0x2633E2FF)
+    val ShadowCoralSpot = Color(0x33FF4067)
 
     fun cardBrush(): Brush = Brush.verticalGradient(
         colors = listOf(CardTop, CardBottom)
@@ -130,12 +131,12 @@ object JarvisGlassPalette {
 }
 
 /**
- * Adds an iOS-smooth spring scale bounce whenever the user presses a button, chip, or card.
+ * Adds a fast, light GPU spring scale bounce whenever the user presses a button, chip, or card.
  * Always executes in [graphicsLayer] so it never triggers re-layout or drops frames.
  */
 fun Modifier.springPressScale(
     interactionSource: MutableInteractionSource,
-    pressedScale: Float = 0.94f
+    pressedScale: Float = 0.95f
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -150,44 +151,46 @@ fun Modifier.springPressScale(
 }
 
 /**
- * Translucent glassmorphic card modifier matching the v2.57 reference aesthetic
- * with zero expensive RenderEffect blur overhead.
+ * Lightweight deep-obsidian glassmorphic card modifier.
+ * Avoids heavy multi-layer shadows/blur so scrolling lists stay smooth at 60 FPS.
  */
 fun Modifier.refGlassCard(
     shape: Shape = RoundedCornerShape(22.dp),
     borderColor: Color = JarvisGlassPalette.CardBorder,
     borderWidth: Dp = 1.dp,
-    elevation: Dp = 12.dp,
+    elevation: Dp = 0.dp,
     spotColor: Color = JarvisGlassPalette.ShadowCyanSpot
-): Modifier = this
-    .shadow(
-        elevation = elevation,
+): Modifier = (if (elevation > 0.dp) {
+    this.shadow(
+        elevation = elevation.coerceAtMost(6.dp),
         shape = shape,
         clip = false,
         ambientColor = JarvisGlassPalette.ShadowAmbient,
         spotColor = spotColor
     )
+} else this)
     .clip(shape)
     .background(JarvisGlassPalette.cardBrush())
     .border(BorderStroke(borderWidth, borderColor), shape)
 
 /**
- * Translucent glassmorphic pill modifier for floating controls, chips, and action buttons.
+ * Lightweight deep-obsidian glassmorphic pill modifier for floating controls, chips, and buttons.
  */
 fun Modifier.refGlassPill(
     shape: Shape = RoundedCornerShape(999.dp),
     borderColor: Color = JarvisGlassPalette.PillBorder,
     borderWidth: Dp = 1.dp,
-    elevation: Dp = 6.dp,
+    elevation: Dp = 0.dp,
     spotColor: Color = JarvisGlassPalette.ShadowCyanSpot
-): Modifier = this
-    .shadow(
-        elevation = elevation,
+): Modifier = (if (elevation > 0.dp) {
+    this.shadow(
+        elevation = elevation.coerceAtMost(4.dp),
         shape = shape,
         clip = false,
         ambientColor = JarvisGlassPalette.ShadowAmbient,
         spotColor = spotColor
     )
+} else this)
     .clip(shape)
     .background(JarvisGlassPalette.pillBrush())
     .border(BorderStroke(borderWidth, borderColor), shape)

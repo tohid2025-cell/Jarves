@@ -532,7 +532,7 @@ fun SettingsScreen(
                                 .refGlassCard(
                                     shape = RoundedCornerShape(24.dp),
                                     borderColor = JarvisGlassPalette.CardBorder,
-                                    elevation = 14.dp
+                                    elevation = 0.dp
                                 )
                         ) {
                             Column(modifier = Modifier.padding(18.dp)) {
@@ -595,7 +595,7 @@ fun SettingsScreen(
                                                 .springPressScale(langInteraction, 0.96f)
                                                 .let { base ->
                                                     if (selected) {
-                                                        base.shadow(8.dp, RoundedCornerShape(999.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
+                                                        base.shadow(2.dp, RoundedCornerShape(999.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
                                                     } else base
                                                 }
                                                 .testTag("settings_quick_lang_${lang.code}")
@@ -665,7 +665,7 @@ fun SettingsScreen(
                                                 .springPressScale(iconInteraction, 0.92f)
                                                 .let { base ->
                                                     if (selected) {
-                                                        base.shadow(10.dp, RoundedCornerShape(16.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
+                                                        base.shadow(2.dp, RoundedCornerShape(16.dp), spotColor = JarvisGlassPalette.ShadowCyanSpot)
                                                     } else base
                                                 }
                                                 .testTag("app_icon_choice_${choice.id}")
@@ -888,7 +888,7 @@ fun SettingsScreen(
                                 .refGlassCard(
                                     shape = RoundedCornerShape(24.dp),
                                     borderColor = JarvisGlassPalette.CardBorder,
-                                    elevation = 14.dp
+                                    elevation = 0.dp
                                 )
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
@@ -4865,7 +4865,7 @@ internal fun SettingsSectionCard(
             .refGlassCard(
                 shape = RoundedCornerShape(22.dp),
                 borderColor = JarvisGlassPalette.CardBorder,
-                elevation = 10.dp
+                elevation = 0.dp
             )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

@@ -2273,6 +2273,48 @@ class ExampleRobolectricTest {
         assertTrue(enTitle.contains("Maya") && enTitle.contains("Live"))
         assertTrue(bnTitle.contains("মায়া") && bnTitle.contains("লাইভ"))
     }
+
+    @Test
+    fun v258RobolectricTerminalRefreshAndMemoryHubStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        assertEquals("Refresh", enRes.getString(R.string.terminal_refresh))
+        assertEquals("রিফ্রেশ", bnRes.getString(R.string.terminal_refresh))
+        assertEquals("Log refreshed", enRes.getString(R.string.terminal_refreshed))
+        assertEquals("লগ রিফ্রেশ হয়েছে", bnRes.getString(R.string.terminal_refreshed))
+
+        val hubAndTerminalIds = listOf(
+            R.string.memory_hub_title,
+            R.string.memory_hub_quick_menu,
+            R.string.memory_hub_memory_item,
+            R.string.memory_hub_guide_item,
+            R.string.memory_hub_terminal_item,
+            R.string.memory_hub_music_title,
+            R.string.memory_hub_camera_item,
+            R.string.memory_hub_screen_item,
+            R.string.memory_hub_photo_item,
+            R.string.memory_hub_keyboard_item,
+            R.string.memory_hub_enrollment_item,
+            R.string.memory_hub_resources_item,
+            R.string.memory_hub_phone_ctrl_item,
+            R.string.memory_hub_diagnostics_item,
+            R.string.memory_hub_settings_item,
+            R.string.terminal_refresh,
+            R.string.terminal_refreshed
+        )
+        hubAndTerminalIds.forEach { resId ->
+            assertTrue("EN string must be non-blank for $resId", enRes.getString(resId).isNotBlank())
+            assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
+        }
+    }
 }
 
 

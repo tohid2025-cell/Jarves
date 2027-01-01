@@ -1099,6 +1099,8 @@
     <!-- v2.56 Music Autostart Block, Random Pick, Terminal Copy Errors & Voice Update/Skill -->
     <string name="terminal_copy_errors">Copy Errors</string>
     <string name="terminal_errors_copied">Errors copied</string>
+    <string name="terminal_refresh">Refresh</string>
+    <string name="terminal_refreshed">Log refreshed</string>
     <string name="update_downloading_pct_fmt">Downloading update… %1$d%%</string>
     <string name="update_ready_banner">Update ready to install</string>
     <string name="update_install_button">Install</string>

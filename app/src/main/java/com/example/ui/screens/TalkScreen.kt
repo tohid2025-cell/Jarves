@@ -376,7 +376,7 @@ fun TalkScreen(
                                 .refGlassPill(
                                     shape = CircleShape,
                                     borderColor = JarvisGlassPalette.PillBorder,
-                                    elevation = 8.dp
+                                    elevation = 2.dp
                                 )
                         ) {
                             IconButton(
@@ -459,7 +459,7 @@ fun TalkScreen(
                             .refGlassPill(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = JarvisGlassPalette.PillBorder,
-                                elevation = 4.dp
+                                elevation = 0.dp
                             )
                             .testTag("home_active_skill_banner")
                     ) {
@@ -645,7 +645,7 @@ fun TalkScreen(
                         .refGlassPill(
                             shape = RoundedCornerShape(999.dp),
                             borderColor = JarvisGlassPalette.PillBorder,
-                            elevation = 6.dp
+                            elevation = 0.dp
                         )
                         .testTag("home_gemini_provider_chip")
                 ) {
@@ -795,7 +795,7 @@ fun TalkScreen(
                         .let { base ->
                             if (uiState.speakingAloneEnabled) {
                                 base
-                                    .shadow(8.dp, RoundedCornerShape(999.dp), spotColor = EmeraldOk.copy(alpha = 0.45f))
+                                    .shadow(2.dp, RoundedCornerShape(999.dp), spotColor = EmeraldOk.copy(alpha = 0.25f))
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(EmeraldOk.copy(alpha = 0.22f))
                                     .border(BorderStroke(1.2.dp, EmeraldOk.copy(alpha = 0.80f)), RoundedCornerShape(999.dp))
@@ -803,7 +803,7 @@ fun TalkScreen(
                                 base.refGlassPill(
                                     shape = RoundedCornerShape(999.dp),
                                     borderColor = JarvisGlassPalette.PillBorder,
-                                    elevation = 6.dp
+                                    elevation = 0.dp
                                 )
                             }
                         }
@@ -1035,7 +1035,7 @@ fun TalkScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
                                 borderWidth = 1.2.dp,
-                                elevation = 8.dp,
+                                elevation = 2.dp,
                                 spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
                             )
                             .testTag("home_mode_switch_button")
@@ -1081,7 +1081,7 @@ fun TalkScreen(
                             shape = RoundedCornerShape(999.dp),
                             borderColor = JarvisGlassPalette.CardBorder,
                             borderWidth = 1.1.dp,
-                            elevation = 10.dp
+                            elevation = 2.dp
                         )
                         .heightIn(min = 56.dp)
                         .widthIn(min = 216.dp)
@@ -1278,7 +1278,7 @@ fun TalkScreen(
                             .refGlassCard(
                                 shape = RoundedCornerShape(26.dp),
                                 borderColor = JarvisGlassPalette.CardBorder,
-                                elevation = 16.dp
+                                elevation = 3.dp
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1371,7 +1371,7 @@ fun TalkScreen(
                                         .refGlassPill(
                                             shape = RoundedCornerShape(999.dp),
                                             borderColor = JarvisGlassPalette.PillBorder,
-                                            elevation = 4.dp
+                                            elevation = 0.dp
                                         )
                                         .testTag("live_stop_speech_button")
                                 ) {
@@ -1415,7 +1415,7 @@ fun TalkScreen(
                                         .heightIn(min = 48.dp)
                                         .springPressScale(endVoiceInteraction, 0.94f)
                                         .shadow(
-                                            elevation = 10.dp,
+                                            elevation = 3.dp,
                                             shape = RoundedCornerShape(999.dp),
                                             spotColor = JarvisGlassPalette.ShadowCoralSpot
                                         )
@@ -1468,7 +1468,7 @@ fun TalkScreen(
                                         .refGlassPill(
                                             shape = RoundedCornerShape(999.dp),
                                             borderColor = JarvisGlassPalette.PillBorder,
-                                            elevation = 4.dp
+                                            elevation = 0.dp
                                         )
                                         .testTag("live_open_memory_button")
                                 ) {
@@ -1514,7 +1514,7 @@ fun TalkScreen(
                                         .refGlassPill(
                                             shape = RoundedCornerShape(999.dp),
                                             borderColor = JarvisGlassPalette.PillBorder,
-                                            elevation = 4.dp
+                                            elevation = 0.dp
                                         )
                                         .testTag("live_open_settings_button")
                                 ) {
@@ -1562,7 +1562,7 @@ fun TalkScreen(
                                     .refGlassPill(
                                         shape = RoundedCornerShape(999.dp),
                                         borderColor = JarvisGlassPalette.PillBorder,
-                                        elevation = 4.dp
+                                        elevation = 0.dp
                                     )
                                     .testTag("live_toggle_transcript_button")
                             ) {
@@ -1629,7 +1629,7 @@ fun TalkScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
                                 borderWidth = 1.2.dp,
-                                elevation = 8.dp,
+                                elevation = 2.dp,
                                 spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
                             )
                             .testTag("live_mode_switch_button")
@@ -1668,7 +1668,7 @@ fun TalkScreen(
                     shape = terminalShape,
                     borderColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.88f) else JarvisGlassPalette.ActiveCyanBorder,
                     borderWidth = 1.2.dp,
-                    elevation = 10.dp,
+                    elevation = 2.dp,
                     spotColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.45f) else JarvisGlassPalette.ShadowCyanSpot
                 )
                 .testTag("home_terminal_button_container")

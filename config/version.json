@@ -1,7 +1,7 @@
 {
-  "versionCode": 68,
-  "versionName": "2.57",
+  "versionCode": 69,
+  "versionName": "2.58",
   "apk_path": "apk/Jarvis.apk",
-  "changelog_en": "v2.57: Refreshes Home, Live Voice, Live Options Panel, Live Transcript, and Settings Hub with translucent slate-teal glassmorphism, glowing cyan/coral highlights, rounded-square Terminal icon, icon-equipped pill controls, grouped Settings category card with hairline dividers, and iOS-smooth interruptible spring animations across buttons, panels, Maya bubble drag/resize, and screen transitions — while keeping the background and all existing features untouched.",
-  "changelog_bn": "v2.57: আগের ব্যাকগ্রাউন্ড ও সব ফিচার অক্ষুণ্ণ রেখে হোম স্ক্রিন, লাইভ ভয়েস, লাইভ অপশন প্যানেল, লাইভ ট্রান্সক্রিপ্ট এবং সেটিংস হাবকে রেফারেন্স ডিজাইন অনুযায়ী গ্লাস-মরফিক লুক ও iOS-এর মতো স্মুথ স্প্রিং অ্যানিমেশনে আপগ্রেড করা হয়েছে। বাটন প্রেস বাউন্স, ইন্টারাপ্টিবল প্যানেল ওপেন-ক্লোজ, মায়া বাবল ড্র্যাগ ও রিসাইজ স্প্রিং, আইকন থেকে স্ক্রিন ট্রানজিশন এবং গ্রুপিং করা সেটিংস ক্যাটাগরি কার্ড যুক্ত হয়েছে।"
+  "changelog_en": "v2.58: Unifies Home, Settings, Memory Hub, and Terminal under lightweight deep-obsidian border-first glassmorphism (no heavy stacked shadows or full-screen blur for smooth 60 FPS). Groups all 13 Memory Hub quick menu items in exact reference order with tinted icon tiles, circular count badges, hairline dividers, and emerald memory.json header badge. Adds a Refresh pill button and glass filter chips to Terminal alongside Copy Summary, Copy Full Log, Copy Errors, and Clear Logs. Tunes button spring feedback to crisp, fast GPU transforms.",
+  "changelog_bn": "v2.58: হোম, সেটিংস, মেমোরি হাব এবং টার্মিনালে হালকা গভীর-কালো (obsidian) কাচের মতো বর্ডার-ফার্স্ট ডিজাইন আনা হয়েছে (ভারী ছায়া ও পুরো স্ক্রিনের ব্লার বাদ দিয়ে ৬০ FPS নিশ্চিত করা হয়েছে)। মেমোরি হাবের ১৩টি আইটেম ঠিক রেফারেন্স ক্রমে টিউনড আইকন টাইল, গোল ব্যাজ, পাতলা ডিভাইডার ও 'memory.json-এ সংরক্ষিত' ব্যাজসহ এক কার্ডে সাজানো হয়েছে। টার্মিনালে নতুন 'রিফ্রেশ' (Refresh) পিল বাটন ও গ্লাস ফিল্টার চিপ যুক্ত হয়েছে এবং বাটনের স্প্রিং ফিডব্যাক আরও হালকা ও দ্রুত করা হয়েছে।"
 }
