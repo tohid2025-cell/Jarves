@@ -72,13 +72,7 @@ fun PersonaSwipeSwitch(
         color = Color.Transparent,
         border = BorderStroke(1.dp, borderAccent),
         modifier = modifier
-            .height(58.dp)
-            .shadow(
-                elevation = 12.dp,
-                shape = RoundedCornerShape(999.dp),
-                ambientColor = JarvisGlassPalette.ShadowAmbient,
-                spotColor = if (isMaya) JarvisGlassPalette.ShadowCoralSpot else JarvisGlassPalette.ShadowCyanSpot
-            )
+            .height(48.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(JarvisGlassPalette.cardBrush())
             .semantics { contentDescription = accessibilityDesc }
@@ -101,7 +95,7 @@ fun PersonaSwipeSwitch(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(4.dp)
+                .padding(3.dp)
         ) {
             val halfWidth = maxWidth / 2
             val thumbOffset by animateDpAsState(
@@ -118,11 +112,6 @@ fun PersonaSwipeSwitch(
                     .offset(x = thumbOffset)
                     .width(halfWidth)
                     .fillMaxHeight()
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = RoundedCornerShape(999.dp),
-                        spotColor = if (isMaya) JarvisGlassPalette.ShadowCoralSpot else JarvisGlassPalette.ShadowCyanSpot
-                    )
                     .clip(RoundedCornerShape(999.dp))
                     .background(
                         if (isMaya) JarvisGlassPalette.mayaGradient()
@@ -146,9 +135,9 @@ fun PersonaSwipeSwitch(
                 ) {
                     Text(
                         text = jarvisLabel,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (!isMaya) FontWeight.Bold else FontWeight.Medium,
-                        color = if (!isMaya) BgObsidian else TextPrimary.copy(alpha = 0.90f),
+                        color = if (!isMaya) BgObsidian else TextPrimary.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -169,9 +158,9 @@ fun PersonaSwipeSwitch(
                 ) {
                     Text(
                         text = mayaLabel,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isMaya) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isMaya) Color.White else TextPrimary.copy(alpha = 0.90f),
+                        color = if (isMaya) Color.White else TextPrimary.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp)

@@ -329,7 +329,7 @@ fun TalkScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 14.dp, bottom = 14.dp),
+                        .padding(top = 12.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -376,7 +376,7 @@ fun TalkScreen(
                                 .refGlassPill(
                                     shape = CircleShape,
                                     borderColor = JarvisGlassPalette.PillBorder,
-                                    elevation = 2.dp
+                                    elevation = 0.dp
                                 )
                         ) {
                             IconButton(
@@ -450,12 +450,12 @@ fun TalkScreen(
                     }
                 }
 
-                // v2.54 FIX 2: Show active skill banner when any verified skill is enabled (Ref 4 glass pill)
+                // Active skill pill: single line with strict ellipsis (...) so long names never break layout
                 if (activeSkillNames.isNotEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp)
+                            .padding(bottom = 10.dp)
                             .refGlassPill(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = JarvisGlassPalette.PillBorder,
@@ -464,7 +464,9 @@ fun TalkScreen(
                             .testTag("home_active_skill_banner")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -481,8 +483,9 @@ fun TalkScreen(
                                     activeSkillNames.joinToString(", ")
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary.copy(alpha = 0.88f),
+                                color = TextPrimary.copy(alpha = 0.90f),
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
@@ -623,7 +626,7 @@ fun TalkScreen(
                         .widthIn(max = 340.dp)
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 // 5. Single "Gemini" provider chip directly under the Jarvis / Maya switch (Ref 4 frosted pill)
                 val geminiChipInteraction = remember { MutableInteractionSource() }
@@ -676,7 +679,7 @@ fun TalkScreen(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 // 4. Live model line: ONLY the live model name (monospace matching Ref 4)
                 Text(
@@ -695,7 +698,7 @@ fun TalkScreen(
                         .testTag("home_live_model_name")
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // 6. Voice enrollment: glowing cyan progress bar with thumb dot matching Ref 4
                 val enrollBarColor = if (enrolledCount >= uiState.enrollmentTotalTarget) EmeraldOk else JarvisGlassPalette.CyanGlow
@@ -770,7 +773,7 @@ fun TalkScreen(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // 7. Single "একা কথা বলছি" (Talking alone) frosted glass pill (Ref 4)
                 val speakingAloneInteraction = remember { MutableInteractionSource() }
@@ -1004,7 +1007,7 @@ fun TalkScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .padding(bottom = 10.dp)
+                        .padding(bottom = 8.dp)
                         .testTag("home_status_and_mode_row")
                 ) {
                     LiveStatusSoundBar(
@@ -1035,8 +1038,7 @@ fun TalkScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
                                 borderWidth = 1.2.dp,
-                                elevation = 2.dp,
-                                spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
+                                elevation = 0.dp
                             )
                             .testTag("home_mode_switch_button")
                     ) {
@@ -1075,16 +1077,16 @@ fun TalkScreen(
                         contentColor = TextPrimary
                     ),
                     modifier = Modifier
-                        .padding(bottom = 16.dp)
+                        .padding(bottom = 14.dp)
                         .springPressScale(memoryBtnInteraction, 0.95f)
                         .refGlassPill(
                             shape = RoundedCornerShape(999.dp),
                             borderColor = JarvisGlassPalette.CardBorder,
-                            borderWidth = 1.1.dp,
-                            elevation = 2.dp
+                            borderWidth = 1.dp,
+                            elevation = 0.dp
                         )
-                        .heightIn(min = 56.dp)
-                        .widthIn(min = 216.dp)
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 188.dp)
                         .testTag("home_bottom_memory_button")
                 ) {
                     Icon(
@@ -1135,9 +1137,9 @@ fun TalkScreen(
         }
 
         // Floating avatar bubble — draggable to any edge (springs back on release), pinch-resizable.
-        // Positioned dynamically above bottom controls on normal Home so it never overlaps Memory or sound bar.
+        // Generous breathing space between Maya orb and bottom controls (Ref Image 1)
         val isAnyLivePanelOpen = isLiveSessionActive && (uiState.liveTranscriptOpen || showLiveOptionsPanel)
-        val idleAvatarBottomPad = if (maxHeight < 760.dp) 132.dp else 148.dp
+        val idleAvatarBottomPad = if (maxHeight < 760.dp) 142.dp else 166.dp
         MayaAvatarBubble(
             voiceState = uiState.voiceState,
             amplitude = uiState.audioAmplitude,
@@ -1146,6 +1148,7 @@ fun TalkScreen(
             contentDescriptionText = avatarContentDesc,
             isStrangerRejected = uiState.isStrangerRejected,
             isSpeaking = uiState.isLiveSpeaking,
+            showSideSoundWaves = !isLiveSessionActive,
             onTap = {
                 JarvisTerminalLog.recordUiTap(
                     action = "AVATAR_TAP",
@@ -1180,7 +1183,7 @@ fun TalkScreen(
                     }
                 )
                 .padding(
-                    top = if (isAnyLivePanelOpen) 56.dp else 0.dp,
+                    top = if (isAnyLivePanelOpen) 72.dp else 0.dp,
                     bottom = if (!isLiveSessionActive) idleAvatarBottomPad else 0.dp
                 ),
             avatarContent = if (showJarvisLiveAvatar) {
@@ -1245,6 +1248,8 @@ fun TalkScreen(
                         isMayaPersona = uiState.activePersona == AssistantPersona.MAYA,
                         onClear = onClearLiveTranscript,
                         onClose = { onSetLiveTranscriptOpen(false) },
+                        isLiveSpeaking = uiState.isLiveSpeaking,
+                        audioAmplitude = uiState.audioAmplitude,
                         modifier = Modifier.clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1278,7 +1283,7 @@ fun TalkScreen(
                             .refGlassCard(
                                 shape = RoundedCornerShape(26.dp),
                                 borderColor = JarvisGlassPalette.CardBorder,
-                                elevation = 3.dp
+                                elevation = 0.dp
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1589,11 +1594,7 @@ fun TalkScreen(
                     }
                 }
 
-                // Mini player sits just above the sound bar during live voice
-                HomeMiniMusicPlayer(
-                    screenLabel = "LiveVoice",
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // Live state shows ONLY Orb, Terminal icon, Transcript panel, and bottom Status pills (Ref Image 2)
 
                 // Sound-bar status + compact Online/Offline switch cleanly at bottom of live voice screen
                 Row(
@@ -1629,8 +1630,7 @@ fun TalkScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 borderColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.85f) else JarvisGlassPalette.ActiveCyanBorder,
                                 borderWidth = 1.2.dp,
-                                elevation = 2.dp,
-                                spotColor = if (uiState.offlineModeEnabled) AmberWarn.copy(alpha = 0.35f) else JarvisGlassPalette.ShadowCyanSpot
+                                elevation = 0.dp
                             )
                             .testTag("live_mode_switch_button")
                     ) {
@@ -1668,8 +1668,7 @@ fun TalkScreen(
                     shape = terminalShape,
                     borderColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.88f) else JarvisGlassPalette.ActiveCyanBorder,
                     borderWidth = 1.2.dp,
-                    elevation = 2.dp,
-                    spotColor = if (hasLastCrashNotice) RoseAlert.copy(alpha = 0.45f) else JarvisGlassPalette.ShadowCyanSpot
+                    elevation = 0.dp
                 )
                 .testTag("home_terminal_button_container")
         ) {

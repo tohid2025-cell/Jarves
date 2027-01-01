@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(69, BuildConfig.VERSION_CODE)
-        assertEquals("2.58", BuildConfig.VERSION_NAME)
+        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.59", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(69, parsed!!.versionCode)
-        assertEquals("2.58", parsed.versionName)
+        assertEquals(70, parsed!!.versionCode)
+        assertEquals("2.59", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.58"))
-        assertTrue(parsed.changelogBn.contains("v2.58"))
+        assertTrue(parsed.changelogEn.contains("v2.59"))
+        assertTrue(parsed.changelogBn.contains("v2.59"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.58 / 69)
-        assertEquals(69, BuildConfig.VERSION_CODE)
-        assertEquals("2.58", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.59 / 70)
+        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.59", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(69, BuildConfig.VERSION_CODE)
-        assertEquals("2.58", BuildConfig.VERSION_NAME)
+        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.59", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(69, BuildConfig.VERSION_CODE)
-        assertEquals("2.58", BuildConfig.VERSION_NAME)
+        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.59", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4106,6 +4106,41 @@ class ExampleUnitTest {
         assertTrue(com.example.ui.theme.JarvisGlassPalette.CardBottom.alpha in 0.7f..0.95f)
         assertTrue(com.example.ui.theme.JarvisGlassPalette.PillTop.alpha in 0.7f..0.95f)
         assertTrue(com.example.ui.theme.JarvisGlassPalette.CardBorder.alpha > 0.1f)
+    }
+
+    @Test
+    fun v259LiveWaveformMathAndVersionTest() {
+        assertEquals(70, BuildConfig.VERSION_CODE)
+        assertEquals("2.59", BuildConfig.VERSION_NAME)
+
+        val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
+        assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
+
+        // Center bar peak > outer edge bar on average
+        val midIdx = bars / 2
+        val idleMid = com.example.ui.components.LiveWaveformMath.barNormalizedHeight(
+            index = midIdx, totalBars = bars, phaseRad = 0.8f, amplitude = 0.1f, isSpeaking = false
+        )
+        val speakingMid = com.example.ui.components.LiveWaveformMath.barNormalizedHeight(
+            index = midIdx, totalBars = bars, phaseRad = 0.8f, amplitude = 0.9f, isSpeaking = true
+        )
+        val edgeH = com.example.ui.components.LiveWaveformMath.barNormalizedHeight(
+            index = 0, totalBars = bars, phaseRad = 0.8f, amplitude = 0.9f, isSpeaking = true
+        )
+        assertTrue("Speaking waveform must be taller than idle", speakingMid > idleMid)
+        assertTrue("Center peak must be taller than edge", speakingMid > edgeH)
+
+        // Safe NaN / extreme amplitude clamping
+        val nanBar = com.example.ui.components.LiveWaveformMath.barNormalizedHeight(
+            index = midIdx, totalBars = bars, phaseRad = 0f, amplitude = Float.NaN, isSpeaking = true
+        )
+        assertTrue("NaN amplitude must clamp cleanly into [0.08, 1.0]", nanBar in 0.08f..1.0f)
+
+        // Alpha stays readable and bounded
+        val midAlpha = com.example.ui.components.LiveWaveformMath.barAlpha(midIdx, bars, 1.2f, true)
+        val edgeAlpha = com.example.ui.components.LiveWaveformMath.barAlpha(0, bars, 1.2f, false)
+        assertTrue(midAlpha in 0.22f..0.96f && midAlpha > edgeAlpha)
+        assertTrue(edgeAlpha in 0.22f..0.96f)
     }
 }
 

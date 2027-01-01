@@ -2315,6 +2315,51 @@ class ExampleRobolectricTest {
             assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
         }
     }
+
+    @Test
+    fun v259RobolectricLiveWaveformAndHomeStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        assertEquals("Animated live voice waveform", enRes.getString(R.string.live_transcript_waveform_desc))
+        assertEquals("চলমান লাইভ ভয়েস ওয়েভফর্ম", bnRes.getString(R.string.live_transcript_waveform_desc))
+
+        // Verify long active skill names format cleanly without throwing or returning blank
+        val longSkills = "Frontend Design, Web App Testing, Android Performance Optimization, Kotlin Coroutines"
+        val enBanner = enRes.getString(R.string.skills_active_banner_fmt, longSkills)
+        val bnBanner = bnRes.getString(R.string.skills_active_banner_fmt, longSkills)
+        assertTrue(enBanner.contains("Active skill:") && enBanner.contains("Frontend Design"))
+        assertTrue(bnBanner.contains("চালু স্কিল:") && bnBanner.contains("Frontend Design"))
+
+        // Verify Live status & Home pills exist in EN & BN
+        val homeLiveIds = listOf(
+            R.string.live_transcript_title,
+            R.string.live_transcript_clear,
+            R.string.live_transcript_close,
+            R.string.live_transcript_empty,
+            R.string.live_status_listening,
+            R.string.live_status_speaking,
+            R.string.live_status_off,
+            R.string.voice_mode_online,
+            R.string.voice_mode_offline,
+            R.string.home_gemini_chip_label,
+            R.string.home_bottom_memory_button,
+            R.string.home_terminal_button_desc,
+            R.string.str_speaking_alone_on_chip,
+            R.string.str_speaking_alone_off_chip
+        )
+        homeLiveIds.forEach { resId ->
+            assertTrue("EN string must be non-blank for $resId", enRes.getString(resId).isNotBlank())
+            assertTrue("BN string must be non-blank for $resId", bnRes.getString(resId).isNotBlank())
+        }
+    }
 }
 
 

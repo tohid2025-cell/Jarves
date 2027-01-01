@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,9 +27,12 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -67,7 +71,8 @@ fun MayaAnimatedPortrait(
     size: Dp = 188.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enableInternalClick: Boolean = true
+    enableInternalClick: Boolean = true,
+    showSideSoundWaves: Boolean = false
 ) {
     // Decode custom user image off the main thread with safe downsampling to avoid jank/ANRs
     val customBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
@@ -155,37 +160,115 @@ fun MayaAnimatedPortrait(
             .let { base -> if (enableInternalClick) base.clickable(onClick = onClick) else base },
         contentAlignment = Alignment.Center
     ) {
+        val wavePath = remember { Path() }
+        val innerWavePath = remember { Path() }
+        val violetAura = Color(0xFF9E7BFF)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radius = this.size.minDimension / 2f
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            val rad = Math.toRadians(shimmerAngle.toDouble())
+            val phaseF = rad.toFloat()
 
+            // Soft layered ambient glow (lightweight radial gradient, no blur)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        ringPrimary.copy(alpha = if (activeState) 0.36f else 0.18f),
-                        ringSecondary.copy(alpha = 0.08f),
+                        CyanPulse.copy(alpha = if (activeState) 0.30f else 0.14f),
+                        violetAura.copy(alpha = if (activeState) 0.14f else 0.06f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = radius
+                    radius = radius * 1.18f
                 ),
-                radius = radius
+                radius = radius * 1.18f
             )
 
+            // Horizontal symmetrical cyan-to-violet soundwave rays on Home (Ref Image 1)
+            if (showSideSoundWaves && (activeState || safePositiveAmp(amplitude) > 0.05f)) {
+                val barCount = 12
+                val barGap = 4.5.dp.toPx()
+                val startOffset = radius * 0.88f
+                val maxBarHalf = radius * (if (effectiveSpeaking) 0.28f else 0.16f) * (0.55f + amplitude.coerceIn(0f, 1f) * 0.7f)
+                val strokeW = 2.5.dp.toPx()
+                for (side in -1..1 step 2) {
+                    for (i in 0 until barCount) {
+                        val t = i.toFloat() / (barCount - 1)
+                        val env = sin((1f - t) * Math.PI).toFloat().coerceAtLeast(0.15f)
+                        val osc = ((sin(phaseF * (if (effectiveSpeaking) 5f else 2.5f) - i * 0.72f) + 1f) * 0.5f)
+                        val h = (2.dp.toPx() + maxBarHalf * env * (0.28f + 0.72f * osc))
+                        val x = center.x + side * (startOffset + i * barGap)
+                        val barColor = if (side < 0) CyanPulse else lerp(CyanPulse, MayaRoseAccent, t * 0.85f)
+                        drawLine(
+                            color = barColor.copy(alpha = (0.85f * (1f - t * 0.55f)).coerceIn(0.2f, 0.9f)),
+                            start = Offset(x, center.y - h),
+                            end = Offset(x, center.y + h),
+                            strokeWidth = strokeW,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+
+            // Undulating organic multi-layer glowing aura wave ring (Ref Image 2)
+            if (activeState) {
+                val waveAmp = (if (effectiveSpeaking) 0.065f else 0.032f) + amplitude.coerceIn(0f, 1f) * 0.045f
+                val outerBase = radius * 0.98f
+                val innerBase = radius * 0.89f
+                val segments = 48
+                wavePath.reset()
+                innerWavePath.reset()
+                for (i in 0..segments) {
+                    val theta = (i.toFloat() / segments) * (Math.PI * 2.0).toFloat()
+                    val harmonic = sin(theta * 6f + phaseF * 3f) * 0.6f + cos(theta * 4f - phaseF * 2f) * 0.4f
+                    val rOut = outerBase * (1f + waveAmp * harmonic)
+                    val rIn = innerBase * (1f + waveAmp * 0.65f * -harmonic)
+                    val ox = center.x + cos(theta) * rOut
+                    val oy = center.y + sin(theta) * rOut
+                    val ix = center.x + cos(theta) * rIn
+                    val iy = center.y + sin(theta) * rIn
+                    if (i == 0) {
+                        wavePath.moveTo(ox, oy)
+                        innerWavePath.moveTo(ix, iy)
+                    } else {
+                        wavePath.lineTo(ox, oy)
+                        innerWavePath.lineTo(ix, iy)
+                    }
+                }
+                wavePath.close()
+                innerWavePath.close()
+                drawPath(
+                    path = wavePath,
+                    brush = Brush.sweepGradient(
+                        colors = listOf(CyanPulse, violetAura, MayaRoseAccent, CyanPulse),
+                        center = center
+                    ),
+                    style = Stroke(width = 2.dp.toPx()),
+                    alpha = 0.62f
+                )
+                drawPath(
+                    path = innerWavePath,
+                    brush = Brush.sweepGradient(
+                        colors = listOf(violetAura, CyanPulse, MayaRoseAccent, violetAura),
+                        center = center
+                    ),
+                    style = Stroke(width = 1.6.dp.toPx()),
+                    alpha = 0.46f
+                )
+            }
+
             // Outer breathing halo ring
-            val rad = Math.toRadians(shimmerAngle.toDouble())
             val sweepOffset = Offset(
                 x = center.x + (cos(rad) * radius * 0.75f).toFloat(),
                 y = center.y + (sin(rad) * radius * 0.75f).toFloat()
             )
             drawCircle(
                 brush = Brush.linearGradient(
-                    colors = listOf(ringPrimary, ringSecondary, ringPrimary.copy(alpha = 0.25f)),
+                    colors = listOf(ringPrimary, ringSecondary, violetAura.copy(alpha = 0.55f), ringPrimary.copy(alpha = 0.25f)),
                     start = sweepOffset,
                     end = Offset(this.size.width - sweepOffset.x, this.size.height - sweepOffset.y)
                 ),
-                radius = radius * (0.86f + ampBoost * 0.5f),
-                style = Stroke(width = if (activeState) 4.dp.toPx() else 2.dp.toPx())
+                radius = radius * (0.83f + ampBoost * 0.42f),
+                style = Stroke(width = if (activeState) 3.dp.toPx() else 2.dp.toPx())
             )
         }
 
@@ -243,6 +326,8 @@ fun MayaAnimatedPortrait(
         }
     }
 }
+
+private fun safePositiveAmp(amp: Float): Float = if (amp.isFinite()) amp.coerceIn(0f, 1f) else 0f
 
 private fun decodeDownsampledPortrait(
     path: String,

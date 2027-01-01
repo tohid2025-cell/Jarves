@@ -55,6 +55,7 @@ fun MayaAvatarBubble(
     maxDragYFractionPx: Float,
     modifier: Modifier = Modifier,
     isSpeaking: Boolean = false,
+    showSideSoundWaves: Boolean = false,
     avatarContent: (@Composable (sizeDp: Float) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -183,7 +184,8 @@ fun MayaAvatarBubble(
                 isDragging = isDragging,
                 size = safeSizeDp.dp,
                 onClick = {},
-                enableInternalClick = false
+                enableInternalClick = false,
+                showSideSoundWaves = showSideSoundWaves
             )
         }
     }

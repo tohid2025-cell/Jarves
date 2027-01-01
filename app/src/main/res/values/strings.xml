@@ -1111,6 +1111,7 @@
     <string name="update_voice_downloading">Downloading the update from GitHub. The Install button will appear when it finishes.</string>
     <string name="skills_voice_not_found">Could not find that skill in the available list.</string>
     <string name="skills_voice_downloading_fmt">Downloading skill: %1$s</string>
+    <string name="live_transcript_waveform_desc">Animated live voice waveform</string>
 </resources>
 
 

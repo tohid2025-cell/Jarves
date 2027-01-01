@@ -1,12 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,9 +44,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -200,7 +207,9 @@ fun LiveTranscriptPanel(
     isMayaPersona: Boolean,
     onClear: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLiveSpeaking: Boolean = false,
+    audioAmplitude: Float = 0f
 ) {
     val listState = rememberLazyListState()
 
@@ -324,26 +333,13 @@ fun LiveTranscriptPanel(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary.copy(alpha = 0.88f)
                     )
-                    // Subtle decorative waveform strip matching reference image 2
-                    Row(
+                    LiveTranscriptWaveform(
+                        isSpeaking = isLiveSpeaking,
+                        amplitude = audioAmplitude,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(26.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val pattern = listOf(2, 2, 3, 2, 4, 6, 4, 9, 12, 8, 5, 3, 7, 14, 18, 13, 8, 4, 6, 10, 7, 4, 3, 2, 3, 2, 2)
-                        pattern.forEachIndexed { idx, h ->
-                            val alpha = if (idx in 10..17) 0.72f else 0.30f
-                            Box(
-                                modifier = Modifier
-                                    .width(2.5.dp)
-                                    .height(h.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(TextPrimary.copy(alpha = alpha))
-                            )
-                        }
-                    }
+                            .height(28.dp)
+                    )
                 }
             } else {
                 LazyColumn(
@@ -437,9 +433,126 @@ fun LiveTranscriptPanel(
                         }
                     }
                 }
+                LiveTranscriptWaveform(
+                    isSpeaking = isLiveSpeaking,
+                    amplitude = audioAmplitude,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .padding(top = 6.dp)
+                        .height(22.dp)
+                )
             }
         }
     }
+    }
+}
+
+/**
+ * Pure deterministic math helper for the 60 FPS live transcript waveform & dots.
+ */
+object LiveWaveformMath {
+    const val DEFAULT_BAR_COUNT = 29
+
+    fun barNormalizedHeight(
+        index: Int,
+        totalBars: Int,
+        phaseRad: Float,
+        amplitude: Float,
+        isSpeaking: Boolean
+    ): Float {
+        if (totalBars <= 1) return 0.25f
+        val safeAmp = if (amplitude.isFinite()) amplitude.coerceIn(0f, 1f) else 0f
+        val center = (totalBars - 1) * 0.5f
+        val dist = kotlin.math.abs(index - center) / center.coerceAtLeast(1f)
+        // Smooth bell envelope peaking at center, tapering down to rhythmic dots at edges
+        val envelope = (1f - dist * dist).coerceIn(0.08f, 1f)
+        val speed = if (isSpeaking) 1.0f else 0.65f
+        val wave = (sin(phaseRad * speed + index * 0.58f) + 1f) * 0.5f
+        val secondary = (sin(phaseRad * 1.4f - index * 0.35f) + 1f) * 0.5f
+        val combined = wave * 0.65f + secondary * 0.35f
+        val energy = if (isSpeaking) (0.58f + safeAmp * 0.42f) else (0.28f + safeAmp * 0.55f)
+        return (0.10f + envelope * combined * energy).coerceIn(0.08f, 1.0f)
+    }
+
+    fun barAlpha(index: Int, totalBars: Int, phaseRad: Float, isSpeaking: Boolean): Float {
+        if (totalBars <= 1) return 0.5f
+        val center = (totalBars - 1) * 0.5f
+        val dist = kotlin.math.abs(index - center) / center.coerceAtLeast(1f)
+        val pulse = (sin(phaseRad + index * 0.45f) + 1f) * 0.5f
+        val base = if (dist < 0.42f) 0.80f else 0.32f
+        val boost = if (isSpeaking) 0.16f * pulse else 0.10f * pulse
+        return (base + boost).coerceIn(0.22f, 0.96f)
+    }
+}
+
+/**
+ * Single-pass GPU-accelerated Canvas waveform with rhythmic outer dots (60 FPS, zero Box churn).
+ */
+@Composable
+fun LiveTranscriptWaveform(
+    isSpeaking: Boolean,
+    amplitude: Float,
+    modifier: Modifier = Modifier,
+    barCount: Int = LiveWaveformMath.DEFAULT_BAR_COUNT
+) {
+    val infinite = rememberInfiniteTransition(label = "live_transcript_wave")
+    val phaseRad by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isSpeaking) 1100 else 1900,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "live_transcript_wave_phase"
+    )
+    val desc = stringResource(R.string.live_transcript_waveform_desc)
+
+    Canvas(
+        modifier = modifier
+            .semantics { contentDescription = desc }
+            .testTag("live_transcript_waveform")
+    ) {
+        val count = barCount.coerceAtLeast(7)
+        val step = (size.width / (count + 1)).coerceAtLeast(5.dp.toPx())
+        val totalSpan = step * (count - 1)
+        val startX = (size.width - totalSpan) * 0.5f
+        val centerY = size.height * 0.5f
+        val maxHalfH = (size.height * 0.44f).coerceAtLeast(3.dp.toPx())
+        val strokeW = 2.6.dp.toPx()
+        val dotRadius = 1.6.dp.toPx()
+
+        for (i in 0 until count) {
+            val x = startX + i * step
+            val isEdgeDot = i <= 3 || i >= count - 4
+            val alpha = LiveWaveformMath.barAlpha(i, count, phaseRad, isSpeaking)
+            val tint = if (isSpeaking && i in (count / 3)..(count * 2 / 3)) {
+                lerp(TextPrimary, CyanPulse, 0.55f)
+            } else {
+                TextPrimary
+            }
+            if (isEdgeDot) {
+                val dotPulse = 0.78f + 0.34f * ((sin(phaseRad + i * 0.8f) + 1f) * 0.5f)
+                drawCircle(
+                    color = tint.copy(alpha = (alpha * 0.88f).coerceIn(0.2f, 0.9f)),
+                    radius = dotRadius * dotPulse,
+                    center = Offset(x, centerY)
+                )
+            } else {
+                val norm = LiveWaveformMath.barNormalizedHeight(i, count, phaseRad, amplitude, isSpeaking)
+                val halfH = (maxHalfH * norm).coerceAtLeast(1.8.dp.toPx())
+                drawLine(
+                    color = tint.copy(alpha = alpha),
+                    start = Offset(x, centerY - halfH),
+                    end = Offset(x, centerY + halfH),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
     }
 }
 
