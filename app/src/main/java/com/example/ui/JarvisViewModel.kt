@@ -251,7 +251,13 @@ data class JarvisUiState(
     val offlineAsrUrl: String = "",
     val offlineAsrSha256: String = "",
     val offlineTtsUrl: String = "",
-    val offlineTtsSha256: String = ""
+    val offlineTtsSha256: String = "",
+    val customWakeWords: List<String> = com.example.voice.LiveSilenceAndFarewellPolicy.DEFAULT_WAKE_WORDS,
+    val activeIndicatorEnabled: Boolean = true,
+    val activeIndicatorXFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_X_FRACTION,
+    val activeIndicatorYFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_Y_FRACTION,
+    val todayUsageCount: Int = 0,
+    val recentUsageDays: Map<String, Int> = emptyMap()
 ) {
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
@@ -493,7 +499,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val miniWebResetReason: com.example.music.MusicControlResetReason? = null,
         val liveTranscriptMessages: List<com.example.voice.LiveTranscriptMessage> = emptyList(),
         val liveTranscriptMissing: Boolean = false,
-        val liveTranscriptOpen: Boolean = true
+        val liveTranscriptOpen: Boolean = true,
+        val todayUsageCount: Int = 0,
+        val recentUsageDays: Map<String, Int> = emptyMap()
     )
 
     private var liveTranscriptSeq: Long = 0L
@@ -504,6 +512,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     private var resumeWakeAfterGoodbye = false
     @Volatile
     private var farewellManualRestartRequired = false
+    @Volatile
+    private var askedGreetingInSession = false
+    @Volatile
+    private var pendingWakeTrailingQuestion: String? = null
 
     private val runtimeState = MutableStateFlow(loadInitialKeyMetadata())
 
@@ -660,7 +672,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             miniWebResetReason = runtime.miniWebResetReason,
             liveTranscriptMessages = runtime.liveTranscriptMessages,
             liveTranscriptMissing = runtime.liveTranscriptMissing,
-            liveTranscriptOpen = runtime.liveTranscriptOpen
+            liveTranscriptOpen = runtime.liveTranscriptOpen,
+            customWakeWords = prefs.customWakeWords,
+            activeIndicatorEnabled = prefs.activeIndicatorEnabled,
+            activeIndicatorXFraction = prefs.activeIndicatorXFraction,
+            activeIndicatorYFraction = prefs.activeIndicatorYFraction,
+            todayUsageCount = runtime.todayUsageCount,
+            recentUsageDays = runtime.recentUsageDays
         )
     }.stateIn(
         scope = viewModelScope,
@@ -929,6 +947,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 prefsRepo.preferencesFlow.collect { prefs ->
                     latestPrefsSnapshot = prefs
                     wakeWordController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
+                    wakeWordController.customWakeWords = prefs.customWakeWords
+                    wakeWordController.onDeviceOnlyWakeMode = true
                     liveVoiceController.noiseSuppressionEnabled = prefs.noiseSuppressionEnabled
                     liveVoiceController.bargeInEnabled = prefs.bargeInEnabled
                     liveVoiceController.crowdModeEnabled = prefs.crowdModeEnabled
@@ -1178,7 +1198,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         null -> {
                             if (runtimeState.value.isSilenced) {
-                                // Stay silent while keeping mic open until explicit resume phrase
+                                val wakeMatch = com.example.voice.LiveSilenceAndFarewellPolicy.matchWakeWord(
+                                    normalized,
+                                    uiState.value.customWakeWords
+                                )
+                                if (wakeMatch != null) {
+                                    com.example.voice.LiveSilenceAndFarewellPolicy.logWakeWordHeard(
+                                        wakeMatch.matchedWord,
+                                        "VoiceController.onFinalResult"
+                                    )
+                                    exitSilenceMode(trailingQuestion = wakeMatch.trailingText)
+                                }
+                                // Stay silent while keeping mic open until wake word or resume phrase
                                 return@launch
                             }
                         }
@@ -1475,6 +1506,12 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         errorMessage = null
                     )
                 }
+                val queuedQuestion = pendingWakeTrailingQuestion
+                pendingWakeTrailingQuestion = null
+                if (!queuedQuestion.isNullOrBlank()) {
+                    recordLocalUsageTurn()
+                    liveVoiceController.sendContinuationPrompt(queuedQuestion)
+                }
             }
         },
         onUserTranscriptPartial = { partial ->
@@ -1509,7 +1546,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         },
         onUserTranscript = { transcript ->
             viewModelScope.launch(Dispatchers.Main) {
-                // v2.62: Intercept Silence ON / OFF and Farewell Mic-Off before any reply or tool action
+                // v2.62/v2.63: Intercept Silence ON / OFF, wake word + trailing question, and Farewell Mic-Off before any reply or tool action
                 when (com.example.voice.LiveSilenceAndFarewellPolicy.classify(transcript)) {
                     com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.FAREWELL_MIC_OFF -> {
                         handleFarewellMicOff(speakGoodbye = true)
@@ -1527,12 +1564,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     null -> {
                         if (runtimeState.value.isSilenced) {
-                            // Remain silent with mic open; produce zero audio or text response
-                            runtimeState.update { it.copy(partialTranscript = "") }
+                            val wakeMatch = com.example.voice.LiveSilenceAndFarewellPolicy.matchWakeWord(
+                                transcript,
+                                uiState.value.customWakeWords
+                            )
+                            if (wakeMatch != null) {
+                                com.example.voice.LiveSilenceAndFarewellPolicy.logWakeWordHeard(
+                                    wakeMatch.matchedWord,
+                                    "LiveVoiceController.onUserTranscript"
+                                )
+                                exitSilenceMode(trailingQuestion = wakeMatch.trailingText)
+                            } else {
+                                // Remain silent with mic open; produce zero audio or text response
+                                runtimeState.update { it.copy(partialTranscript = "") }
+                            }
                             return@launch
                         }
                     }
                 }
+                recordLocalUsageTurn()
                 val state = uiState.value
                 val verifiedInTurn = if (speakerVerifier.shouldGateSpeech()) true else null
                 recordHeardPhrase(transcript, verifiedInTurn)
@@ -1761,6 +1811,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         liveTranscriptMissing = false
                     )
                 }
+                askedGreetingInSession = false
                 if (uiState.value.wakeWordEnabled &&
                     !resumeWakeAfterGoodbye &&
                     !farewellManualRestartRequired &&
@@ -2271,7 +2322,9 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 githubTokenMask = keyVault.getGithubTokenMask(),
                 networkLabel = EthernetAwareHttpFactory.describeActiveNetwork(app),
                 isOnline = EthernetAwareHttpFactory.isInternetAvailable(app),
-                mayaElevenLabsKeyMask = keyVault.getSavedKeyMaskForSlot(ELEVENLABS_KEY_SLOT)
+                mayaElevenLabsKeyMask = keyVault.getSavedKeyMaskForSlot(ELEVENLABS_KEY_SLOT),
+                todayUsageCount = com.example.data.local.DhakaTimeAndUsageTracker.getTodayCount(app),
+                recentUsageDays = com.example.data.local.DhakaTimeAndUsageTracker.getRecentCounts(app)
             )
         } catch (_: Throwable) {
             RuntimeState()
@@ -2301,13 +2354,34 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun hasRequiredWakePermissions(): Boolean {
+        val app = getApplication<Application>()
+        val hasMic = LiveVoiceServiceBus.hasMicrophonePermission(app)
+        val hasNotif = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                app,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return hasMic && hasNotif
+    }
+
     fun setWakeWordEnabled(
         enabled: Boolean,
         hasAudioPermission: Boolean,
         onRequestPermission: () -> Unit
     ) {
-        if (enabled && !hasAudioPermission) {
+        val lang = uiState.value.language
+        if (enabled && (!hasAudioPermission || !hasRequiredWakePermissions())) {
             pendingEnableWakeWordAfterPermission = true
+            runtimeState.update {
+                it.copy(
+                    statusBanner = AppStrings.get(lang, R.string.wake_permissions_missing_banner),
+                    lastRecognitionEvent = AppStrings.get(lang, R.string.wake_permissions_missing_banner)
+                )
+            }
             onRequestPermission()
             return
         }
@@ -2315,15 +2389,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             prefsRepo.setWakeWordEnabled(enabled)
         }
-        val lang = uiState.value.language
         if (enabled) {
+            wakeWordController.customWakeWords = uiState.value.customWakeWords
+            wakeWordController.onDeviceOnlyWakeMode = true
+            com.example.voice.LiveSilenceAndFarewellPolicy.logWakeListenerOn("JarvisViewModel.setWakeWordEnabled")
             if (uiState.value.voiceState == VoiceSessionState.IDLE) {
-                startWakeWordStandbyIfAllowed(lang)
+                startWakeWordStandbyIfAllowed(lang, wakeEnabledOverride = true)
             }
         } else {
             resumeWakeAfterGoodbye = false
             wakeWordController.stopStandbyAndWait()
             LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+            com.example.voice.LiveSilenceAndFarewellPolicy.logWakeListenerOff("JarvisViewModel.setWakeWordEnabled")
             runtimeState.update {
                 it.copy(
                     isWakeWordStandby = false,
@@ -2331,6 +2408,72 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     audioAmplitude = 0f
                 )
             }
+        }
+    }
+
+    fun addCustomWakeWord(word: String) {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) return
+        val current = uiState.value.customWakeWords
+        val updated = (current + trimmed).distinctBy {
+            com.example.voice.LiveSilenceAndFarewellPolicy.normalize(it)
+        }
+        wakeWordController.customWakeWords = updated
+        viewModelScope.launch {
+            prefsRepo.setCustomWakeWords(updated)
+        }
+    }
+
+    fun removeCustomWakeWord(word: String) {
+        val normTarget = com.example.voice.LiveSilenceAndFarewellPolicy.normalize(word)
+        val filtered = uiState.value.customWakeWords.filterNot {
+            com.example.voice.LiveSilenceAndFarewellPolicy.normalize(it) == normTarget
+        }
+        val updated = filtered.ifEmpty { com.example.voice.LiveSilenceAndFarewellPolicy.DEFAULT_WAKE_WORDS }
+        wakeWordController.customWakeWords = updated
+        viewModelScope.launch {
+            prefsRepo.setCustomWakeWords(updated)
+        }
+    }
+
+    fun resetCustomWakeWords() {
+        val defaults = com.example.voice.LiveSilenceAndFarewellPolicy.DEFAULT_WAKE_WORDS
+        wakeWordController.customWakeWords = defaults
+        viewModelScope.launch {
+            prefsRepo.setCustomWakeWords(defaults)
+        }
+    }
+
+    fun setActiveIndicatorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setActiveIndicatorEnabled(enabled)
+        }
+    }
+
+    fun setActiveIndicatorPosition(xFraction: Float, yFraction: Float) {
+        viewModelScope.launch {
+            prefsRepo.setActiveIndicatorPosition(xFraction, yFraction)
+        }
+    }
+
+    private fun recordLocalUsageTurn() {
+        val app = getApplication<Application>()
+        val today = com.example.data.local.DhakaTimeAndUsageTracker.recordTurn(app)
+        val recent = com.example.data.local.DhakaTimeAndUsageTracker.getRecentCounts(app)
+        runtimeState.update {
+            it.copy(todayUsageCount = today, recentUsageDays = recent)
+        }
+    }
+
+    fun clearLocalUsageStats() {
+        val app = getApplication<Application>()
+        com.example.data.local.DhakaTimeAndUsageTracker.clearAll(app)
+        runtimeState.update {
+            it.copy(
+                todayUsageCount = 0,
+                recentUsageDays = emptyMap(),
+                statusBanner = AppStrings.get(uiState.value.language, R.string.local_usage_cleared_banner)
+            )
         }
     }
 
@@ -2389,9 +2532,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (isEnrollmentActive) return
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
+        val wakeMatch = com.example.voice.LiveSilenceAndFarewellPolicy.matchWakeWord(
+            phrase,
+            state.customWakeWords
+        )
+        val matchedWord = wakeMatch?.matchedWord ?: "wake"
+        // Log ONLY the matched wake word token — never the rest of the user's speech
+        com.example.voice.LiveSilenceAndFarewellPolicy.logWakeWordHeard(
+            matchedWord,
+            "JarvisViewModel.handleWakePhraseTriggered"
+        )
 
         // If user said "হেই জারভিস <ফোন কমান্ড>" directly, execute that phone action immediately
-        val remainder = stripWakeHeader(phrase)
+        val remainder = wakeMatch?.trailingText?.takeIf { it.isNotBlank() } ?: stripWakeHeader(phrase)
         if (remainder.isNotEmpty() &&
             (runtimeState.value.pendingDisambiguationContacts.isNotEmpty() ||
                 PhoneCommandParser.parse(remainder) != null)
@@ -2413,8 +2566,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 isWakeWordStandby = false,
                 isStrangerRejected = false,
-                statusBanner = "${strings.wakeTriggeredBanner} (\"$phrase\")",
-                lastRecognitionEvent = "${strings.wakeTriggeredBanner} (\"$phrase\")",
+                statusBanner = "${strings.wakeTriggeredBanner} (\"$matchedWord\")",
+                lastRecognitionEvent = "${strings.wakeTriggeredBanner} (\"$matchedWord\")",
                 errorMessage = null
             )
         }
@@ -2423,6 +2576,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             voiceController.speak(strings.noKeySubtitle, state.language, state.selectedVoice)
             return
         }
+        pendingWakeTrailingQuestion = remainder.takeIf { it.isNotBlank() }
         runtimeState.update { it.copy(isHandsFreeSession = true) }
         startVoiceCapture()
     }
@@ -2431,9 +2585,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         var cleaned = phrase.trim()
         val prefixes = listOf(
             "হেই জারভিস", "হে জারভিস", "হ্যালো জারভিস", "হাই জারভিস",
+            "হেই মায়া", "হে মায়া", "হ্যালো মায়া", "হাই মায়া",
             "হেই সার্ভিস", "হে সার্ভিস", "হ্যালো সার্ভিস",
             "হেই জারভিজ", "হেই যারভিস", "হেই জার্ভিজ", "হেই চারভিস", "হেই জারবিস", "হেই জার্বিস",
-            "জারভিস", "hey jarvis", "hi jarvis", "hello jarvis", "hey service", "jarvis"
+            "জারভিস", "মায়া", "hey jarvis", "hi jarvis", "hello jarvis", "hey maya", "hi maya", "hello maya", "hey service", "jarvis", "maya"
         )
         for (p in prefixes) {
             if (cleaned.startsWith(p, ignoreCase = true)) {
@@ -2445,8 +2600,8 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * v2.62 FIX 1: Immediately halts ongoing speech and suppresses all audio/text replies
-     * while keeping the live session and microphone open so resume/farewell phrases still work.
+     * v2.62/v2.63 FIX 1: Immediately halts ongoing speech, replies ONLY "ওকে"/"Okay",
+     * and suppresses all further audio/text replies while keeping the mic open for wake words.
      */
     private fun enterSilenceMode() {
         val state = uiState.value
@@ -2457,7 +2612,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         offlineVoiceController?.setSilenced(true)
         voiceController.stopSpeaking()
         bargeInListener.stop()
-        val banner = AppStrings.get(state.language, R.string.live_silence_on_banner)
+        val banner = AppStrings.get(state.language, R.string.silence_on_wake_banner)
         runtimeState.update {
             it.copy(
                 isSilenced = true,
@@ -2468,13 +2623,21 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (!alreadySilenced) {
             com.example.voice.LiveSilenceAndFarewellPolicy.logSilenceOn("JarvisViewModel.enterSilenceMode")
+            val okOnly = AppStrings.get(state.language, R.string.silence_ok_voice)
+            voiceController.speak(
+                text = okOnly,
+                language = state.language,
+                voice = state.activeVoice,
+                flushExisting = true
+            )
         }
     }
 
     /**
-     * v2.62 FIX 1: Exits silence mode after explicit resume phrase ("মায়া, আসো কথা বলো").
+     * v2.62/v2.63 FIX 1: Exits silence mode after a wake word or explicit resume phrase.
+     * If [trailingQuestion] is non-blank (e.g. "হেই মায়া, কী করো?"), answers THAT exact question.
      */
-    private fun exitSilenceMode() {
+    private fun exitSilenceMode(trailingQuestion: String = "") {
         val state = uiState.value
         liveVoiceController.setSilenced(false)
         offlineVoiceController?.setSilenced(false)
@@ -2486,11 +2649,25 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         com.example.voice.LiveSilenceAndFarewellPolicy.logSilenceOff("JarvisViewModel.exitSilenceMode")
-        val resumePrompt = AppStrings.get(state.language, R.string.live_silence_resumed_voice)
+        val cleanedQuestion = trailingQuestion.trim()
+        if (cleanedQuestion.isNotEmpty()) {
+            recordLocalUsageTurn()
+            if (liveVoiceController.isLiveActive()) {
+                liveVoiceController.sendContinuationPrompt(cleanedQuestion)
+            } else {
+                sendMessage(cleanedQuestion, fromVoice = true)
+            }
+            return
+        }
+        val greeting = com.example.data.local.DhakaTimeAndUsageTracker.pickNaturalGreeting(
+            isBengali = state.language == AppLanguage.BENGALI,
+            alreadyAskedInSession = askedGreetingInSession
+        )
+        askedGreetingInSession = true
         if (liveVoiceController.isLiveActive()) {
-            liveVoiceController.sendContinuationPrompt(resumePrompt)
+            liveVoiceController.sendContinuationPrompt(greeting)
         } else if (offlineVoiceController?.isRunning() != true) {
-            speakAsActivePersona(resumePrompt, state, flushExisting = true)
+            speakAsActivePersona(greeting, state, flushExisting = true)
         }
     }
 
@@ -2796,6 +2973,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startVoiceCapture() {
         farewellManualRestartRequired = false
+        askedGreetingInSession = false
         liveVoiceController.setSilenced(false)
         offlineVoiceController?.setSilenced(false)
         runtimeState.update { it.copy(isSilenced = false) }
@@ -3552,6 +3730,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         val promptText = text.ifEmpty { "Read any text in this image and explain what is shown." }
+        recordLocalUsageTurn()
 
         val state = uiState.value
         val strings = AppStrings.forLanguage(state.language)
@@ -7976,9 +8155,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                         return@start
                     }
                     null -> {
-                        if (runtimeState.value.isSilenced) return@start
+                        if (runtimeState.value.isSilenced) {
+                            val wakeMatch = com.example.voice.LiveSilenceAndFarewellPolicy.matchWakeWord(
+                                userText,
+                                uiState.value.customWakeWords
+                            )
+                            if (wakeMatch != null) {
+                                com.example.voice.LiveSilenceAndFarewellPolicy.logWakeWordHeard(
+                                    wakeMatch.matchedWord,
+                                    "OfflineVoiceController.onUserTranscript"
+                                )
+                                exitSilenceMode(trailingQuestion = wakeMatch.trailingText)
+                            }
+                            return@start
+                        }
                     }
                 }
+                recordLocalUsageTurn()
                 val now = System.currentTimeMillis()
                 runtimeState.update { cur ->
                     cur.copy(

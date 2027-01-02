@@ -2458,6 +2458,52 @@ class ExampleRobolectricTest {
         assertTrue(enRes.getString(R.string.farewell_mic_off_banner).contains("Live"))
         assertTrue(bnRes.getString(R.string.farewell_mic_off_banner).contains("মাইক বন্ধ"))
     }
+
+    @Test
+    fun v263RobolectricStringsAndLocalUsageTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        // Exact short silence replies ("Okay" / "ওকে")
+        assertEquals("Okay", enRes.getString(R.string.silence_ok_voice))
+        assertEquals("ওকে", bnRes.getString(R.string.silence_ok_voice))
+
+        // Wake-on-Call, Active Indicator, Xiaomi guide, and local usage strings
+        assertEquals("Wake on Call", enRes.getString(R.string.wake_on_call_label))
+        assertEquals("ডাক শুনে চালু", bnRes.getString(R.string.wake_on_call_label))
+        assertEquals("Active indicator", enRes.getString(R.string.active_indicator_title))
+        assertEquals("চালু সূচক", bnRes.getString(R.string.active_indicator_title))
+        assertEquals("Clear usage count", enRes.getString(R.string.local_usage_clear_button))
+        assertEquals("ব্যবহারের হিসাব মুছুন", bnRes.getString(R.string.local_usage_clear_button))
+        assertTrue(enRes.getString(R.string.xiaomi_battery_guide_title).contains("Xiaomi"))
+        assertTrue(bnRes.getString(R.string.xiaomi_battery_guide_title).contains("Xiaomi"))
+        assertTrue(enRes.getString(R.string.wake_permissions_missing_banner).isNotBlank())
+        assertTrue(bnRes.getString(R.string.wake_permissions_missing_banner).isNotBlank())
+
+        // Bundled Noto Sans Bengali font resource exists
+        assertTrue("R.font.noto_sans_bengali must be valid", R.font.noto_sans_bengali != 0)
+
+        // Local-only usage tracker JSON roundtrip, records, and clears cleanly on device SharedPreferences
+        val tracker = com.example.data.local.DhakaTimeAndUsageTracker
+        val sample = mapOf("2027-01-02" to 5, "2026-12-27" to 2)
+        assertEquals(sample, tracker.decodeCounts(tracker.encodeCounts(sample)))
+        tracker.clearAll(ctx)
+        assertEquals(0, tracker.getTodayCount(ctx))
+        val c1 = tracker.recordTurn(ctx)
+        val c2 = tracker.recordTurn(ctx)
+        assertEquals(1, c1)
+        assertEquals(2, c2)
+        assertEquals(2, tracker.getTodayCount(ctx))
+        tracker.clearAll(ctx)
+        assertEquals(0, tracker.getTodayCount(ctx))
+    }
 }
 
 

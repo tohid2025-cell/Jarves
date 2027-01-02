@@ -33,11 +33,12 @@ private val JarvisDarkColorScheme = darkColorScheme(
 
 @Composable
 fun JarvisTheme(
+    isBengali: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
         colorScheme = JarvisDarkColorScheme,
-        typography = JarvisTypography,
+        typography = if (isBengali) JarvisBengaliTypography else JarvisTypography,
         content = content
     )
 }

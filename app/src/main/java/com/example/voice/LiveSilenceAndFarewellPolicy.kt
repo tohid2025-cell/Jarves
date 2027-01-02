@@ -19,6 +19,25 @@ object LiveSilenceAndFarewellPolicy {
     const val STAGE_SILENCE_ON = "SILENCE_ON"
     const val STAGE_SILENCE_OFF = "SILENCE_OFF"
     const val STAGE_FAREWELL_MIC_OFF = "FAREWELL_MIC_OFF"
+    const val STAGE_WAKE_WORD_HEARD = "WAKE_WORD_HEARD"
+    const val STAGE_WAKE_LISTENER_ON = "WAKE_LISTENER_ON"
+    const val STAGE_WAKE_LISTENER_OFF = "WAKE_LISTENER_OFF"
+
+    val DEFAULT_WAKE_WORDS: List<String> = listOf(
+        "হেই মায়া",
+        "মায়া",
+        "হেই জারভিস",
+        "জারভিস",
+        "Hey Maya",
+        "Maya",
+        "Hey Jarvis",
+        "Jarvis"
+    )
+
+    data class WakeMatchResult(
+        val matchedWord: String,
+        val trailingText: String
+    )
 
     enum class ControlCommand {
         SILENCE_ON,
@@ -208,6 +227,78 @@ object LiveSilenceAndFarewellPolicy {
         }
     }
 
+    fun encodeWakeWords(words: List<String>): String {
+        return words
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { normalize(it) }
+            .joinToString("\n")
+    }
+
+    fun decodeWakeWords(encoded: String?): List<String> {
+        if (encoded.isNullOrBlank()) return DEFAULT_WAKE_WORDS
+        val parsed = encoded
+            .split('\n', ',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { normalize(it) }
+        return if (parsed.isEmpty()) DEFAULT_WAKE_WORDS else parsed
+    }
+
+    /**
+     * Matches any wake word from [wakeWords] (longest match first) and extracts
+     * any trailing question/command (e.g., "হেই মায়া, কী করো?" -> matchedWord="হেই মায়া", trailingText="কী করো?").
+     */
+    fun matchWakeWord(
+        rawText: String,
+        wakeWords: List<String> = DEFAULT_WAKE_WORDS
+    ): WakeMatchResult? {
+        val cleanedRaw = rawText.trim()
+        if (cleanedRaw.isEmpty()) return null
+        val normInput = normalize(cleanedRaw)
+        if (normInput.isEmpty()) return null
+        // Never treat explicit silence-on phrases as wake triggers
+        if (isSilenceOnPhraseNormalized(normInput)) return null
+
+        val effectiveWords = wakeWords
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { DEFAULT_WAKE_WORDS }
+            .sortedByDescending { normalize(it).length }
+
+        for (candidate in effectiveWords) {
+            val normCandidate = normalize(candidate)
+            if (normCandidate.isEmpty()) continue
+            val regex = Regex("(^|\\s)${Regex.escape(normCandidate)}(?=\\s|$)")
+            val match = regex.find(normInput)
+            if (match != null) {
+                val afterIdx = match.range.last + 1
+                val trailingNorm = if (afterIdx < normInput.length) {
+                    normInput.substring(afterIdx).trim()
+                } else {
+                    ""
+                }
+                // Preserve original punctuation/casing in trailing question when possible
+                val rawCandidateMatch = Regex(
+                    Regex.escape(candidate.trim()).replace("\\ ", "\\s+"),
+                    RegexOption.IGNORE_CASE
+                ).find(cleanedRaw)
+                val trailingRaw = if (rawCandidateMatch != null && rawCandidateMatch.range.last + 1 < cleanedRaw.length) {
+                    cleanedRaw.substring(rawCandidateMatch.range.last + 1)
+                        .trimStart(' ', ',', '।', '!', ':', ';', '-', '–', '—')
+                        .trim()
+                } else {
+                    trailingNorm
+                }
+                return WakeMatchResult(
+                    matchedWord = candidate,
+                    trailingText = trailingRaw
+                )
+            }
+        }
+        return null
+    }
+
     fun logSilenceOn(component: String) {
         JarvisTerminalLog.recordOk(
             category = TerminalCategory.LLM,
@@ -232,6 +323,37 @@ object LiveSilenceAndFarewellPolicy {
             stage = STAGE_FAREWELL_MIC_OFF,
             component = component,
             message = "FAREWELL_MIC_OFF micReleased=true manualRestart=true"
+        )
+    }
+
+    /**
+     * Logs ONLY the matched wake word token — never the rest of the user's sentence.
+     */
+    fun logWakeWordHeard(matchedWord: String, component: String) {
+        val safeWord = matchedWord.trim().take(40).ifEmpty { "unknown" }
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.STT,
+            stage = STAGE_WAKE_WORD_HEARD,
+            component = component,
+            message = "WAKE_WORD_HEARD word=$safeWord"
+        )
+    }
+
+    fun logWakeListenerOn(component: String) {
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.STT,
+            stage = STAGE_WAKE_LISTENER_ON,
+            component = component,
+            message = "WAKE_LISTENER_ON onDeviceOnly=true"
+        )
+    }
+
+    fun logWakeListenerOff(component: String) {
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.STT,
+            stage = STAGE_WAKE_LISTENER_OFF,
+            component = component,
+            message = "WAKE_LISTENER_OFF"
         )
     }
 }

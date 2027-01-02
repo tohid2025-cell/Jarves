@@ -1130,6 +1130,31 @@
     <string name="live_silence_resumed_voice">জি, আছি! বলুন, কী নিয়ে কথা বলব?</string>
     <string name="farewell_voice_reply">আল্লাহ হাফেজ। আবার কথা বলতে চাইলে লাইভ বোতামে চাপ দিন।</string>
     <string name="farewell_mic_off_banner">আল্লাহ হাফেজ — মাইক বন্ধ করা হয়েছে। আবার চালু করতে লাইভ বোতামে চাপ দিন।</string>
+
+    <!-- v2.63 Wake-on-Call, Custom Wake Words, Spinning Active Indicator, Dhaka Time & Local Usage -->
+    <string name="silence_ok_voice">ওকে</string>
+    <string name="silence_on_wake_banner">চুপ মোড — চালু করতে বলুন \"হেই মায়া\" বা আপনার ডাকের শব্দ</string>
+    <string name="wake_permissions_missing_banner">\"ডাক শুনে চালু\" চালু করতে আগে মাইক ও নোটিফিকেশন অনুমতি দিন।</string>
+    <string name="xiaomi_battery_guide_title">Xiaomi / MIUI ব্যাটারি নির্দেশনা</string>
+    <string name="xiaomi_battery_guide_body">Xiaomi/MIUI ফোনে ডাক শুনে চালু সচল রাখতে ব্যাটারি সেটিংসে \"No restrictions\" ও Autostart চালু রাখুন।</string>
+    <string name="xiaomi_battery_open_settings">ব্যাটারি সেটিংস</string>
+    <string name="wake_words_list_title">ডাকের তালিকা</string>
+    <string name="wake_words_list_desc">চুপ অবস্থায় নিচের যেকোনো শব্দ শুনলে মায়া সক্রিয় হয়ে সাথে করা প্রশ্নেরই উত্তর দেবে।</string>
+    <string name="wake_word_input_hint">নতুন ডাকের শব্দ লিখুন…</string>
+    <string name="wake_word_add_button">যোগ</string>
+    <string name="wake_word_remove_desc">ডাকের শব্দ সরান</string>
+    <string name="wake_words_reset_desc">ডিফল্ট তালিকায় ফিরিয়ে নিন</string>
+    <string name="active_indicator_title">চালু সূচক</string>
+    <string name="active_indicator_desc">মায়া সক্রিয় থাকলে ছোট ঘুরতে থাকা গোল বিন্দু দেখাবে (টেনে রাখা যাবে), চুপে লুকিয়ে থাকবে।</string>
+    <string name="active_indicator_desc_a11y">চালু সূচক — টেনে যেখানে খুশি রাখুন</string>
+    <string name="local_usage_title">সময় ও ব্যবহারের হিসাব</string>
+    <string name="local_usage_dhaka_time_fmt">বাংলাদেশ সময় (Asia/Dhaka): %1$s</string>
+    <string name="local_usage_today_fmt">আজকের কথা (শুধু ফোনে): %1$d বার</string>
+    <string name="local_usage_recent_desc_fmt">শেষ ৭ দিনে মোট %1$d বার (%2$d দিন)। এটি ক্লাউডে বা মেমোরিতে যায় না।</string>
+    <string name="local_usage_clear_button">ব্যবহারের হিসাব মুছুন</string>
+    <string name="local_usage_cleared_banner">ব্যবহারের হিসাব মুছে ফেলা হয়েছে।</string>
+    <string name="wake_on_call_label">ডাক শুনে চালু</string>
+    <string name="wake_on_call_desc">ফোনের ভেতরে হালকা ডাক শোনা (অপেক্ষার সময় ইন্টারনেটে কথা পাঠায় না)। ডিফল্ট বন্ধ।</string>
 </resources>
 
 

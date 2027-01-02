@@ -86,7 +86,11 @@ data class JarvisPreferencesSnapshot(
     val offlineAsrUrl: String = "",
     val offlineAsrSha256: String = "",
     val offlineTtsUrl: String = "",
-    val offlineTtsSha256: String = ""
+    val offlineTtsSha256: String = "",
+    val customWakeWords: List<String> = com.example.voice.LiveSilenceAndFarewellPolicy.DEFAULT_WAKE_WORDS,
+    val activeIndicatorEnabled: Boolean = true,
+    val activeIndicatorXFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_X_FRACTION,
+    val activeIndicatorYFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_Y_FRACTION
 ) {
     fun anyOnlineSearchEnabled(): Boolean =
         onlineSearchPastEventsEnabled || onlineSearchPersonNewsEnabled || onlineSearchGeneralEnabled
@@ -165,6 +169,10 @@ class PreferencesRepository(private val context: Context) {
     private val offlineAsrSha256Key = stringPreferencesKey("offline_asr_sha256")
     private val offlineTtsUrlKey = stringPreferencesKey("offline_tts_url")
     private val offlineTtsSha256Key = stringPreferencesKey("offline_tts_sha256")
+    private val customWakeWordsKey = stringPreferencesKey("custom_wake_words_v1")
+    private val activeIndicatorEnabledKey = booleanPreferencesKey("active_indicator_enabled_v1")
+    private val activeIndicatorXFractionKey = floatPreferencesKey("active_indicator_x_frac_v1")
+    private val activeIndicatorYFractionKey = floatPreferencesKey("active_indicator_y_frac_v1")
 
     private fun modelKeyFor(provider: AiProvider) = stringPreferencesKey("model_${provider.id}")
 
@@ -308,7 +316,19 @@ class PreferencesRepository(private val context: Context) {
                 offlineAsrUrl = prefs[offlineAsrUrlKey].orEmpty(),
                 offlineAsrSha256 = prefs[offlineAsrSha256Key].orEmpty(),
                 offlineTtsUrl = prefs[offlineTtsUrlKey].orEmpty(),
-                offlineTtsSha256 = prefs[offlineTtsSha256Key].orEmpty()
+                offlineTtsSha256 = prefs[offlineTtsSha256Key].orEmpty(),
+                customWakeWords = com.example.voice.LiveSilenceAndFarewellPolicy.decodeWakeWords(
+                    prefs[customWakeWordsKey]
+                ),
+                activeIndicatorEnabled = prefs[activeIndicatorEnabledKey] ?: true,
+                activeIndicatorXFraction = com.example.ui.components.ActiveIndicatorBounds.clampFraction(
+                    prefs[activeIndicatorXFractionKey]
+                        ?: com.example.ui.components.ActiveIndicatorBounds.DEFAULT_X_FRACTION
+                ),
+                activeIndicatorYFraction = com.example.ui.components.ActiveIndicatorBounds.clampFraction(
+                    prefs[activeIndicatorYFractionKey]
+                        ?: com.example.ui.components.ActiveIndicatorBounds.DEFAULT_Y_FRACTION
+                )
             )
         }
 
@@ -362,6 +382,24 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {
         context.jarvisPrefsDataStore.edit { it[wakeWordEnabledKey] = enabled }
+    }
+
+    suspend fun setCustomWakeWords(words: List<String>) {
+        val encoded = com.example.voice.LiveSilenceAndFarewellPolicy.encodeWakeWords(words)
+        context.jarvisPrefsDataStore.edit { it[customWakeWordsKey] = encoded }
+    }
+
+    suspend fun setActiveIndicatorEnabled(enabled: Boolean) {
+        context.jarvisPrefsDataStore.edit { it[activeIndicatorEnabledKey] = enabled }
+    }
+
+    suspend fun setActiveIndicatorPosition(xFraction: Float, yFraction: Float) {
+        context.jarvisPrefsDataStore.edit {
+            it[activeIndicatorXFractionKey] =
+                com.example.ui.components.ActiveIndicatorBounds.clampFraction(xFraction)
+            it[activeIndicatorYFractionKey] =
+                com.example.ui.components.ActiveIndicatorBounds.clampFraction(yFraction)
+        }
     }
 
     suspend fun setNoiseSuppressionEnabled(enabled: Boolean) {

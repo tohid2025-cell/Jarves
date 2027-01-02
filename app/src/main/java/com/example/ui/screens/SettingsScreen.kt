@@ -276,6 +276,11 @@ fun SettingsScreen(
     onImportOfflineModel: (com.example.jarvis.offline.OfflineComponentType, Uri, String) -> Unit = { _, _, _ -> },
     onSaveCustomOfflineModelSource: (com.example.jarvis.offline.OfflineComponentType, String, String) -> Unit = { _, _, _ -> },
     onRefreshOfflineModels: () -> Unit = {},
+    onAddWakeWord: (String) -> Unit = {},
+    onRemoveWakeWord: (String) -> Unit = {},
+    onResetWakeWords: () -> Unit = {},
+    onToggleActiveIndicator: (Boolean) -> Unit = {},
+    onClearLocalUsage: () -> Unit = {},
     onBack: () -> Unit = {},
     scrollToSpeakerTrigger: Int = 0,
     openUpdatesTrigger: Int = 0,
@@ -415,10 +420,20 @@ fun SettingsScreen(
     }
 
     val wakeMicPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val micOk = result[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val notifOk = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            result[Manifest.permission.POST_NOTIFICATIONS] == true ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        if (micOk && notifOk) {
             onToggleWakeWord(true, true) {}
+        } else {
+            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.wake_permissions_missing_banner))
         }
     }
 
@@ -1598,12 +1613,12 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = strings.wakeWordLabel,
+                            text = AppStrings.get(uiState.language, com.example.R.string.wake_on_call_label),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
                         Text(
-                            text = strings.wakeWordDesc,
+                            text = AppStrings.get(uiState.language, com.example.R.string.wake_on_call_desc),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -1611,12 +1626,27 @@ fun SettingsScreen(
                     Switch(
                         checked = uiState.wakeWordEnabled,
                         onCheckedChange = { enabled ->
-                            val granted = ContextCompat.checkSelfPermission(
+                            val micGranted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
-                            onToggleWakeWord(enabled, granted) {
-                                wakeMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            val notifGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                            } else {
+                                true
+                            }
+                            val allGranted = micGranted && notifGranted
+                            onToggleWakeWord(enabled, allGranted) {
+                                val perms = buildList {
+                                    add(Manifest.permission.RECORD_AUDIO)
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                        add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }.toTypedArray()
+                                wakeMicPermissionLauncher.launch(perms)
                             }
                         },
                         colors = SwitchDefaults.colors(
@@ -1628,6 +1658,21 @@ fun SettingsScreen(
                             .testTag("toggle_wake_word")
                     )
                 }
+
+                Spacer(Modifier.height(14.dp))
+
+                WakeAndIndicatorSettingsSection(
+                    language = uiState.language,
+                    customWakeWords = uiState.customWakeWords,
+                    activeIndicatorEnabled = uiState.activeIndicatorEnabled,
+                    todayUsageCount = uiState.todayUsageCount,
+                    recentUsageDays = uiState.recentUsageDays,
+                    onAddWakeWord = onAddWakeWord,
+                    onRemoveWakeWord = onRemoveWakeWord,
+                    onResetWakeWords = onResetWakeWords,
+                    onToggleActiveIndicator = onToggleActiveIndicator,
+                    onClearLocalUsage = onClearLocalUsage
+                )
 
                 Spacer(Modifier.height(14.dp))
 

@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(73, parsed!!.versionCode)
-        assertEquals("2.62", parsed.versionName)
+        assertEquals(74, parsed!!.versionCode)
+        assertEquals("2.63", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.62"))
-        assertTrue(parsed.changelogBn.contains("v2.62"))
+        assertTrue(parsed.changelogEn.contains("v2.63"))
+        assertTrue(parsed.changelogBn.contains("v2.63"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.62 / 73)
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.63 / 74)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4110,8 +4110,8 @@ class ExampleUnitTest {
 
     @Test
     fun v259LiveWaveformMathAndVersionTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
         assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
@@ -4145,8 +4145,8 @@ class ExampleUnitTest {
 
     @Test
     fun v260MayaBubbleDefaultsAndUpdateIndicatorTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         // Restored larger default Maya bubble size and Large preset
         assertEquals(184f, com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP, 0.01f)
@@ -4163,8 +4163,8 @@ class ExampleUnitTest {
 
     @Test
     fun v261HomeUpdateButtonPanelAndVoiceTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         // Voice commands for checking and installing updates from Home panel
         assertEquals(
@@ -4184,7 +4184,7 @@ class ExampleUnitTest {
             com.example.voice.AppActionVoiceCommands.parse("install update")
         )
 
-        // GitHub config/version.json parses cleanly for v2.62 (73)
+        // GitHub config/version.json parses cleanly for v2.63 (74)
         val manifestFile = listOf(
             java.io.File("config/version.json"),
             java.io.File("../config/version.json")
@@ -4194,15 +4194,15 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(73, parsed!!.versionCode)
-        assertEquals("2.62", parsed.versionName)
+        assertEquals(74, parsed!!.versionCode)
+        assertEquals("2.63", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
     }
 
     @Test
     fun v262SilenceModeAndFarewellMicOffTest() {
-        assertEquals(73, BuildConfig.VERSION_CODE)
-        assertEquals("2.62", BuildConfig.VERSION_NAME)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
 
         val policy = com.example.voice.LiveSilenceAndFarewellPolicy
         val cmd = com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand::class
@@ -4308,6 +4308,98 @@ class ExampleUnitTest {
         assertTrue(logText.contains("SILENCE_OFF"))
         assertTrue(logText.contains("FAREWELL_MIC_OFF"))
         assertFalse(logText.contains("তুমি কেমন আছো"))
+    }
+
+    @Test
+    fun v263WakeWordsIndicatorDhakaTimeTest() {
+        // 1. Version bump check (v2.63 / 74)
+        assertEquals(74, BuildConfig.VERSION_CODE)
+        assertEquals("2.63", BuildConfig.VERSION_NAME)
+
+        val manifestFile = listOf(
+            java.io.File("config/version.json"),
+            java.io.File("../config/version.json")
+        ).firstOrNull { it.isFile }
+        org.junit.Assert.assertNotNull("config/version.json must exist", manifestFile)
+        val parsed = com.example.data.network.AppUpdateChecker.parseVersionJson(
+            manifestFile!!.readText(Charsets.UTF_8)
+        )
+        org.junit.Assert.assertNotNull(parsed)
+        assertEquals(74, parsed!!.versionCode)
+        assertEquals("2.63", parsed.versionName)
+
+        // 2. Silence ON and wake word + trailing question matching
+        val policy = com.example.voice.LiveSilenceAndFarewellPolicy
+        assertEquals(
+            com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON,
+            policy.classify("চুপ")
+        )
+        assertEquals(
+            com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand.SILENCE_ON,
+            policy.classify("চুপ করো")
+        )
+        val wakeWithQuestion = policy.matchWakeWord("হেই মায়া, কী করো?")
+        org.junit.Assert.assertNotNull(wakeWithQuestion)
+        assertEquals("হেই মায়া", wakeWithQuestion!!.matchedWord)
+        assertEquals("কী করো?", wakeWithQuestion.trailingText)
+
+        // Silence phrase must never trigger wake match
+        assertNull(policy.matchWakeWord("চুপ করো মায়া"))
+
+        // 3. Custom wake word encode/decode & matching
+        val customList = policy.decodeWakeWords(policy.encodeWakeWords(listOf("হেই মায়া", "ওহে সাথী", "ওহে সাথী")))
+        assertEquals(listOf("হেই মায়া", "ওহে সাথী"), customList)
+        val customMatch = policy.matchWakeWord("ওহে সাথী, সময় কয়টা?", customList)
+        org.junit.Assert.assertNotNull(customMatch)
+        assertEquals("ওহে সাথী", customMatch!!.matchedWord)
+        assertEquals("সময় কয়টা?", customMatch.trailingText)
+
+        // 4. Draggable active indicator visibility & clamping
+        val bounds = com.example.ui.components.ActiveIndicatorBounds
+        assertTrue(bounds.shouldShow(enabled = true, isSessionActive = true, isSilenced = false))
+        assertFalse(bounds.shouldShow(enabled = true, isSessionActive = true, isSilenced = true))
+        assertFalse(bounds.shouldShow(enabled = false, isSessionActive = true, isSilenced = false))
+        assertFalse(bounds.shouldShow(enabled = true, isSessionActive = false, isSilenced = false))
+        assertEquals(bounds.MIN_FRACTION, bounds.clampFraction(-1f), 0.0001f)
+        assertEquals(bounds.MAX_FRACTION, bounds.clampFraction(2f), 0.0001f)
+        assertEquals(0.5f, bounds.clampFraction(Float.NaN), 0.0001f)
+
+        // 5. Bangladesh time (Asia/Dhaka = UTC+6), 7-day pruning, natural greeting
+        val tracker = com.example.data.local.DhakaTimeAndUsageTracker
+        val utcFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val utcMs = utcFmt.parse("2027-01-01T20:00:00Z")!!.time
+        assertEquals("2027-01-02", tracker.formatDateKey(utcMs))
+        assertEquals("02:00 AM", tracker.formatTimeLabel(utcMs))
+
+        val rawCounts = mapOf(
+            "2027-01-02" to 5,
+            "2026-12-27" to 2, // 7th day inclusive (kept)
+            "2026-12-26" to 9  // 8th day (pruned)
+        )
+        val pruned = tracker.pruneMapToRecentDays(rawCounts, todayEpochMs = utcMs, keepDays = 7)
+        assertEquals(mapOf("2027-01-02" to 5, "2026-12-27" to 2), pruned)
+
+        val g1 = tracker.pickNaturalGreeting(isBengali = true, alreadyAskedInSession = false)
+        val g2 = tracker.pickNaturalGreeting(isBengali = true, alreadyAskedInSession = true)
+        assertTrue(g1 != g2 && g1.contains("কেমন আছো"))
+
+        // 6. Terminal privacy logs: WAKE_WORD_HEARD logs matched word ONLY (never trailing text!)
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        policy.logSilenceOn("ExampleUnitTest")
+        policy.logSilenceOff("ExampleUnitTest")
+        policy.logWakeListenerOn("ExampleUnitTest")
+        policy.logWakeListenerOff("ExampleUnitTest")
+        policy.logWakeWordHeard(wakeWithQuestion.matchedWord, "ExampleUnitTest")
+        val logText = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        assertTrue(logText.contains("SILENCE_ON"))
+        assertTrue(logText.contains("SILENCE_OFF"))
+        assertTrue(logText.contains("WAKE_LISTENER_ON"))
+        assertTrue(logText.contains("WAKE_LISTENER_OFF"))
+        assertTrue(logText.contains("WAKE_WORD_HEARD"))
+        assertTrue(logText.contains("হেই মায়া"))
+        assertFalse("Trailing question must NEVER be logged", logText.contains("কী করো"))
     }
 }
 

@@ -89,6 +89,10 @@ class WakeWordController(
     @Volatile
     var noiseSuppressionEnabled: Boolean = true
     @Volatile
+    var customWakeWords: List<String> = LiveSilenceAndFarewellPolicy.DEFAULT_WAKE_WORDS
+    @Volatile
+    var onDeviceOnlyWakeMode: Boolean = true
+    @Volatile
     private var audioRecord: AudioRecord? = null
     @Volatile
     private var echoCanceler: AcousticEchoCanceler? = null
@@ -481,7 +485,7 @@ class WakeWordController(
                             }
                             if (!isStandbyActive.get() || wakeSeq.get() != seq) break
 
-                            if (transcript.isNullOrBlank() && onTranscribeFallbackWav != null) {
+                            if (!onDeviceOnlyWakeMode && transcript.isNullOrBlank() && onTranscribeFallbackWav != null) {
                                 val wav = VoiceController.encodePcm16ToWav(capturedPcm, sampleRate)
                                 transcript = try {
                                     onTranscribeFallbackWav.invoke(wav, activeLanguage)
@@ -542,7 +546,11 @@ class WakeWordController(
                                         onVoiceLockCommandDetected?.invoke(cmdKind, fixed, finalAccepted, finalScore)
                                     }
                                     return@thread
-                                } else if (cmdKind == BengaliCommandDictionary.CommandKind.WAKE_HEY_JARVIS) {
+                                } else if (
+                                    cmdKind == BengaliCommandDictionary.CommandKind.WAKE_HEY_JARVIS ||
+                                    LiveSilenceAndFarewellPolicy.matchWakeWord(fixed, customWakeWords) != null
+                                ) {
+                                    val wakeMatch = LiveSilenceAndFarewellPolicy.matchWakeWord(fixed, customWakeWords)
                                     wakeSeq.incrementAndGet()
                                     isStandbyActive.set(false)
                                     playWakeAckTone()
@@ -557,7 +565,7 @@ class WakeWordController(
                                     postMain {
                                         onAmplitudeChanged(0f)
                                         onHeardTranscript?.invoke(fixed, finalAccepted, finalScore, floats)
-                                        onSpeechHeard("Wake word: \"$fixed\"")
+                                        onSpeechHeard("WAKE_WORD_HEARD word=${wakeMatch?.matchedWord ?: "wake"}")
                                         onWakeDetected(fixed)
                                     }
                                     return@thread

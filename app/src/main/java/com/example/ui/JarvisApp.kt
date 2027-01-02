@@ -79,6 +79,10 @@ import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.JarvisTheme
+import com.example.ui.components.ActiveIndicatorDotOverlay
+import com.example.model.AppLanguage
+import com.example.model.AssistantPersona
 import com.example.voice.TtsErrorReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -333,6 +337,7 @@ fun JarvisApp(
 
     // Old bottom navigation tabs and side rail are removed in v2.37 (PART 6).
     // Navigation flows from Home -> top-right Settings gear OR bottom Memory Hub button.
+    JarvisTheme(isBengali = uiState.language == AppLanguage.BENGALI) {
     Scaffold(
         containerColor = BgObsidian,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -681,6 +686,11 @@ fun JarvisApp(
                         onImportOfflineModel = viewModel::importOfflineModel,
                         onSaveCustomOfflineModelSource = viewModel::saveCustomOfflineModelSource,
                         onRefreshOfflineModels = viewModel::refreshOfflineModelsStatus,
+                        onAddWakeWord = viewModel::addCustomWakeWord,
+                        onRemoveWakeWord = viewModel::removeCustomWakeWord,
+                        onResetWakeWords = viewModel::resetCustomWakeWords,
+                        onToggleActiveIndicator = viewModel::setActiveIndicatorEnabled,
+                        onClearLocalUsage = viewModel::clearLocalUsageStats,
                         onBack = { navController.popBackStack() },
                         scrollToSpeakerTrigger = scrollToSpeakerTrigger
                     )
@@ -850,6 +860,19 @@ fun JarvisApp(
                         .padding(end = 12.dp, bottom = 16.dp)
                 )
             }
+
+            // v2.63 FIX 3: Small draggable spinning indicator dot when Maya/Jarvis is active & not silenced
+            ActiveIndicatorDotOverlay(
+                enabled = uiState.activeIndicatorEnabled,
+                isSessionActive = isLiveSessionActive,
+                isSilenced = uiState.isSilenced,
+                isMayaPersona = uiState.activePersona == AssistantPersona.MAYA,
+                savedXFraction = uiState.activeIndicatorXFraction,
+                savedYFraction = uiState.activeIndicatorYFraction,
+                contentDescriptionText = AppStrings.get(uiState.language, R.string.active_indicator_title),
+                onPositionSaved = viewModel::setActiveIndicatorPosition
+            )
         }
+    }
     }
 }

@@ -1130,6 +1130,31 @@
     <string name="live_silence_resumed_voice">I am here! Let us talk.</string>
     <string name="farewell_voice_reply">Allah hafiz. Press the Live button whenever you want to talk again.</string>
     <string name="farewell_mic_off_banner">Allah hafiz — microphone is off. Tap Live to start again.</string>
+
+    <!-- v2.63 Wake-on-Call, Custom Wake Words, Spinning Active Indicator, Dhaka Time & Local Usage -->
+    <string name="silence_ok_voice">Okay</string>
+    <string name="silence_on_wake_banner">Silent — say \"Hey Maya\" or your wake word to resume</string>
+    <string name="wake_permissions_missing_banner">Grant Microphone and Notification permissions first to enable Wake on Call.</string>
+    <string name="xiaomi_battery_guide_title">Xiaomi / MIUI Battery Tip</string>
+    <string name="xiaomi_battery_guide_body">To keep wake-word listening reliable on Xiaomi/MIUI phones, set Battery Saver to \"No restrictions\" and allow Autostart for Jarvis.</string>
+    <string name="xiaomi_battery_open_settings">Battery settings</string>
+    <string name="wake_words_list_title">Wake words</string>
+    <string name="wake_words_list_desc">Maya wakes from silence and answers right away when she hears any word below.</string>
+    <string name="wake_word_input_hint">Add wake word…</string>
+    <string name="wake_word_add_button">Add</string>
+    <string name="wake_word_remove_desc">Remove wake word</string>
+    <string name="wake_words_reset_desc">Reset default wake words</string>
+    <string name="active_indicator_title">Active indicator</string>
+    <string name="active_indicator_desc">Show a small draggable spinning dot while Maya is active; hidden when silenced.</string>
+    <string name="active_indicator_desc_a11y">Active indicator — drag to reposition</string>
+    <string name="local_usage_title">Time &amp; local usage</string>
+    <string name="local_usage_dhaka_time_fmt">Bangladesh time (Asia/Dhaka): %1$s</string>
+    <string name="local_usage_today_fmt">Today\'s chats (on this phone only): %1$d</string>
+    <string name="local_usage_recent_desc_fmt">Last 7 days total: %1$d chats across %2$d day(s). Never uploaded to cloud.</string>
+    <string name="local_usage_clear_button">Clear usage count</string>
+    <string name="local_usage_cleared_banner">Local usage count cleared.</string>
+    <string name="wake_on_call_label">Wake on Call</string>
+    <string name="wake_on_call_desc">On-device wake listening only (does not send audio to the internet while waiting). Off by default.</string>
 </resources>
 
 
