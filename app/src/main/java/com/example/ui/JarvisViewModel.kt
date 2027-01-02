@@ -257,8 +257,23 @@ data class JarvisUiState(
     val activeIndicatorXFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_X_FRACTION,
     val activeIndicatorYFraction: Float = com.example.ui.components.ActiveIndicatorBounds.DEFAULT_Y_FRACTION,
     val todayUsageCount: Int = 0,
-    val recentUsageDays: Map<String, Int> = emptyMap()
+    val recentUsageDays: Map<String, Int> = emptyMap(),
+    val setupPopupDeferred: Boolean = false,
+    val setupForcedOpen: Boolean = false,
+    val setupSelectedAi: com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice? = null,
+    val setupIsVerifying: Boolean = false,
+    val setupErrorMessage: String? = null,
+    val isBatteryUnrestricted: Boolean = false
 ) {
+    val hasSavedGeminiKey: Boolean
+        get() = (hasKeyByProvider[AiProvider.GEMINI] == true) || hasActiveKey
+
+    val showFirstRunSetupPopup: Boolean
+        get() = com.example.ui.setup.FirstRunSetupPolicy.shouldShowSetupPopup(
+            hasSavedKey = hasSavedGeminiKey,
+            deferredThisSession = setupPopupDeferred,
+            forcedOpen = setupForcedOpen
+        )
     val activeVoice: JarvisVoice
         get() = com.example.model.PersonaVoiceResolver.resolveVoice(activePersona, selectedVoice, mayaConfig)
 
@@ -501,8 +516,17 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         val liveTranscriptMissing: Boolean = false,
         val liveTranscriptOpen: Boolean = true,
         val todayUsageCount: Int = 0,
-        val recentUsageDays: Map<String, Int> = emptyMap()
+        val recentUsageDays: Map<String, Int> = emptyMap(),
+        val setupPopupDeferred: Boolean = false,
+        val setupForcedOpen: Boolean = false,
+        val setupSelectedAi: com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice? = null,
+        val setupIsVerifying: Boolean = false,
+        val setupErrorMessage: String? = null,
+        val isBatteryUnrestricted: Boolean = false
     )
+
+    @Volatile
+    private var setupShownLoggedForCurrentOpen: Boolean = false
 
     private var liveTranscriptSeq: Long = 0L
     @Volatile
@@ -678,7 +702,13 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             activeIndicatorXFraction = prefs.activeIndicatorXFraction,
             activeIndicatorYFraction = prefs.activeIndicatorYFraction,
             todayUsageCount = runtime.todayUsageCount,
-            recentUsageDays = runtime.recentUsageDays
+            recentUsageDays = runtime.recentUsageDays,
+            setupPopupDeferred = runtime.setupPopupDeferred,
+            setupForcedOpen = runtime.setupForcedOpen,
+            setupSelectedAi = runtime.setupSelectedAi,
+            setupIsVerifying = runtime.setupIsVerifying,
+            setupErrorMessage = runtime.setupErrorMessage,
+            isBatteryUnrestricted = runtime.isBatteryUnrestricted
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2324,10 +2354,168 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 isOnline = EthernetAwareHttpFactory.isInternetAvailable(app),
                 mayaElevenLabsKeyMask = keyVault.getSavedKeyMaskForSlot(ELEVENLABS_KEY_SLOT),
                 todayUsageCount = com.example.data.local.DhakaTimeAndUsageTracker.getTodayCount(app),
-                recentUsageDays = com.example.data.local.DhakaTimeAndUsageTracker.getRecentCounts(app)
+                recentUsageDays = com.example.data.local.DhakaTimeAndUsageTracker.getRecentCounts(app),
+                isBatteryUnrestricted = isIgnoringBatteryOptimizationsSafe(app)
             )
         } catch (_: Throwable) {
             RuntimeState()
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizationsSafe(app: Application): Boolean {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                val pm = app.getSystemService(android.os.PowerManager::class.java)
+                pm?.isIgnoringBatteryOptimizations(app.packageName) == true
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun refreshBatteryOptimizationStatus() {
+        val unrestricted = isIgnoringBatteryOptimizationsSafe(getApplication())
+        runtimeState.update { it.copy(isBatteryUnrestricted = unrestricted) }
+    }
+
+    fun onFirstRunSetupShown() {
+        if (!setupShownLoggedForCurrentOpen) {
+            setupShownLoggedForCurrentOpen = true
+            com.example.ui.setup.FirstRunSetupPolicy.logSetupShown("JarvisViewModel.setup")
+        }
+    }
+
+    fun selectSetupAi(choice: com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice) {
+        if (!choice.selectable) return
+        com.example.ui.setup.FirstRunSetupPolicy.logSetupAiSelected(choice, "JarvisViewModel.setup")
+        runtimeState.update {
+            it.copy(
+                setupSelectedAi = choice,
+                setupErrorMessage = null
+            )
+        }
+    }
+
+    fun deferFirstRunSetup() {
+        setupShownLoggedForCurrentOpen = false
+        val msg = AppStrings.get(uiState.value.language, R.string.setup_persistent_no_key_banner)
+        runtimeState.update {
+            it.copy(
+                setupPopupDeferred = true,
+                setupForcedOpen = false,
+                setupErrorMessage = null,
+                statusBanner = msg
+            )
+        }
+    }
+
+    fun reopenFirstRunSetup() {
+        setupShownLoggedForCurrentOpen = false
+        refreshBatteryOptimizationStatus()
+        runtimeState.update {
+            it.copy(
+                setupForcedOpen = true,
+                setupErrorMessage = null
+            )
+        }
+    }
+
+    fun verifyAndSaveSetupApiKey(rawKey: String) {
+        val lang = uiState.value.language
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            com.example.ui.setup.FirstRunSetupPolicy.logSetupKeyCheck(
+                success = false,
+                statusLabel = "empty",
+                component = "JarvisViewModel.setup"
+            )
+            runtimeState.update {
+                it.copy(
+                    setupIsVerifying = false,
+                    setupErrorMessage = AppStrings.get(lang, R.string.setup_key_empty_error)
+                )
+            }
+            return
+        }
+        if (!com.example.ui.setup.FirstRunSetupPolicy.isPlausibleApiKey(trimmed)) {
+            com.example.ui.setup.FirstRunSetupPolicy.logSetupKeyCheck(
+                success = false,
+                statusLabel = "invalid_format",
+                component = "JarvisViewModel.setup"
+            )
+            runtimeState.update {
+                it.copy(
+                    setupIsVerifying = false,
+                    setupErrorMessage = AppStrings.get(lang, R.string.setup_key_invalid_error)
+                )
+            }
+            return
+        }
+
+        runtimeState.update { it.copy(setupIsVerifying = true, setupErrorMessage = null) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (ok, statusCodeLabel) = withContext(Dispatchers.IO) {
+                try {
+                    val client = EthernetAwareHttpFactory.createBuilder(
+                        context = app,
+                        connectTimeoutSeconds = 8,
+                        readTimeoutSeconds = 8,
+                        writeTimeoutSeconds = 8
+                    ).build()
+                    val req = okhttp3.Request.Builder()
+                        .url("https://generativelanguage.googleapis.com/v1beta/models")
+                        .addHeader("x-goog-api-key", trimmed)
+                        .addHeader("User-Agent", "Jarvis-Android-App")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        resp.isSuccessful to "HTTP_${resp.code}"
+                    }
+                } catch (e: Throwable) {
+                    false to e.javaClass.simpleName
+                }
+            }
+
+            if (ok) {
+                keyVault.saveApiKey(AiProvider.GEMINI, trimmed)
+                refreshKeyMetadata()
+                prefsRepo.setActiveProvider(AiProvider.GEMINI)
+                com.example.ui.setup.FirstRunSetupPolicy.logSetupKeyCheck(
+                    success = true,
+                    statusLabel = statusCodeLabel,
+                    component = "JarvisViewModel.setup"
+                )
+                com.example.ui.setup.FirstRunSetupPolicy.logSetupCompleted(
+                    choice = com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.GEMINI,
+                    component = "JarvisViewModel.setup"
+                )
+                setupShownLoggedForCurrentOpen = false
+                runtimeState.update {
+                    it.copy(
+                        setupIsVerifying = false,
+                        setupErrorMessage = null,
+                        setupPopupDeferred = false,
+                        setupForcedOpen = false,
+                        statusBanner = AppStrings.get(lang, R.string.setup_key_verified_ok),
+                        errorMessage = null
+                    )
+                }
+            } else {
+                com.example.ui.setup.FirstRunSetupPolicy.logSetupKeyCheck(
+                    success = false,
+                    statusLabel = statusCodeLabel,
+                    component = "JarvisViewModel.setup"
+                )
+                runtimeState.update {
+                    it.copy(
+                        setupIsVerifying = false,
+                        setupErrorMessage = AppStrings.get(lang, R.string.setup_key_invalid_error)
+                    )
+                }
+            }
         }
     }
 
@@ -2885,9 +3073,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         // v2.36: Enrollment sentences are optional; never block starting conversation.
 
-        // Allow offline VoiceController fallback when offline; check active key when online
-        if (!state.offlineModeEnabled && online && !state.hasActiveKey) {
-            runtimeState.update { it.copy(errorMessage = strings.noKeySubtitle) }
+        // Main prerequisite gate: API key required before starting online voice (even if user tapped "Later")
+        if (!state.offlineModeEnabled && !com.example.ui.setup.FirstRunSetupPolicy.canStartVoiceWithKey(state.hasSavedGeminiKey)) {
+            val needKeyMsg = AppStrings.get(state.language, R.string.setup_persistent_no_key_banner)
+            runtimeState.update { it.copy(errorMessage = needKeyMsg, statusBanner = needKeyMsg) }
             return
         }
 
@@ -2993,6 +3182,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
         if (state.offlineModeEnabled) {
             startOfflineVoiceCapture(state)
+            return
+        }
+        if (!com.example.ui.setup.FirstRunSetupPolicy.canStartVoiceWithKey(state.hasSavedGeminiKey)) {
+            val needKeyMsg = AppStrings.get(state.language, R.string.setup_persistent_no_key_banner)
+            runtimeState.update {
+                it.copy(
+                    voiceState = VoiceSessionState.IDLE,
+                    isHandsFreeSession = false,
+                    statusBanner = needKeyMsg,
+                    errorMessage = needKeyMsg
+                )
+            }
             return
         }
 
@@ -4131,14 +4332,27 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun saveApiKeyForSlot(slotId: String, rawKey: String) {
         keyVault.saveApiKeyForSlot(slotId, rawKey)
         refreshKeyMetadata()
-        val strings = AppStrings.forLanguage(uiState.value.language)
+        val hasNow = keyVault.hasApiKeyForSlot(slotId)
+        val lang = uiState.value.language
+        com.example.ui.setup.FirstRunSetupPolicy.logKeyPresenceOnly(
+            hasKey = hasNow,
+            isBengali = lang == AppLanguage.BENGALI,
+            component = "JarvisViewModel.saveApiKeyForSlot"
+        )
+        val strings = AppStrings.forLanguage(lang)
         runtimeState.update { it.copy(statusBanner = strings.keySavedToast, errorMessage = null) }
     }
 
     fun removeApiKeyForSlot(slotId: String) {
         keyVault.removeApiKeyForSlot(slotId)
         refreshKeyMetadata()
-        val strings = AppStrings.forLanguage(uiState.value.language)
+        val lang = uiState.value.language
+        com.example.ui.setup.FirstRunSetupPolicy.logKeyPresenceOnly(
+            hasKey = false,
+            isBengali = lang == AppLanguage.BENGALI,
+            component = "JarvisViewModel.removeApiKeyForSlot"
+        )
+        val strings = AppStrings.forLanguage(lang)
         runtimeState.update { it.copy(statusBanner = strings.keyRemovedToast) }
     }
 

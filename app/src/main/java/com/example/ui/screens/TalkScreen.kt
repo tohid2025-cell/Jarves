@@ -170,6 +170,7 @@ fun TalkScreen(
     onOpenInstallPermissionSettings: () -> Unit = {},
     openTextInputTrigger: Int = 0,
     onConsumeOpenTextInput: () -> Unit = {},
+    onReopenSetup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -572,6 +573,42 @@ fun TalkScreen(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Honest persistent notice when no API key is saved (e.g., user tapped "পরে দেব")
+                if (!uiState.hasSavedGeminiKey && !uiState.offlineModeEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = JarvisGlassPalette.CardTop,
+                        border = BorderStroke(1.dp, AmberWarn.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onReopenSetup)
+                            .testTag("persistent_no_key_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = JarvisIcons.Key,
+                                contentDescription = null,
+                                tint = AmberWarn,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = AppStrings.get(uiState.language, R.string.setup_persistent_no_key_banner),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                         }

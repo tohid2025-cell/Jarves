@@ -4401,6 +4401,72 @@ class ExampleUnitTest {
         assertTrue(logText.contains("হেই মায়া"))
         assertFalse("Trailing question must NEVER be logged", logText.contains("কী করো"))
     }
+
+    @Test
+    fun v263FirstRunSetupPolicyAndLogsTest() {
+        val policy = com.example.ui.setup.FirstRunSetupPolicy
+
+        // 1. Fresh install (no key saved) -> popup MUST show
+        assertTrue(policy.shouldShowSetupPopup(hasSavedKey = false, deferredThisSession = false))
+
+        // 2. Existing user (key already saved) -> popup must NOT show
+        assertFalse(policy.shouldShowSetupPopup(hasSavedKey = true, deferredThisSession = false))
+        assertFalse(policy.shouldShowSetupPopup(hasSavedKey = true, deferredThisSession = true))
+
+        // 3. "পরে দেব" (deferred, no key) -> popup closes, voice stays blocked
+        assertFalse(policy.shouldShowSetupPopup(hasSavedKey = false, deferredThisSession = true))
+        assertFalse(policy.canStartVoiceWithKey(hasSavedKey = false))
+        // Tapping persistent banner reopens setup popup explicitly
+        assertTrue(policy.shouldShowSetupPopup(hasSavedKey = false, deferredThisSession = true, forcedOpen = true))
+
+        // 4. Empty or malformed key cannot start voice
+        assertFalse(policy.isPlausibleApiKey(""))
+        assertFalse(policy.isPlausibleApiKey("   "))
+        assertFalse(policy.isPlausibleApiKey("abc"))
+        assertFalse(policy.isPlausibleApiKey("AIza bad key with space"))
+        assertTrue(policy.isPlausibleApiKey("AIzaSyFakeTestKey1234567"))
+        assertTrue(policy.canStartVoiceWithKey(hasSavedKey = true))
+
+        // 5. AI selection: Gemini active, Claude & OpenAI coming soon (not selectable)
+        assertTrue(com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.GEMINI.selectable)
+        assertFalse(com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.CLAUDE.selectable)
+        assertFalse(com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.OPENAI.selectable)
+
+        // 6. Main vs Sub prerequisites
+        val missingMain = com.example.ui.setup.FirstRunSetupPolicy.SetupPrerequisiteState(
+            aiSelected = true,
+            hasApiKey = false,
+            micGranted = true,
+            notificationGranted = true,
+            batteryUnrestricted = true
+        )
+        assertFalse(missingMain.mainComplete)
+        val okMain = missingMain.copy(hasApiKey = true, micGranted = false, batteryUnrestricted = false)
+        assertTrue(okMain.mainComplete)
+
+        // 7. Key presence labels only (never raw key)
+        assertEquals("কী সেভ আছে", policy.keyStatusLabel(hasKey = true, isBengali = true))
+        assertEquals("নেই", policy.keyStatusLabel(hasKey = false, isBengali = true))
+        assertEquals("Key saved", policy.keyStatusLabel(hasKey = true, isBengali = false))
+        assertEquals("None", policy.keyStatusLabel(hasKey = false, isBengali = false))
+
+        // 8. Required setup logs recorded with zero API key leakage
+        val secretSample = "AIzaSySecretUnitKey9988776655"
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        policy.logSetupShown("ExampleUnitTest")
+        policy.logSetupAiSelected(com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.GEMINI, "ExampleUnitTest")
+        policy.logSetupKeyCheck(success = false, statusLabel = "failed_$secretSample", component = "ExampleUnitTest")
+        policy.logSetupKeyCheck(success = true, statusLabel = "HTTP_200", component = "ExampleUnitTest")
+        policy.logSetupCompleted(com.example.ui.setup.FirstRunSetupPolicy.SetupAiChoice.GEMINI, "ExampleUnitTest")
+        val logText = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        assertTrue(logText.contains("SETUP_SHOWN"))
+        assertTrue(logText.contains("SETUP_AI_SELECTED"))
+        assertTrue(logText.contains("SETUP_KEY_CHECK"))
+        assertTrue(logText.contains("SETUP_COMPLETED"))
+        assertTrue(logText.contains("result=failed"))
+        assertTrue(logText.contains("result=success"))
+        assertFalse("API key must NEVER appear in logs", logText.contains(secretSample))
+    }
 }
 
 

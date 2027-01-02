@@ -172,6 +172,7 @@ fun JarvisApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshCapabilities()
+                viewModel.refreshBatteryOptimizationStatus()
             }
         }
         appLifecycleOwner.lifecycle.addObserver(observer)
@@ -466,7 +467,8 @@ fun JarvisApp(
                         onInstallUpdateClick = viewModel::retryInAppInstall,
                         onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
                         openTextInputTrigger = openTextInputTrigger,
-                        onConsumeOpenTextInput = { openTextInputTrigger = 0 }
+                        onConsumeOpenTextInput = { openTextInputTrigger = 0 },
+                        onReopenSetup = viewModel::reopenFirstRunSetup
                     )
                 }
                 composable(JarvisRoutes.MEMORY) {
@@ -872,6 +874,23 @@ fun JarvisApp(
                 contentDescriptionText = AppStrings.get(uiState.language, R.string.active_indicator_title),
                 onPositionSaved = viewModel::setActiveIndicatorPosition
             )
+
+            // v2.63 First-Run Setup Popup (shown on fresh install or when no API key is saved)
+            if (uiState.showFirstRunSetupPopup) {
+                com.example.ui.setup.FirstRunSetupDialog(
+                    language = uiState.language,
+                    selectedAi = uiState.setupSelectedAi,
+                    hasSavedApiKey = uiState.hasSavedGeminiKey,
+                    isBatteryUnrestricted = uiState.isBatteryUnrestricted,
+                    isVerifying = uiState.setupIsVerifying,
+                    errorMessage = uiState.setupErrorMessage,
+                    onDialogShown = viewModel::onFirstRunSetupShown,
+                    onSelectAi = viewModel::selectSetupAi,
+                    onVerifyAndSaveKey = viewModel::verifyAndSaveSetupApiKey,
+                    onDeferLater = viewModel::deferFirstRunSetup,
+                    onRefreshPermissions = viewModel::refreshBatteryOptimizationStatus
+                )
+            }
         }
     }
     }

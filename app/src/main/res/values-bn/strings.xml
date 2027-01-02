@@ -1155,6 +1155,38 @@
     <string name="local_usage_cleared_banner">ব্যবহারের হিসাব মুছে ফেলা হয়েছে।</string>
     <string name="wake_on_call_label">ডাক শুনে চালু</string>
     <string name="wake_on_call_desc">ফোনের ভেতরে হালকা ডাক শোনা (অপেক্ষার সময় ইন্টারনেটে কথা পাঠায় না)। ডিফল্ট বন্ধ।</string>
+    <!-- v2.63 First-Run Setup Popup, Main/Sub Prerequisites & Keystore Security -->
+    <string name="setup_popup_title">প্রথম শুরুর সেটআপ</string>
+    <string name="setup_ai_question">আপনি কোন এআই সেবা ব্যবহার করবেন?</string>
+    <string name="setup_ai_gemini">Google Gemini</string>
+    <string name="setup_ai_active_badge">এখন চালু</string>
+    <string name="setup_ai_claude">Claude</string>
+    <string name="setup_ai_openai">OpenAI</string>
+    <string name="setup_ai_coming_soon">শীঘ্রই আসছে</string>
+    <string name="setup_main_prereq_title">মূল শর্ত</string>
+    <string name="setup_main_prereq_desc">এটি পূরণ না হলে ভয়েস চালু হবে না।</string>
+    <string name="setup_sub_prereq_title">সাব শর্ত</string>
+    <string name="setup_sub_prereq_desc">এগুলো না দিলে ভয়েস ঠিকভাবে নাও চলতে পারে।</string>
+    <string name="setup_prereq_ai">এআই সেবা বাছাই</string>
+    <string name="setup_prereq_api_key">API কী</string>
+    <string name="setup_prereq_mic">মাইক অনুমতি</string>
+    <string name="setup_prereq_notification">নোটিফিকেশন অনুমতি</string>
+    <string name="setup_prereq_battery">ব্যাটারি অপটিমাইজেশনের বাইরে</string>
+    <string name="setup_status_granted">দেওয়া আছে</string>
+    <string name="setup_status_missing">দেওয়া নেই</string>
+    <string name="setup_api_key_hint">আপনার Google Gemini API কী বসান</string>
+    <string name="setup_verify_button">যাচাই করুন</string>
+    <string name="setup_verifying_label">যাচাই হচ্ছে…</string>
+    <string name="setup_later_button">পরে দেব</string>
+    <string name="setup_persistent_no_key_banner">ভয়েস চালু করতে API কী দিন।</string>
+    <string name="setup_key_security_note">API কী শুধু ফোনে Android Keystore দিয়ে এনক্রিপ্ট করে রাখা হয়। কোনো ক্লাউডে বা লগে পাঠানো হয় না।</string>
+    <string name="setup_key_empty_error">অনুগ্রহ করে আগে একটি Gemini API কী দিন।</string>
+    <string name="setup_key_invalid_error">যাচাই ব্যর্থ হয়েছে। API কী ও ইন্টারনেট সংযোগ পরীক্ষা করুন।</string>
+    <string name="setup_key_verified_ok">API কী যাচাই হয়ে ফোনে এনক্রিপ্ট করে সেভ হয়েছে।</string>
+    <string name="setup_key_state_saved">কী সেভ আছে</string>
+    <string name="setup_key_state_missing">নেই</string>
+    <string name="setup_grant_action">অনুমতি দিন</string>
+    <string name="setup_open_battery_action">সেটিংস</string>
 </resources>
 
 

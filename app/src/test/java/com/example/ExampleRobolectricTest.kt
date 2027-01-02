@@ -2504,6 +2504,54 @@ class ExampleRobolectricTest {
         tracker.clearAll(ctx)
         assertEquals(0, tracker.getTodayCount(ctx))
     }
+
+    @Test
+    fun v263RobolectricFirstRunSetupStringsAndVaultTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        // Exact requested Bengali & English UI strings
+        assertEquals("Which AI service will you use?", enRes.getString(R.string.setup_ai_question))
+        assertEquals("আপনি কোন এআই সেবা ব্যবহার করবেন?", bnRes.getString(R.string.setup_ai_question))
+        assertEquals("Coming soon", enRes.getString(R.string.setup_ai_coming_soon))
+        assertEquals("শীঘ্রই আসছে", bnRes.getString(R.string.setup_ai_coming_soon))
+        assertEquals("Verify", enRes.getString(R.string.setup_verify_button))
+        assertEquals("যাচাই করুন", bnRes.getString(R.string.setup_verify_button))
+        assertEquals("Later", enRes.getString(R.string.setup_later_button))
+        assertEquals("পরে দেব", bnRes.getString(R.string.setup_later_button))
+        assertEquals("Provide an API key to enable voice.", enRes.getString(R.string.setup_persistent_no_key_banner))
+        assertEquals("ভয়েস চালু করতে API কী দিন।", bnRes.getString(R.string.setup_persistent_no_key_banner))
+        assertEquals("Granted", enRes.getString(R.string.setup_status_granted))
+        assertEquals("দেওয়া আছে", bnRes.getString(R.string.setup_status_granted))
+        assertEquals("Not granted", enRes.getString(R.string.setup_status_missing))
+        assertEquals("দেওয়া নেই", bnRes.getString(R.string.setup_status_missing))
+        assertEquals("Key saved", enRes.getString(R.string.setup_key_state_saved))
+        assertEquals("কী সেভ আছে", bnRes.getString(R.string.setup_key_state_saved))
+        assertEquals("None", enRes.getString(R.string.setup_key_state_missing))
+        assertEquals("নেই", bnRes.getString(R.string.setup_key_state_missing))
+        assertTrue(bnRes.getString(R.string.setup_key_security_note).contains("Android Keystore"))
+        assertTrue(enRes.getString(R.string.setup_key_security_note).contains("Android Keystore"))
+
+        // SecureKeyVault stores & removes locally (fallback path in Robolectric without hardware keystore)
+        val vault = com.example.data.local.SecureKeyVault(ctx)
+        val testKey = "AIzaSyRoboTestKey0123456789"
+        vault.removeApiKey(com.example.model.AiProvider.GEMINI)
+        assertFalse(vault.hasApiKey(com.example.model.AiProvider.GEMINI))
+        vault.saveApiKey(com.example.model.AiProvider.GEMINI, testKey)
+        assertTrue(vault.hasApiKey(com.example.model.AiProvider.GEMINI))
+        assertEquals(testKey, vault.getApiKey(com.example.model.AiProvider.GEMINI))
+        // Mask hides middle characters
+        assertFalse(vault.getSavedKeyMask(com.example.model.AiProvider.GEMINI).contains("RoboTestKey"))
+        vault.removeApiKey(com.example.model.AiProvider.GEMINI)
+        assertFalse(vault.hasApiKey(com.example.model.AiProvider.GEMINI))
+    }
 }
 
 

@@ -1155,6 +1155,38 @@
     <string name="local_usage_cleared_banner">Local usage count cleared.</string>
     <string name="wake_on_call_label">Wake on Call</string>
     <string name="wake_on_call_desc">On-device wake listening only (does not send audio to the internet while waiting). Off by default.</string>
+    <!-- v2.63 First-Run Setup Popup, Main/Sub Prerequisites & Keystore Security -->
+    <string name="setup_popup_title">First-Time Setup</string>
+    <string name="setup_ai_question">Which AI service will you use?</string>
+    <string name="setup_ai_gemini">Google Gemini</string>
+    <string name="setup_ai_active_badge">Available now</string>
+    <string name="setup_ai_claude">Claude</string>
+    <string name="setup_ai_openai">OpenAI</string>
+    <string name="setup_ai_coming_soon">Coming soon</string>
+    <string name="setup_main_prereq_title">Main requirements</string>
+    <string name="setup_main_prereq_desc">Voice will not start until these are completed.</string>
+    <string name="setup_sub_prereq_title">Additional requirements</string>
+    <string name="setup_sub_prereq_desc">Without these, voice may not work properly.</string>
+    <string name="setup_prereq_ai">AI service selected</string>
+    <string name="setup_prereq_api_key">API key</string>
+    <string name="setup_prereq_mic">Microphone permission</string>
+    <string name="setup_prereq_notification">Notification permission</string>
+    <string name="setup_prereq_battery">Unrestricted battery</string>
+    <string name="setup_status_granted">Granted</string>
+    <string name="setup_status_missing">Not granted</string>
+    <string name="setup_api_key_hint">Enter your Google Gemini API key</string>
+    <string name="setup_verify_button">Verify</string>
+    <string name="setup_verifying_label">Verifying…</string>
+    <string name="setup_later_button">Later</string>
+    <string name="setup_persistent_no_key_banner">Provide an API key to enable voice.</string>
+    <string name="setup_key_security_note">Your API key is encrypted on this phone with Android Keystore. It is never sent to any cloud or log.</string>
+    <string name="setup_key_empty_error">Please enter a Gemini API key first.</string>
+    <string name="setup_key_invalid_error">Verification failed. Check your API key and internet connection.</string>
+    <string name="setup_key_verified_ok">API key verified and encrypted on this phone.</string>
+    <string name="setup_key_state_saved">Key saved</string>
+    <string name="setup_key_state_missing">None</string>
+    <string name="setup_grant_action">Allow</string>
+    <string name="setup_open_battery_action">Open</string>
 </resources>
 
 
