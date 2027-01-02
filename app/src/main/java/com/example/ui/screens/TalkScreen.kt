@@ -198,11 +198,18 @@ fun TalkScreen(
     }
 
     BackHandler(enabled = isLiveSessionActive && (showLiveOptionsPanel || uiState.liveTranscriptOpen)) {
+        JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.UI,
+            stage = "LIVE_BACK_PRESSED",
+            component = "TalkScreen",
+            message = "LIVE_BACK_PRESSED minimized_panel_live_kept_active"
+        )
         if (showLiveOptionsPanel) {
             showLiveOptionsPanel = false
         } else {
             onSetLiveTranscriptOpen(false)
         }
+        com.example.overlay.FloatingOrbBus.setLiveOrWakeState(context, true)
     }
 
     LaunchedEffect(openTextInputTrigger) {
@@ -1346,6 +1353,29 @@ fun TalkScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (isLiveSessionActive && !uiState.liveTranscriptOpen && !showLiveOptionsPanel) {
+                    Surface(
+                        onClick = { onSetLiveTranscriptOpen(true) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xCC12222C),
+                        border = BorderStroke(1.dp, JarvisGlassPalette.PillBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("live_transcript_reopen_pill")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.live_panel_reopen_label),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = JarvisGlassPalette.CyanGlow,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 // Live transcript panel with interruptible spring slide + scale transition (Ref 2)
                 AnimatedVisibility(
                     visible = uiState.liveTranscriptOpen && !showLiveOptionsPanel,

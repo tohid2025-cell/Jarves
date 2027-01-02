@@ -15,6 +15,8 @@ import java.util.Locale
  */
 object LocalMusicToolRegistry {
     const val STAGE_TOOLS_DECLARED = "TOOLS_DECLARED"
+    const val STAGE_TOOLS_ACTIVE = "TOOLS_ACTIVE"
+    const val STAGE_TOOLS_DISABLED_FOR_SESSION = "TOOLS_DISABLED_FOR_SESSION"
     const val STAGE_TOOL_CALL = "TOOL_CALL"
     const val STAGE_TOOL_RESPONSE = "TOOL_RESPONSE"
     const val STAGE_SETUP_SHAPE = "SETUP_SHAPE"

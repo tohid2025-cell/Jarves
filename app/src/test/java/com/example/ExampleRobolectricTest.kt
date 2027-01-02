@@ -2552,6 +2552,58 @@ class ExampleRobolectricTest {
         vault.removeApiKey(com.example.model.AiProvider.GEMINI)
         assertFalse(vault.hasApiKey(com.example.model.AiProvider.GEMINI))
     }
+
+    @Test
+    fun v265RobolectricStringsTermsAndWakeTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        // Wake word outside app & notification label
+        assertEquals("Listen for wake word outside the app", enRes.getString(R.string.wake_outside_app_title))
+        assertEquals("অ্যাপের বাইরেও ডাক শুনবে", bnRes.getString(R.string.wake_outside_app_title))
+        assertEquals("Listening for wake word", enRes.getString(R.string.live_voice_notification_wake))
+        assertEquals("ডাক শুনছি", bnRes.getString(R.string.live_voice_notification_wake))
+
+        // Floating orb toggle title
+        assertEquals("Show floating orb over other apps", enRes.getString(R.string.str_floating_orb_master_title))
+        assertEquals("স্ক্রিনের বাইরেও ভাসমান অর্ব দেখাবে", bnRes.getString(R.string.str_floating_orb_master_title))
+
+        // Terms & Issue Report titles
+        assertEquals("Terms & Conditions", enRes.getString(R.string.terms_title))
+        assertEquals("টার্মস ও কন্ডিশন", bnRes.getString(R.string.terms_title))
+        assertEquals("Report an issue", enRes.getString(R.string.report_issue_button))
+        assertEquals("সমস্যা জানান", bnRes.getString(R.string.report_issue_button))
+
+        // Honest disclaimer & Keystore mentioned; NO hardcoded phone number in Terms strings
+        val phonePattern = Regex("(\\+?\\d[\\d\\s\\-]{7,}\\d)")
+        val termsIds = listOf(
+            R.string.terms_what_app_does_body,
+            R.string.terms_permissions_body,
+            R.string.terms_data_privacy_body,
+            R.string.terms_api_key_storage_body,
+            R.string.terms_risk_disclaimer_body,
+            R.string.terms_license_github_body,
+            R.string.terms_contact_placeholder_note
+        )
+        termsIds.forEach { resId ->
+            val enText = enRes.getString(resId)
+            val bnText = bnRes.getString(resId)
+            assertFalse("No phone number allowed in EN $resId", phonePattern.containsMatchIn(enText))
+            assertFalse("No phone number allowed in BN $resId", phonePattern.containsMatchIn(bnText))
+        }
+        assertTrue(enRes.getString(R.string.terms_api_key_storage_body).contains("Android Keystore"))
+        assertTrue(bnRes.getString(R.string.terms_api_key_storage_body).contains("Android Keystore"))
+        assertTrue(enRes.getString(R.string.update_ready_changelog_fmt, "New fix").contains("New fix"))
+        assertTrue(bnRes.getString(R.string.update_ready_changelog_fmt, "নতুন ফিক্স").contains("নতুন ফিক্স"))
+        assertEquals("UPDATE_PROGRESS", com.example.data.network.UpdateLogStages.STAGE_UPDATE_PROGRESS)
+    }
 }
 
 

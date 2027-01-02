@@ -714,8 +714,16 @@ class LiveVoiceController(
                     component = "LiveVoiceController.retryNoTools",
                     retryNumber = attemptIndex + 2,
                     httpStatusOrCloseCode = code,
-                    message = "Server closed/errored with tools (code=${code ?: "none"}, stage=$failedStage); reconnecting once without tools",
+                    message = "SETUP_RETRY_NO_TOOLS code=${code ?: "none"} stage=$failedStage; reconnecting immediately without tools",
                     reason = errorReason
+                )
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.LLM,
+                    stage = LocalMusicToolRegistry.STAGE_TOOLS_DISABLED_FOR_SESSION,
+                    component = "LiveVoiceController.retryNoTools",
+                    httpStatusOrCloseCode = code,
+                    message = "TOOLS_DISABLED_FOR_SESSION music tools paused; voice continues normally",
+                    reason = "ws_1007_or_setup_error"
                 )
                 postToMain {
                     onDiagnosticEvent("Retrying Live WS without tools after code=${code ?: "none"} ($failedStage)")
@@ -1551,6 +1559,14 @@ class LiveVoiceController(
             component = "LiveVoiceController.sendToolResponse",
             message = "fn=$name sent=$sent result=$result"
         )
+        if (sent && !result.startsWith("error", ignoreCase = true) && !result.equals("not found", ignoreCase = true)) {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.LLM,
+                stage = LocalMusicToolRegistry.STAGE_TOOLS_ACTIVE,
+                component = "LiveVoiceController.sendToolResponse",
+                message = "TOOLS_ACTIVE fn=$name"
+            )
+        }
     }
 
     private fun flushRemainingUserTranscript() {
@@ -2749,12 +2765,26 @@ class LiveVoiceController(
 
         const val INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
+        fun shouldAttachTools(
+            liveModel: String,
+            hasAudioModality: Boolean,
+            hasInputAudioTranscription: Boolean,
+            hasOutputAudioTranscription: Boolean,
+            includeToolsRequested: Boolean,
+            toolsDisabledForSession: Boolean
+        ): Boolean {
+            if (!includeToolsRequested || toolsDisabledForSession) return false
+            if (liveModel.isBlank()) return false
+            return hasAudioModality && hasInputAudioTranscription && hasOutputAudioTranscription
+        }
+
         fun buildSetupPayload(
             liveModel: String,
             systemInstruction: String,
             voiceName: String = "Puck",
             includeTools: Boolean = false,
-            availableTrackTitles: List<String> = emptyList()
+            availableTrackTitles: List<String> = emptyList(),
+            toolsDisabledForSession: Boolean = false
         ): JSONObject {
             val generationConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
@@ -2792,8 +2822,28 @@ class LiveVoiceController(
                         JSONArray().put(JSONObject().put("text", systemInstruction))
                     )
                 )
-            if (includeTools) {
+            val modalities = generationConfig.optJSONArray("responseModalities")
+            val hasAudioModality = modalities != null && (0 until modalities.length()).any {
+                modalities.optString(it).equals("AUDIO", ignoreCase = true)
+            }
+            val attachTools = shouldAttachTools(
+                liveModel = liveModel,
+                hasAudioModality = hasAudioModality,
+                hasInputAudioTranscription = setup.has("inputAudioTranscription"),
+                hasOutputAudioTranscription = setup.has("outputAudioTranscription"),
+                includeToolsRequested = includeTools,
+                toolsDisabledForSession = toolsDisabledForSession
+            )
+            if (attachTools) {
                 setup.put("tools", LocalMusicToolRegistry.buildToolsJsonArray(availableTrackTitles))
+            } else if (includeTools) {
+                JarvisTerminalLog.recordWarn(
+                    category = TerminalCategory.LLM,
+                    stage = LocalMusicToolRegistry.STAGE_TOOLS_DISABLED_FOR_SESSION,
+                    component = "LiveVoiceController.buildSetupPayload",
+                    message = "TOOLS_DISABLED_FOR_SESSION setup validation skipped tools",
+                    reason = if (toolsDisabledForSession) "disabled_for_session" else "invalid_setup_config"
+                )
             }
             return JSONObject().put("setup", setup)
         }

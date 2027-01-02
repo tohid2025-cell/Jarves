@@ -6,7 +6,7 @@
     <string name="live_voice_notification_title">Jarvis Live Voice</string>
     <string name="live_voice_notification_ready">Microphone ready for background Gemini Live</string>
     <string name="live_voice_notification_active">Gemini Live session active in background</string>
-    <string name="live_voice_notification_wake">Always-on mic: say \"Hey Jarvis\" to start, \"Bye Jarvis\" to stop</string>
+    <string name="live_voice_notification_wake">Listening for wake word</string>
     <string name="live_voice_notification_stop">Stop</string>
     <string name="jarvis_accessibility_lock_label">Jarvis Screen Lock</string>
     <string name="jarvis_accessibility_lock_desc">Lets you lock your phone screen with your verified voice command (\"Lock phone\" / \"ফোন লক করো\"). Does not read screen content.</string>
@@ -461,7 +461,7 @@
     <string name="str_floating_orb_color_legend_red">Red: Voice Not Matched</string>
     <string name="str_floating_orb_content_desc">Floating Jarvis orb — tap to toggle mic, drag to move</string>
     <string name="str_floating_orb_drag_hint">Foreground only • Hides in background, mute, or close</string>
-    <string name="str_floating_orb_master_title">Floating Orb</string>
+    <string name="str_floating_orb_master_title">Show floating orb over other apps</string>
     <string name="str_menu_button">Menu</string>
     <string name="str_menu_sheet_title">Quick Menu</string>
     <string name="str_menu_camera">Camera</string>
@@ -1187,6 +1187,47 @@
     <string name="setup_key_state_missing">None</string>
     <string name="setup_grant_action">Allow</string>
     <string name="setup_open_battery_action">Open</string>
+    <!-- v2.65 Wake Outside App, Update Voice Changelog, Terms & Issue Report -->
+    <string name="wake_outside_app_title">Listen for wake word outside the app</string>
+    <string name="wake_outside_app_desc">Keeps a low-power foreground listener running so saying your wake word opens Jarvis and starts voice. Requires Microphone and Notification permissions.</string>
+    <string name="wake_outside_app_status_on">Active — notification shows \"Listening for wake word\"</string>
+    <string name="wake_outside_app_status_off">Off — listens only when you tap inside the app</string>
+    <string name="update_progress_milestone_fmt">Update download is %1$d percent complete.</string>
+    <string name="update_ready_changelog_fmt">Update ready. What changed: %1$s. Tap Install to continue.</string>
+    <string name="update_ready_no_changelog">Update downloaded and ready. Tap Install to continue.</string>
+    <string name="update_install_now_button">Install</string>
+    <string name="terms_title">Terms &amp; Conditions</string>
+    <string name="terms_open_row_title">Terms &amp; Conditions</string>
+    <string name="terms_open_row_desc">App behavior, permissions, privacy, Keystore security &amp; license</string>
+    <string name="terms_what_app_does_title">What this app does</string>
+    <string name="terms_what_app_does_body">Jarvis (with Maya persona) is an open-source voice assistant for Android that connects to Google Gemini Live when you speak or chat, manages your local notes and music folder, and runs optional on-device wake detection.</string>
+    <string name="terms_permissions_title">Permissions needed &amp; why</string>
+    <string name="terms_permissions_body">Microphone: for voice commands and wake listening when enabled. Notifications: to display the ongoing foreground service indicator and update alerts. Overlay (optional): to show the draggable floating orb over other apps. Music folder (SAF): reads only the folder you pick without copying files. Install unknown apps (optional): only used when you tap Install on a downloaded GitHub update.</string>
+    <string name="terms_data_privacy_title">What stays on your phone vs what leaves</string>
+    <string name="terms_data_privacy_body">Your saved notes, custom wake words, local music tracks, usage counts (Asia/Dhaka), and diagnostic logs stay on your device. Audio or text leaves your phone only to Google Gemini when you actively speak or send a chat message, and update checks contact GitHub only.</string>
+    <string name="terms_api_key_storage_title">How your API key is protected</string>
+    <string name="terms_api_key_storage_body">Your Gemini API key is encrypted locally using Android Keystore (AES-GCM). It is never printed in Terminal logs, never included in issue reports, and never uploaded to any third-party server.</string>
+    <string name="terms_risk_disclaimer_title">Honest risk disclaimer</string>
+    <string name="terms_risk_disclaimer_body">This app uses standard Android permissions and does not request root access. However, no software can honestly guarantee zero risk of device instability, battery drain, or unexpected errors across all phone models. Use optional background and overlay permissions at your own discretion.</string>
+    <string name="terms_license_github_title">Open-source license &amp; repository</string>
+    <string name="terms_license_github_body">Distributed as open-source software (provided as-is, without warranty). Source code and releases are hosted on GitHub.</string>
+    <string name="terms_open_github_button">Open GitHub Repository</string>
+    <string name="terms_contact_placeholder_title">Developer contact (placeholder)</string>
+    <string name="terms_contact_placeholder_hint">Enter your support email or GitHub issue URL…</string>
+    <string name="terms_contact_placeholder_note">No phone number is hardcoded in this app. Add your own email or repository link here.</string>
+    <string name="terms_contact_save_button">Save</string>
+    <string name="terms_contact_saved_toast">Contact note saved on this device.</string>
+    <string name="report_issue_button">Report an issue</string>
+    <string name="report_issue_row_desc">Preview safe diagnostics before choosing to share</string>
+    <string name="report_issue_title">Report an issue</string>
+    <string name="report_issue_desc_hint">Describe what happened (optional)…</string>
+    <string name="report_issue_preview_title">Exactly what will be shared</string>
+    <string name="report_issue_privacy_note">Never includes: API keys, song names, memory notes, or personal chats. Nothing is sent until you tap Confirm &amp; Share.</string>
+    <string name="report_issue_confirm_send">Confirm &amp; Share</string>
+    <string name="report_issue_cancel">Cancel</string>
+    <string name="report_issue_sent_toast">Opening share sheet…</string>
+    <string name="live_panel_reopen_label">Transcript</string>
+    <string name="settings_support_section_title">Legal &amp; Support</string>
 </resources>
 
 

@@ -244,6 +244,7 @@ fun SettingsScreen(
     onToggleWeakInternetClearVoice: (Boolean) -> Unit = {},
     onToggleSharedMemory: (Boolean) -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
     crashAnrEventCount: Int = 0,
     onShowMessage: (String) -> Unit = {},
     onSaveMayaVoiceSettings: (Float, Float, String, String) -> Unit = { _, _, _, _ -> },
@@ -437,6 +438,8 @@ fun SettingsScreen(
         }
     }
 
+    var showIssueReportDialog by remember { mutableStateOf(false) }
+
     var modelDraft by remember(activeProvider, uiState.activeModel) {
         mutableStateOf(uiState.activeModel)
     }
@@ -546,6 +549,89 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 4.dp)
                             )
                             Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    // v2.65 Prominent toggle at the very top of Settings: Listen for wake word outside the app
+                    item(key = "settings_wake_outside_app_top_card") {
+                        val micGrantedTop = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val notifGrantedTop = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                        } else {
+                            true
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .refGlassCard(
+                                    shape = RoundedCornerShape(24.dp),
+                                    borderColor = if (uiState.wakeWordEnabled) EmeraldOk.copy(alpha = 0.55f) else JarvisGlassPalette.CardBorder,
+                                    elevation = 0.dp
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(com.example.R.string.wake_outside_app_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(com.example.R.string.wake_outside_app_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(
+                                            if (uiState.wakeWordEnabled && micGrantedTop && notifGrantedTop) {
+                                                com.example.R.string.wake_outside_app_status_on
+                                            } else {
+                                                com.example.R.string.wake_outside_app_status_off
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (uiState.wakeWordEnabled && micGrantedTop && notifGrantedTop) EmeraldOk else TextSecondary.copy(alpha = 0.8f)
+                                    )
+                                }
+                                Switch(
+                                    checked = uiState.wakeWordEnabled,
+                                    onCheckedChange = { enabled ->
+                                        val allGranted = micGrantedTop && notifGrantedTop
+                                        if (enabled && !allGranted) {
+                                            onShowMessage(AppStrings.get(uiState.language, com.example.R.string.wake_permissions_missing_banner))
+                                        }
+                                        onToggleWakeWord(enabled, allGranted) {
+                                            val perms = buildList {
+                                                add(Manifest.permission.RECORD_AUDIO)
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                                    add(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            }.toTypedArray()
+                                            wakeMicPermissionLauncher.launch(perms)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = BgObsidian,
+                                        checkedTrackColor = EmeraldOk
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("settings_top_wake_outside_app_switch")
+                                )
+                            }
                         }
                     }
                     // v2.57 Quick Controls glass card matching Ref 1: Language, App Icon, Maya Bubble Size, Memory Hub
@@ -957,6 +1043,104 @@ fun SettingsScreen(
                                             modifier = Modifier.padding(start = 70.dp, end = 16.dp),
                                             thickness = 0.8.dp,
                                             color = JarvisGlassPalette.DividerSubtle
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "settings_legal_support_card") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .refGlassCard(
+                                    shape = RoundedCornerShape(24.dp),
+                                    borderColor = JarvisGlassPalette.CardBorder,
+                                    elevation = 0.dp
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(com.example.R.string.settings_support_section_title),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CyanPulse
+                                )
+                                Surface(
+                                    onClick = onOpenTerms,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0x55203542),
+                                    border = BorderStroke(1.dp, JarvisGlassPalette.CardBorderSoft),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("settings_open_terms_row")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(com.example.R.string.terms_open_row_title),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = TextPrimary
+                                            )
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(com.example.R.string.terms_open_row_desc),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = JarvisIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { showIssueReportDialog = true },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0x55203542),
+                                    border = BorderStroke(1.dp, JarvisGlassPalette.CardBorderSoft),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("settings_report_issue_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(com.example.R.string.report_issue_button),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = TextPrimary
+                                            )
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(com.example.R.string.report_issue_row_desc),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = JarvisIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
@@ -5014,6 +5198,13 @@ fun SettingsScreen(
             },
             onSaveApiKeyForSlot = onSaveApiKeyForSlot,
             onDismiss = { showTop50Dialog = false }
+        )
+    }
+
+    if (showIssueReportDialog) {
+        IssueReportDialog(
+            onDismiss = { showIssueReportDialog = false },
+            onMessage = onShowMessage
         )
     }
 }

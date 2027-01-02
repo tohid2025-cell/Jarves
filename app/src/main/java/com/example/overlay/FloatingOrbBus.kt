@@ -9,13 +9,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+import com.example.diagnostics.JarvisTerminalLog
+import com.example.diagnostics.TerminalCategory
+
 /**
- * Pure deterministic visibility policy for the Floating Orb overlay (v2.24).
+ * Pure deterministic visibility policy for the Floating Orb overlay (v2.65).
  *
- * The orb is shown ONLY when:
- * 1. The Settings master toggle ("Floating Orb") is ON,
+ * The orb is shown when:
+ * 1. The Settings master toggle ("Show floating orb over other apps") is ON,
  * 2. Overlay permission is granted,
- * 3. Jarvis/Maya is actively in the foreground,
+ * 3. Either the app is in the foreground OR a live/wake session allows floating over other apps,
  * 4. The assistant is not muted/stopped, and
  * 5. The app is not closing.
  */
@@ -25,11 +28,12 @@ object FloatingOrbVisibilityPolicy {
         hasOverlayPermission: Boolean,
         isAppInForeground: Boolean,
         isMutedOrPaused: Boolean,
-        isAppClosing: Boolean
+        isAppClosing: Boolean,
+        allowOverOtherAppsWhenLive: Boolean = false
     ): Boolean {
         return masterToggleEnabled &&
             hasOverlayPermission &&
-            isAppInForeground &&
+            (isAppInForeground || allowOverOtherAppsWhenLive) &&
             !isMutedOrPaused &&
             !isAppClosing
     }
@@ -83,11 +87,17 @@ data class FloatingOrbState(
 }
 
 object FloatingOrbBus {
+    const val STAGE_FLOATING_ORB_SHOWN = "FLOATING_ORB_SHOWN"
+    const val STAGE_FLOATING_ORB_HIDDEN = "FLOATING_ORB_HIDDEN"
+
     private val _state = MutableStateFlow(FloatingOrbState())
     val state: StateFlow<FloatingOrbState> = _state.asStateFlow()
 
     @Volatile
     var isAppInForeground: Boolean = false
+
+    @Volatile
+    var isLiveOrWakeTriggered: Boolean = false
 
     @Volatile
     var isMutedOrPaused: Boolean = false
@@ -100,6 +110,25 @@ object FloatingOrbBus {
 
     @Volatile
     var onOrbPositionChanged: ((xFraction: Float, yOffsetDp: Float) -> Unit)? = null
+
+    fun logOrbVisibilityTransition(previousVisible: Boolean, nextVisible: Boolean, reason: String) {
+        if (previousVisible == nextVisible) return
+        if (nextVisible) {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.UI,
+                stage = STAGE_FLOATING_ORB_SHOWN,
+                component = "FloatingOrbBus",
+                message = "FLOATING_ORB_SHOWN reason=$reason"
+            )
+        } else {
+            JarvisTerminalLog.recordOk(
+                category = TerminalCategory.UI,
+                stage = STAGE_FLOATING_ORB_HIDDEN,
+                component = "FloatingOrbBus",
+                message = "FLOATING_ORB_HIDDEN reason=$reason"
+            )
+        }
+    }
 
     fun updateState(transform: (FloatingOrbState) -> FloatingOrbState) {
         _state.update { current -> transform(current).sanitized() }
@@ -131,6 +160,11 @@ object FloatingOrbBus {
         syncService(context, _state.value.enabled)
     }
 
+    fun setLiveOrWakeState(context: Context, active: Boolean) {
+        isLiveOrWakeTriggered = active
+        syncService(context, _state.value.enabled)
+    }
+
     fun setMutedState(context: Context, muted: Boolean) {
         isMutedOrPaused = muted
         syncService(context, _state.value.enabled)
@@ -139,12 +173,27 @@ object FloatingOrbBus {
     fun syncService(context: Context, masterEnabled: Boolean) {
         val appContext = context.applicationContext
         val hasPerm = canDrawOverlays(appContext)
+        val prevVisible = _state.value.visible
         val shouldShow = FloatingOrbVisibilityPolicy.shouldShow(
             masterToggleEnabled = masterEnabled,
             hasOverlayPermission = hasPerm,
             isAppInForeground = isAppInForeground,
             isMutedOrPaused = isMutedOrPaused,
-            isAppClosing = isAppClosing
+            isAppClosing = isAppClosing,
+            allowOverOtherAppsWhenLive = isLiveOrWakeTriggered
+        )
+        logOrbVisibilityTransition(
+            previousVisible = prevVisible,
+            nextVisible = shouldShow,
+            reason = when {
+                !masterEnabled -> "toggle_off"
+                !hasPerm -> "no_overlay_perm"
+                isAppClosing -> "app_closing"
+                isMutedOrPaused -> "muted"
+                shouldShow && !isAppInForeground -> "live_or_wake_over_apps"
+                shouldShow -> "foreground"
+                else -> "background_idle"
+            }
         )
         updateState { it.copy(enabled = masterEnabled, visible = shouldShow) }
         val intent = Intent(appContext, FloatingOrbOverlayService::class.java)
@@ -159,8 +208,11 @@ object FloatingOrbBus {
     }
 
     fun forceHide(context: Context) {
+        val prevVisible = _state.value.visible
         isAppInForeground = false
+        isLiveOrWakeTriggered = false
         isAppClosing = true
+        logOrbVisibilityTransition(prevVisible, false, "force_hide")
         updateState { it.copy(visible = false) }
         try {
             context.applicationContext.stopService(

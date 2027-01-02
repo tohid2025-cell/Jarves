@@ -69,6 +69,7 @@ import com.example.ui.screens.ResourceManagerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TalkScreen
 import com.example.ui.screens.TerminalScreen
+import com.example.ui.screens.TermsScreen
 import com.example.ui.screens.VoiceEnrollmentScreen
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.BgObsidian
@@ -97,6 +98,7 @@ object JarvisRoutes {
     const val PHONE_CONTROL = "phone_control"
     const val DIAGNOSTICS = "diagnostics"
     const val TERMINAL = "terminal"
+    const val TERMS = "terms"
     const val OFFLINE_SETUP = "offline_setup"
     const val PERSONAL_LIST = "personal_list/{listType}"
     fun personalListRoute(listType: PersonalMemoryListType): String =
@@ -648,6 +650,7 @@ fun JarvisApp(
                         onToggleWeakInternetClearVoice = viewModel::setWeakInternetClearVoiceEnabled,
                         onToggleSharedMemory = viewModel::setSharedMemoryEnabled,
                         onOpenDiagnostics = { navController.navigate(JarvisRoutes.DIAGNOSTICS) },
+                        onOpenTerms = { navigateTo(JarvisRoutes.TERMS) },
                         crashAnrEventCount = crashAnrEventCount,
                         onShowMessage = viewModel::showBannerMessage,
                         onSaveMayaVoiceSettings = viewModel::saveMayaVoiceSettings,
@@ -830,6 +833,12 @@ fun JarvisApp(
                             navController.popBackStack()
                         },
                         onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(JarvisRoutes.TERMS) {
+                    TermsScreen(
+                        onBack = { navController.popBackStack() },
+                        onShowMessage = viewModel::showBannerMessage
                     )
                 }
             }

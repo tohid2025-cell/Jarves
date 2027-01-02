@@ -1618,8 +1618,8 @@ class ExampleUnitTest {
 
     @Test
     fun v250VersionManifestMatchesBuildConfig() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         val candidates = listOf(
             java.io.File("config/version.json"),
@@ -1631,11 +1631,11 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull("config/version.json must parse cleanly", parsed)
-        assertEquals(74, parsed!!.versionCode)
-        assertEquals("2.63", parsed.versionName)
+        assertEquals(76, parsed!!.versionCode)
+        assertEquals("2.65", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
-        assertTrue(parsed.changelogEn.contains("v2.63"))
-        assertTrue(parsed.changelogBn.contains("v2.63"))
+        assertTrue(parsed.changelogEn.contains("v2.65"))
+        assertTrue(parsed.changelogBn.contains("v2.65"))
     }
 
     @Test
@@ -3391,9 +3391,9 @@ class ExampleUnitTest {
 
     @Test
     fun v251VersionSharedRulesSkillsAndTerminalCapTest() {
-        // 1. Version bump check (v2.63 / 74)
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.65 / 76)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         // 2. Fix 1 shared behavior rules exist identically for BOTH Maya and Jarvis (EN & BN)
         val rulesEn = com.example.model.AssistantBehaviorRules.sharedRulesBlock(com.example.model.AppLanguage.ENGLISH)
@@ -4058,8 +4058,8 @@ class ExampleUnitTest {
 
     @Test
     fun v257MotionTokensGlassPaletteAndVersionTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         // Motion press-scale helper clamps safely
         assertEquals(1f, com.example.ui.theme.JarvisMotion.targetPressScale(false, 0.92f), 0.0001f)
@@ -4093,8 +4093,8 @@ class ExampleUnitTest {
 
     @Test
     fun v258LightweightGlassSpringAndVersionTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         // Button spring tuned for crisp, fast 60 FPS GPU feedback
         val buttonSpring = com.example.ui.theme.JarvisMotion.ButtonBounceSpring
@@ -4110,8 +4110,8 @@ class ExampleUnitTest {
 
     @Test
     fun v259LiveWaveformMathAndVersionTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         val bars = com.example.ui.components.LiveWaveformMath.DEFAULT_BAR_COUNT
         assertTrue("Waveform must have enough bars for center wave + edge dots", bars >= 19)
@@ -4145,8 +4145,8 @@ class ExampleUnitTest {
 
     @Test
     fun v260MayaBubbleDefaultsAndUpdateIndicatorTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         // Restored larger default Maya bubble size and Large preset
         assertEquals(184f, com.example.model.MayaBubbleDefaults.DEFAULT_SIZE_DP, 0.01f)
@@ -4163,8 +4163,8 @@ class ExampleUnitTest {
 
     @Test
     fun v261HomeUpdateButtonPanelAndVoiceTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         // Voice commands for checking and installing updates from Home panel
         assertEquals(
@@ -4184,7 +4184,7 @@ class ExampleUnitTest {
             com.example.voice.AppActionVoiceCommands.parse("install update")
         )
 
-        // GitHub config/version.json parses cleanly for v2.63 (74)
+        // GitHub config/version.json parses cleanly for v2.65 (76)
         val manifestFile = listOf(
             java.io.File("config/version.json"),
             java.io.File("../config/version.json")
@@ -4194,15 +4194,15 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(74, parsed!!.versionCode)
-        assertEquals("2.63", parsed.versionName)
+        assertEquals(76, parsed!!.versionCode)
+        assertEquals("2.65", parsed.versionName)
         assertEquals("apk/Jarvis.apk", parsed.apkPath)
     }
 
     @Test
     fun v262SilenceModeAndFarewellMicOffTest() {
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         val policy = com.example.voice.LiveSilenceAndFarewellPolicy
         val cmd = com.example.voice.LiveSilenceAndFarewellPolicy.ControlCommand::class
@@ -4312,9 +4312,9 @@ class ExampleUnitTest {
 
     @Test
     fun v263WakeWordsIndicatorDhakaTimeTest() {
-        // 1. Version bump check (v2.63 / 74)
-        assertEquals(74, BuildConfig.VERSION_CODE)
-        assertEquals("2.63", BuildConfig.VERSION_NAME)
+        // 1. Version bump check (v2.65 / 76)
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
 
         val manifestFile = listOf(
             java.io.File("config/version.json"),
@@ -4325,8 +4325,8 @@ class ExampleUnitTest {
             manifestFile!!.readText(Charsets.UTF_8)
         )
         org.junit.Assert.assertNotNull(parsed)
-        assertEquals(74, parsed!!.versionCode)
-        assertEquals("2.63", parsed.versionName)
+        assertEquals(76, parsed!!.versionCode)
+        assertEquals("2.65", parsed.versionName)
 
         // 2. Silence ON and wake word + trailing question matching
         val policy = com.example.voice.LiveSilenceAndFarewellPolicy
@@ -4466,6 +4466,197 @@ class ExampleUnitTest {
         assertTrue(logText.contains("result=failed"))
         assertTrue(logText.contains("result=success"))
         assertFalse("API key must NEVER appear in logs", logText.contains(secretSample))
+    }
+
+    @Test
+    fun v265Ws1007BackOrbWakeUpdateTermsReportTest() {
+        // 1. Version check
+        assertEquals(76, BuildConfig.VERSION_CODE)
+        assertEquals("2.65", BuildConfig.VERSION_NAME)
+
+        // 2. WS 1007 pre-send validation helper
+        assertTrue(
+            com.example.voice.LiveVoiceController.shouldAttachTools(
+                liveModel = "gemini-2.5-flash-native-audio-preview-12-2025",
+                hasAudioModality = true,
+                hasInputAudioTranscription = true,
+                hasOutputAudioTranscription = true,
+                includeToolsRequested = true,
+                toolsDisabledForSession = false
+            )
+        )
+        assertFalse(
+            com.example.voice.LiveVoiceController.shouldAttachTools(
+                liveModel = "",
+                hasAudioModality = true,
+                hasInputAudioTranscription = true,
+                hasOutputAudioTranscription = true,
+                includeToolsRequested = true,
+                toolsDisabledForSession = false
+            )
+        )
+        assertFalse(
+            com.example.voice.LiveVoiceController.shouldAttachTools(
+                liveModel = "gemini-2.5-flash-native-audio-preview-12-2025",
+                hasAudioModality = false,
+                hasInputAudioTranscription = true,
+                hasOutputAudioTranscription = true,
+                includeToolsRequested = true,
+                toolsDisabledForSession = false
+            )
+        )
+        assertFalse(
+            com.example.voice.LiveVoiceController.shouldAttachTools(
+                liveModel = "gemini-2.5-flash-native-audio-preview-12-2025",
+                hasAudioModality = true,
+                hasInputAudioTranscription = true,
+                hasOutputAudioTranscription = true,
+                includeToolsRequested = true,
+                toolsDisabledForSession = true
+            )
+        )
+
+        // 3. Stage constants exist
+        assertEquals("TOOLS_ACTIVE", com.example.music.LocalMusicToolRegistry.STAGE_TOOLS_ACTIVE)
+        assertEquals("TOOLS_DISABLED_FOR_SESSION", com.example.music.LocalMusicToolRegistry.STAGE_TOOLS_DISABLED_FOR_SESSION)
+        assertEquals("SETUP_RETRY_NO_TOOLS", com.example.music.LocalMusicToolRegistry.STAGE_SETUP_RETRY_NO_TOOLS)
+        assertEquals("UPDATE_PROGRESS", com.example.data.network.UpdateLogStages.STAGE_UPDATE_PROGRESS)
+        assertEquals("FLOATING_ORB_SHOWN", com.example.overlay.FloatingOrbBus.STAGE_FLOATING_ORB_SHOWN)
+        assertEquals("FLOATING_ORB_HIDDEN", com.example.overlay.FloatingOrbBus.STAGE_FLOATING_ORB_HIDDEN)
+        assertEquals("REPORT_CONFIRMED", com.example.diagnostics.IssueReportBuilder.STAGE_REPORT_CONFIRMED)
+
+        // 4. FloatingOrbVisibilityPolicy supports over-other-apps when live/wake active
+        assertTrue(
+            com.example.overlay.FloatingOrbVisibilityPolicy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = false,
+                isMutedOrPaused = false,
+                isAppClosing = false,
+                allowOverOtherAppsWhenLive = true
+            )
+        )
+        assertFalse(
+            com.example.overlay.FloatingOrbVisibilityPolicy.shouldShow(
+                masterToggleEnabled = false,
+                hasOverlayPermission = true,
+                isAppInForeground = false,
+                isMutedOrPaused = false,
+                isAppClosing = false,
+                allowOverOtherAppsWhenLive = true
+            )
+        )
+        assertFalse(
+            com.example.overlay.FloatingOrbVisibilityPolicy.shouldShow(
+                masterToggleEnabled = true,
+                hasOverlayPermission = true,
+                isAppInForeground = false,
+                isMutedOrPaused = false,
+                isAppClosing = false,
+                allowOverOtherAppsWhenLive = false
+            )
+        )
+
+        // 5. Voice update download command matching (including exact Bengali phrase)
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("আপডেট আছে, ডাউনলোড করো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("ডাউনলোড করো")
+        )
+        assertEquals(
+            com.example.voice.AppActionVoiceCommands.Command.InstallUpdate,
+            com.example.voice.AppActionVoiceCommands.parse("download update")
+        )
+        assertTrue(
+            com.example.voice.AppActionVoiceCommands.parse("এই স্কিলটা ডাউনলোড করো")
+                is com.example.voice.AppActionVoiceCommands.Command.DownloadSkill
+        )
+
+        // 6. IssueReportBuilder excludes secrets, songs, memory notes, and personal chats
+        val secret = "AIzaSyLeakTest1234567890"
+        val preview = com.example.diagnostics.IssueReportBuilder.buildPreview(
+            versionName = BuildConfig.VERSION_NAME,
+            versionCode = BuildConfig.VERSION_CODE,
+            manufacturer = "Xiaomi",
+            model = "Redmi Note",
+            androidRelease = "14",
+            sdkInt = 34,
+            events = listOf(
+                com.example.diagnostics.TerminalEvent(
+                    id = 1L,
+                    timestampMillis = 0L,
+                    category = com.example.diagnostics.TerminalCategory.LLM,
+                    stage = "SETUP_RETRY_NO_TOOLS",
+                    status = com.example.diagnostics.TerminalStatus.WARN,
+                    component = "LiveVoiceController",
+                    message = "MySecretSong.mp3 memory_note=private $secret",
+                    httpStatusOrCloseCode = 1007
+                )
+            ),
+            userDescription = "Crash after pressing back $secret"
+        )
+        val sharedText = preview.toShareText()
+        assertTrue(sharedText.contains("v2.65 (76)"))
+        assertTrue(sharedText.contains("Xiaomi Redmi Note"))
+        assertTrue(sharedText.contains("SETUP_RETRY_NO_TOOLS code=1007"))
+        assertTrue(sharedText.contains("[REDACTED_KEY]"))
+        assertFalse("API key must NEVER be in report", sharedText.contains(secret))
+        assertFalse("Song name must NEVER be in report", sharedText.contains("MySecretSong.mp3"))
+        assertFalse("Memory notes must NEVER be in report", sharedText.contains("memory_note"))
+
+        // 7. Required v2.65 log stages appear in buildFullLog()
+        com.example.diagnostics.JarvisTerminalLog.clear()
+        com.example.diagnostics.JarvisTerminalLog.recordWarn(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.music.LocalMusicToolRegistry.STAGE_SETUP_RETRY_NO_TOOLS,
+            component = "Test",
+            httpStatusOrCloseCode = 1007,
+            message = "SETUP_RETRY_NO_TOOLS"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordWarn(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOLS_DISABLED_FOR_SESSION,
+            component = "Test",
+            message = "TOOLS_DISABLED_FOR_SESSION"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.LLM,
+            stage = com.example.music.LocalMusicToolRegistry.STAGE_TOOLS_ACTIVE,
+            component = "Test",
+            message = "TOOLS_ACTIVE"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.UPDATE,
+            stage = com.example.data.network.UpdateLogStages.STAGE_UPDATE_PROGRESS,
+            component = "Test",
+            message = "UPDATE_PROGRESS 50%"
+        )
+        com.example.diagnostics.JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.UI,
+            stage = "LIVE_BACK_PRESSED",
+            component = "Test",
+            message = "LIVE_BACK_PRESSED"
+        )
+        com.example.overlay.FloatingOrbBus.logOrbVisibilityTransition(false, true, "test")
+        com.example.overlay.FloatingOrbBus.logOrbVisibilityTransition(true, false, "test")
+        com.example.diagnostics.IssueReportBuilder.logReportConfirmed(1, true, "Test")
+
+        val fullLog = com.example.diagnostics.JarvisTerminalLog.buildFullLog()
+        listOf(
+            "SETUP_RETRY_NO_TOOLS",
+            "TOOLS_DISABLED_FOR_SESSION",
+            "TOOLS_ACTIVE",
+            "UPDATE_PROGRESS",
+            "LIVE_BACK_PRESSED",
+            "FLOATING_ORB_SHOWN",
+            "FLOATING_ORB_HIDDEN",
+            "REPORT_CONFIRMED"
+        ).forEach { stage ->
+            assertTrue("Missing stage $stage in full log", fullLog.contains(stage))
+        }
     }
 }
 

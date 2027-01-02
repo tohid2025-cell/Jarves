@@ -967,8 +967,63 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                             contentDescription = AppStrings.get(prefs.language, R.string.str_floating_orb_content_desc)
                         )
                     }
+                    val isLiveNow = runtime.voiceState == VoiceSessionState.LIVE_ACTIVE ||
+                        runtime.voiceState == VoiceSessionState.LIVE_CONNECTING
+                    if (isLiveNow != FloatingOrbBus.isLiveOrWakeTriggered) {
+                        FloatingOrbBus.setLiveOrWakeState(getApplication(), isLiveNow)
+                    }
                 }
             } catch (_: Throwable) {
+            }
+        }
+        viewModelScope.launch {
+            var announcedHalf = false
+            var announcedReady = false
+            apkUpdater.state.collect { updState ->
+                val state = uiState.value
+                when (updState) {
+                    is ApkUpdateUiState.Idle -> {
+                        announcedHalf = false
+                        announcedReady = false
+                    }
+                    is ApkUpdateUiState.Downloading -> {
+                        val pct = (updState.progress * 100f).toInt()
+                        if (!announcedHalf && pct >= 50) {
+                            announcedHalf = true
+                            val milestoneText = AppStrings.get(state.language, R.string.update_progress_milestone_fmt, 50)
+                            runtimeState.update { it.copy(statusBanner = milestoneText) }
+                            if (state.autoSpeakReplies) {
+                                speakAsActivePersona(milestoneText, state)
+                            }
+                        }
+                    }
+                    is ApkUpdateUiState.ReadyToInstall,
+                    is ApkUpdateUiState.NeedsInstallPermission -> {
+                        if (!announcedReady) {
+                            announcedReady = true
+                            val check = state.updateCheckResult
+                            val changelog = if (check is UpdateCheckResult.UpdateAvailable) {
+                                if (state.language == AppLanguage.BENGALI) {
+                                    check.changelogBn.ifBlank { check.changelogEn }
+                                } else {
+                                    check.changelogEn.ifBlank { check.changelogBn }
+                                }
+                            } else {
+                                ""
+                            }.trim()
+                            val readySpeech = if (changelog.isNotEmpty()) {
+                                AppStrings.get(state.language, R.string.update_ready_changelog_fmt, changelog)
+                            } else {
+                                AppStrings.get(state.language, R.string.update_ready_no_changelog)
+                            }
+                            runtimeState.update { it.copy(statusBanner = readySpeech, toastMessage = readySpeech) }
+                            if (state.autoSpeakReplies) {
+                                speakAsActivePersona(readySpeech, state)
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
             }
         }
         viewModelScope.launch {
@@ -2748,6 +2803,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val online = EthernetAwareHttpFactory.isInternetAvailable(getApplication())
+        FloatingOrbBus.setLiveOrWakeState(getApplication(), true)
         LiveVoiceServiceBus.bringAppToFrontOnWake(getApplication())
         LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
         runtimeState.update {

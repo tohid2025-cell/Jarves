@@ -124,6 +124,7 @@ class InAppApkUpdater(private val context: Context) {
                 var downloaded = 0L
                 val buffer = ByteArray(16 * 1024)
                 var lastEmit = 0L
+                var lastLoggedBucket = 0
 
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile).use { output ->
@@ -136,6 +137,16 @@ class InAppApkUpdater(private val context: Context) {
                             if (now - lastEmit >= 120L || (total > 0 && downloaded >= total)) {
                                 lastEmit = now
                                 val pct = if (total > 0) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                val bucket = ((pct * 100f).toInt() / 10) * 10
+                                if (total > 0 && bucket >= lastLoggedBucket + 10 && bucket <= 100) {
+                                    lastLoggedBucket = bucket
+                                    JarvisTerminalLog.recordOk(
+                                        category = TerminalCategory.UPDATE,
+                                        stage = UpdateLogStages.STAGE_UPDATE_PROGRESS,
+                                        component = "InAppApkUpdater",
+                                        message = "UPDATE_PROGRESS ${bucket}%"
+                                    )
+                                }
                                 _state.value = ApkUpdateUiState.Downloading(pct, downloaded, total)
                             }
                         }

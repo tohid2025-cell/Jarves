@@ -27,6 +27,7 @@ object AppActionVoiceCommands {
 
     private val UPDATE_INSTALL_PHRASES = listOf(
         "ইনস্টল করো", "ইনস্টল কর", "ইনস্টল দাও", "আপডেট ইনস্টল", "ডাউনলোড করে ইনস্টল",
+        "আপডেট আছে, ডাউনলোড করো", "আপডেট আছে ডাউনলোড করো", "ডাউনলোড করো",
         "আপডেট করো", "আপডেট দাও", "আপডেট নামাও", "আপডেট ডাউনলোড",
         "install update", "install it", "install now", "update now",
         "download update", "download and install"

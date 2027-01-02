@@ -6,7 +6,7 @@
     <string name="live_voice_notification_title">জারভিস লাইভ ভয়েস</string>
     <string name="live_voice_notification_ready">ব্যাকগ্রাউন্ড Gemini Live-এর জন্য মাইক্রোফোন প্রস্তুত</string>
     <string name="live_voice_notification_active">ব্যাকগ্রাউন্ডে Gemini Live সেশন চালু আছে</string>
-    <string name="live_voice_notification_wake">সবসময় চালু মাইক: শুরু করতে \"হেই জারভিস\" এবং থামাতে \"বাই জারভিস\" বলুন</string>
+    <string name="live_voice_notification_wake">ডাক শুনছি</string>
     <string name="live_voice_notification_stop">বন্ধ</string>
     <string name="jarvis_accessibility_lock_label">জারভিস স্ক্রিন লক</string>
     <string name="jarvis_accessibility_lock_desc">যাচাইকৃত ভয়েস কমান্ড (\"Lock phone\" / \"ফোন লক করো\") দিয়ে ফোনের স্ক্রিন লক করতে সাহায্য করে। স্ক্রিনের কোনো লেখা পড়ে না।</string>
@@ -461,7 +461,7 @@
     <string name="str_floating_orb_color_legend_red">লাল: ভয়েস শনাক্ত হয়নি</string>
     <string name="str_floating_orb_content_desc">ভাসমান জারভিস অর্ব — ট্যাপ করলে মাইক টগল হবে, টেনে সরানো যাবে</string>
     <string name="str_floating_orb_drag_hint">শুধু সামনে চালু থাকলে দেখাবে • ব্যাকগ্রাউন্ড, মিউট বা বন্ধে লুকাবে</string>
-    <string name="str_floating_orb_master_title">ভাসমান অর্ব (Floating Orb)</string>
+    <string name="str_floating_orb_master_title">স্ক্রিনের বাইরেও ভাসমান অর্ব দেখাবে</string>
     <string name="str_menu_button">মেনু</string>
     <string name="str_menu_sheet_title">কুইক মেনু</string>
     <string name="str_menu_camera">ক্যামেরা</string>
@@ -1187,6 +1187,47 @@
     <string name="setup_key_state_missing">নেই</string>
     <string name="setup_grant_action">অনুমতি দিন</string>
     <string name="setup_open_battery_action">সেটিংস</string>
+    <!-- v2.65 Wake Outside App, Update Voice Changelog, Terms & Issue Report -->
+    <string name="wake_outside_app_title">অ্যাপের বাইরেও ডাক শুনবে</string>
+    <string name="wake_outside_app_desc">চালু থাকলে হালকা ব্যাকগ্রাউন্ড সার্ভিস চলে এবং ডাকের শব্দ শুনলেই অ্যাপ খুলে কথা শুরু করে। এর জন্য মাইক ও নোটিফিকেশন অনুমতি লাগবে।</string>
+    <string name="wake_outside_app_status_on">চালু — নোটিফিকেশনে \"ডাক শুনছি\" দেখাবে</string>
+    <string name="wake_outside_app_status_off">বন্ধ — শুধু অ্যাপের ভেতরে ট্যাপ করলে শুনবে</string>
+    <string name="update_progress_milestone_fmt">আপডেট ডাউনলোড %1$d শতাংশ শেষ হয়েছে।</string>
+    <string name="update_ready_changelog_fmt">আপডেট তৈরি। যা বদলেছে: %1$s। ইনস্টল করতে ইনস্টল বাটনে ট্যাপ করুন।</string>
+    <string name="update_ready_no_changelog">আপডেট ডাউনলোড হয়েছে এবং তৈরি আছে। ইনস্টল করতে ইনস্টল বাটনে ট্যাপ করুন।</string>
+    <string name="update_install_now_button">ইনস্টল করুন</string>
+    <string name="terms_title">টার্মস ও কন্ডিশন</string>
+    <string name="terms_open_row_title">টার্মস ও কন্ডিশন</string>
+    <string name="terms_open_row_desc">অ্যাপের কাজ, অনুমতি, প্রাইভেসি, Keystore নিরাপত্তা ও লাইসেন্স</string>
+    <string name="terms_what_app_does_title">এই অ্যাপ কী করে</string>
+    <string name="terms_what_app_does_body">Jarvis (মায়া পার্সোনাসহ) একটি ওপেন-সোর্স ভয়েস অ্যাসিস্ট্যান্ট। আপনি কথা বললে বা চ্যাট করলে এটি Google Gemini Live-এর সাথে যুক্ত হয়, আপনার ফোনের নোট ও মিউজিক ফোল্ডার পরিচালনা করে এবং ঐচ্ছিক অন-ডিভাইস ডাক শোনা চালায়।</string>
+    <string name="terms_permissions_title">কোন অনুমতি কেন দরকার</string>
+    <string name="terms_permissions_body">মাইক: কথা শোনা ও ডাকের শব্দ শনাক্ত করতে। নোটিফিকেশন: ব্যাকগ্রাউন্ড সার্ভিস ও আপডেটের অবস্থা দেখাতে। ওভারলে (ঐচ্ছিক): অন্য অ্যাপের উপরে ভাসমান অর্ব দেখাতে। মিউজিক ফোল্ডার (SAF): ফাইল কপি না করেই শুধু আপনার বাছাই করা ফোল্ডারের গান পড়তে। আননোন অ্যাপ ইনস্টল (ঐচ্ছিক): শুধু আপনি ডাউনলোড হওয়া আপডেটে ইনস্টল ট্যাপ করলে।</string>
+    <string name="terms_data_privacy_title">কী ফোনে থাকে আর কী বাইরে যায়</string>
+    <string name="terms_data_privacy_body">আপনার নোট, কাস্টম ডাকের শব্দ, লোকাল গান, ব্যবহারের হিসাব (Asia/Dhaka) ও লগ শুধু আপনার ফোনেই থাকে। আপনি নিজে কথা বললে বা মেসেজ পাঠালে শুধু তখনই সেটি Google Gemini-তে যায়, আর আপডেট চেকের সময় GitHub-এ যোগাযোগ হয়।</string>
+    <string name="terms_api_key_storage_title">API কী কীভাবে সুরক্ষিত থাকে</string>
+    <string name="terms_api_key_storage_body">আপনার Gemini API কী Android Keystore (AES-GCM) দিয়ে ফোনের ভেতরে এনক্রিপ্ট করে রাখা হয়। এটি কখনো টার্মিনাল লগ, সমস্যা রিপোর্ট বা কোনো তৃতীয় পক্ষের সার্ভারে পাঠানো হয় না।</string>
+    <string name="terms_risk_disclaimer_title">ঝুঁকি বিষয়ে সৎ ঘোষণা</string>
+    <string name="terms_risk_disclaimer_body">এই অ্যাপ সাধারণ Android অনুমতি ব্যবহার করে এবং রুট অ্যাক্সেস চায় না। তবুও সব ফোনে শূন্য ঝুঁকির গ্যারান্টি দেওয়া সম্ভব নয় — ব্যাটারি খরচ বা অপ্রত্যাশিত ত্রুটি হতে পারে। ব্যাকগ্রাউন্ড ও ওভারলে অনুমতি নিজ বিবেচনায় চালু রাখুন।</string>
+    <string name="terms_license_github_title">ওপেন-সোর্স লাইসেন্স ও GitHub</string>
+    <string name="terms_license_github_body">এটি ওপেন-সোর্স সফটওয়্যার হিসেবে (কোনো ওয়ারেন্টি ছাড়া, যেমন আছে তেমন) প্রদান করা হয়েছে। সোর্স কোড ও রিলিজ GitHub-এ আছে।</string>
+    <string name="terms_open_github_button">GitHub রিপোজিটরি খুলুন</string>
+    <string name="terms_contact_placeholder_title">যোগাযোগ (ফাঁকা ঘর)</string>
+    <string name="terms_contact_placeholder_hint">আপনার ইমেইল বা GitHub ইস্যু লিংক লিখুন…</string>
+    <string name="terms_contact_placeholder_note">অ্যাপে কোনো ফোন নম্বর আগে থেকে বসানো নেই। চাইলে নিজের ইমেইল বা GitHub লিংক এখানে দিন।</string>
+    <string name="terms_contact_save_button">সেভ করুন</string>
+    <string name="terms_contact_saved_toast">যোগাযোগের তথ্য শুধু এই ফোনে সেভ হয়েছে।</string>
+    <string name="report_issue_button">সমস্যা জানান</string>
+    <string name="report_issue_row_desc">পাঠানোর আগে নিরাপদ সারাংশ দেখে নিন</string>
+    <string name="report_issue_title">সমস্যা জানান</string>
+    <string name="report_issue_desc_hint">কী সমস্যা হয়েছে লিখুন (ঐচ্ছিক)…</string>
+    <string name="report_issue_preview_title">ঠিক যেটুকু শেয়ার হবে</string>
+    <string name="report_issue_privacy_note">কখনো যাবে না: API কী, গানের নাম, মেমোরি নোট বা ব্যক্তিগত চ্যাট। আপনি নিশ্চিত না করা পর্যন্ত কিছু পাঠানো হবে না।</string>
+    <string name="report_issue_confirm_send">নিশ্চিত ও শেয়ার করুন</string>
+    <string name="report_issue_cancel">বাতিল</string>
+    <string name="report_issue_sent_toast">শেয়ার মেনু খোলা হচ্ছে…</string>
+    <string name="live_panel_reopen_label">ট্রান্সক্রিপ্ট</string>
+    <string name="settings_support_section_title">আইন ও সহায়তা</string>
 </resources>
 
 
