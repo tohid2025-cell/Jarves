@@ -262,6 +262,25 @@ fun JarvisApp(
         }
     }
 
+    fun goToAppHome(fromScreen: String) {
+        JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.UI,
+            stage = "BACK_TO_APP_HOME",
+            component = "JarvisApp",
+            message = "BACK_TO_APP_HOME from=$fromScreen live=$isLiveSessionActive"
+        )
+        val popped = navController.popBackStack(JarvisRoutes.TALK, inclusive = false)
+        if (!popped) {
+            navController.navigate(JarvisRoutes.TALK) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = currentRoute != JarvisRoutes.TALK) {
+        goToAppHome(currentRoute)
+    }
+
     uiState.ttsError?.let { ttsErr ->
         val msgRes = when (ttsErr.reason) {
             TtsErrorReason.MISSING_ENGINE -> R.string.str_tts_error_missing_engine
@@ -484,7 +503,7 @@ fun JarvisApp(
                             navController.navigate(JarvisRoutes.personalListRoute(listType))
                         },
                         onDeleteRecurringRequest = viewModel::deleteRecurringRequest,
-                        onBack = { navController.popBackStack() },
+                        onBack = { goToAppHome(JarvisRoutes.MEMORY) },
                         onOpenGuide = { navController.navigate(JarvisRoutes.GUIDE) },
                         onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
                         onOpenEnrollment = {
@@ -530,7 +549,7 @@ fun JarvisApp(
                         },
                         onUpdateItem = viewModel::updatePersonalMemoryItem,
                         onDeleteItem = viewModel::deletePersonalMemoryItem,
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.PERSONAL_LIST) }
                     )
                 }
                 composable(JarvisRoutes.GUIDE) {
@@ -538,7 +557,7 @@ fun JarvisApp(
                         uiState = uiState,
                         onOpenSettings = { navigateTo(JarvisRoutes.SETTINGS) },
                         onOpenTalk = { navigateTo(JarvisRoutes.TALK) },
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.GUIDE) }
                     )
                 }
                 composable(JarvisRoutes.SETTINGS) {
@@ -696,7 +715,7 @@ fun JarvisApp(
                         onResetWakeWords = viewModel::resetCustomWakeWords,
                         onToggleActiveIndicator = viewModel::setActiveIndicatorEnabled,
                         onClearLocalUsage = viewModel::clearLocalUsageStats,
-                        onBack = { navController.popBackStack() },
+                        onBack = { goToAppHome(JarvisRoutes.SETTINGS) },
                         scrollToSpeakerTrigger = scrollToSpeakerTrigger
                     )
                 }
@@ -721,9 +740,9 @@ fun JarvisApp(
                         onTestMyVoice = viewModel::testVoiceprintSample,
                         onSkipEnrollment = {
                             viewModel.skipVoiceEnrollment()
-                            navController.popBackStack()
+                            goToAppHome(JarvisRoutes.VOICE_ENROLLMENT)
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.VOICE_ENROLLMENT) }
                     )
                 }
                 composable(JarvisRoutes.RESOURCE_MANAGER) {
@@ -739,7 +758,7 @@ fun JarvisApp(
                         onDeleteCustomModel = viewModel::deleteCustomModel,
                         customModelDownloadState = customModelDownloadState,
                         savedCustomModels = savedCustomModels,
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.RESOURCE_MANAGER) }
                     )
                 }
                 composable(JarvisRoutes.PHONE_CONTROL) {
@@ -754,7 +773,7 @@ fun JarvisApp(
                         onToggleOpenApps = viewModel::setPhoneOpenAppsEnabled,
                         onRefreshAccessibilityStatus = viewModel::refreshAccessibilityLockStatus,
                         onOpenAccessibilitySettings = viewModel::openAccessibilityLockSettings,
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.PHONE_CONTROL) }
                     )
                 }
                 composable(JarvisRoutes.DIAGNOSTICS) {
@@ -763,12 +782,12 @@ fun JarvisApp(
                         onRunConnectionDiagnostics = viewModel::runDiagnostics,
                         onShowMessage = viewModel::showBannerMessage,
                         onLogsChanged = { crashAnrEventCount = it },
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.DIAGNOSTICS) }
                     )
                 }
                 composable(JarvisRoutes.TERMINAL) {
                     TerminalScreen(
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.TERMINAL) }
                     )
                 }
                 composable(JarvisRoutes.OFFLINE_SETUP) {
@@ -832,12 +851,12 @@ fun JarvisApp(
                             viewModel.setOfflineModeEnabled(false)
                             navController.popBackStack()
                         },
-                        onBack = { navController.popBackStack() }
+                        onBack = { goToAppHome(JarvisRoutes.OFFLINE_SETUP) }
                     )
                 }
                 composable(JarvisRoutes.TERMS) {
                     TermsScreen(
-                        onBack = { navController.popBackStack() },
+                        onBack = { goToAppHome(JarvisRoutes.TERMS) },
                         onShowMessage = viewModel::showBannerMessage
                     )
                 }

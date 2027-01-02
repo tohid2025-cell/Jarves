@@ -2643,6 +2643,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             resumeWakeAfterGoodbye = false
             wakeWordController.stopStandbyAndWait()
             LiveVoiceServiceBus.updateWakeStandby(getApplication(), false)
+            if (!LiveVoiceServiceBus.isLiveSessionActive.value) {
+                LiveVoiceServiceBus.stop(getApplication())
+            }
+            com.example.voice.WakeWordController.logMicReleased("switch_turned_off")
             com.example.voice.LiveSilenceAndFarewellPolicy.logWakeListenerOff("JarvisViewModel.setWakeWordEnabled")
             runtimeState.update {
                 it.copy(
@@ -2750,7 +2754,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (isEnrollmentActive || farewellManualRestartRequired) return
         val wakeEnabled = wakeEnabledOverride ?: (latestPrefsSnapshot.wakeWordEnabled || uiState.value.wakeWordEnabled)
-        if (!wakeEnabled && !pendingEnableWakeWordAfterPermission) return
+        if (!wakeEnabled) return
         val strings = AppStrings.forLanguage(language)
         if (!LiveVoiceServiceBus.hasMicrophonePermission(getApplication())) {
             runtimeState.update { it.copy(errorMessage = strings.micPermissionNeeded) }
@@ -5048,6 +5052,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setFloatingOrbEnabled(enabled: Boolean) {
+        FloatingOrbBus.logOutsideOrbToggle(enabled)
         FloatingOrbBus.syncService(getApplication(), enabled)
         viewModelScope.launch {
             prefsRepo.setFloatingOrbEnabled(enabled)

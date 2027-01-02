@@ -204,6 +204,12 @@ fun TalkScreen(
             component = "TalkScreen",
             message = "LIVE_BACK_PRESSED minimized_panel_live_kept_active"
         )
+        JarvisTerminalLog.recordOk(
+            category = com.example.diagnostics.TerminalCategory.UI,
+            stage = "BACK_TO_APP_HOME",
+            component = "TalkScreen",
+            message = "BACK_TO_APP_HOME from=TalkLivePanel live=true"
+        )
         if (showLiveOptionsPanel) {
             showLiveOptionsPanel = false
         } else {

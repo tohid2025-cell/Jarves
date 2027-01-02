@@ -358,7 +358,7 @@ fun SettingsScreen(
     var selectedCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
     val hubListState = rememberLazyListState()
     BackHandler(enabled = selectedCategory != null) {
-        selectedCategory = null
+        onBack()
     }
     LaunchedEffect(selectedCategory) {
         if (selectedCategory == SettingsCategory.CAPABILITIES || selectedCategory == SettingsCategory.MUSIC) {
@@ -592,6 +592,22 @@ fun SettingsScreen(
                                         text = androidx.compose.ui.res.stringResource(com.example.R.string.wake_outside_app_desc),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    val triggerWordList = remember(uiState.customWakeWords) {
+                                        val defaults = listOf("হেই মায়া", "মায়া", "হেই জারভিস", "জারভিস")
+                                        (defaults + uiState.customWakeWords.map { it.trim() }.filter { it.isNotEmpty() })
+                                            .distinct()
+                                            .joinToString(", ") { "\"$it\"" }
+                                    }
+                                    Text(
+                                        text = androidx.compose.ui.res.stringResource(
+                                            com.example.R.string.wake_trigger_words_fmt,
+                                            triggerWordList
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyanPulse.copy(alpha = 0.9f),
+                                        modifier = Modifier.testTag("settings_wake_trigger_words_text")
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
@@ -1168,7 +1184,7 @@ fun SettingsScreen(
                                     screen = "Settings",
                                     source = "Settings > ${activeCategory.name}"
                                 )
-                                selectedCategory = null
+                                onBack()
                             },
                             modifier = Modifier.testTag("settings_back_to_hub_button")
                         ) {

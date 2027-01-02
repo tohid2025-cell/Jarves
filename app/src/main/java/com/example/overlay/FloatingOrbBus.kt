@@ -89,6 +89,8 @@ data class FloatingOrbState(
 object FloatingOrbBus {
     const val STAGE_FLOATING_ORB_SHOWN = "FLOATING_ORB_SHOWN"
     const val STAGE_FLOATING_ORB_HIDDEN = "FLOATING_ORB_HIDDEN"
+    const val STAGE_FLOATING_ORB_OUTSIDE_ON = "FLOATING_ORB_OUTSIDE_ON"
+    const val STAGE_FLOATING_ORB_OUTSIDE_OFF = "FLOATING_ORB_OUTSIDE_OFF"
 
     private val _state = MutableStateFlow(FloatingOrbState())
     val state: StateFlow<FloatingOrbState> = _state.asStateFlow()
@@ -110,6 +112,16 @@ object FloatingOrbBus {
 
     @Volatile
     var onOrbPositionChanged: ((xFraction: Float, yOffsetDp: Float) -> Unit)? = null
+
+    fun logOutsideOrbToggle(enabled: Boolean) {
+        val stage = if (enabled) STAGE_FLOATING_ORB_OUTSIDE_ON else STAGE_FLOATING_ORB_OUTSIDE_OFF
+        JarvisTerminalLog.recordOk(
+            category = TerminalCategory.UI,
+            stage = stage,
+            component = "FloatingOrbBus",
+            message = stage
+        )
+    }
 
     fun logOrbVisibilityTransition(previousVisible: Boolean, nextVisible: Boolean, reason: String) {
         if (previousVisible == nextVisible) return

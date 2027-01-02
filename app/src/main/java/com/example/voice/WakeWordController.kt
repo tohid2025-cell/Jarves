@@ -143,6 +143,7 @@ class WakeWordController(
         lifecycleExecutor.execute {
             cleanupHardwareSync()
             MicOwnershipManager.release(MIC_OWNER_ID)
+            logMicReleased("stopStandbyAndWait")
             latch.countDown()
             postMain {
                 onAmplitudeChanged(0f)
@@ -163,6 +164,7 @@ class WakeWordController(
         lifecycleExecutor.execute {
             cleanupHardwareSync()
             MicOwnershipManager.release(MIC_OWNER_ID)
+            logMicReleased("release")
         }
     }
 
@@ -171,6 +173,7 @@ class WakeWordController(
         isStandbyActive.set(false)
         cleanupHardwareSync()
         MicOwnershipManager.release(MIC_OWNER_ID)
+        logMicReleased("forceReleaseForOwnershipSync")
         postMain { onAmplitudeChanged(0f) }
     }
 
@@ -887,6 +890,21 @@ class WakeWordController(
     }
 
     companion object {
+        const val STAGE_WAKE_LISTENER_MIC_RELEASED = "WAKE_LISTENER_MIC_RELEASED"
+
+        fun shouldAcquireMicForWake(wakeSwitchEnabled: Boolean, hasMicPermission: Boolean): Boolean {
+            return wakeSwitchEnabled && hasMicPermission
+        }
+
+        fun logMicReleased(reason: String) {
+            com.example.diagnostics.JarvisTerminalLog.recordOk(
+                category = com.example.diagnostics.TerminalCategory.MIC,
+                stage = STAGE_WAKE_LISTENER_MIC_RELEASED,
+                component = "WakeWordController",
+                message = "$STAGE_WAKE_LISTENER_MIC_RELEASED reason=$reason"
+            )
+        }
+
         const val MIC_OWNER_ID = "wake_standby"
         private const val CHUNK_BYTES = 640 // 20ms @ 16kHz PCM16 mono
         private const val PRE_ROLL_CHUNKS = 14 // 280ms

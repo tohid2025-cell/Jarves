@@ -2568,8 +2568,10 @@ class ExampleRobolectricTest {
         // Wake word outside app & notification label
         assertEquals("Listen for wake word outside the app", enRes.getString(R.string.wake_outside_app_title))
         assertEquals("অ্যাপের বাইরেও ডাক শুনবে", bnRes.getString(R.string.wake_outside_app_title))
-        assertEquals("Listening for wake word", enRes.getString(R.string.live_voice_notification_wake))
-        assertEquals("ডাক শুনছি", bnRes.getString(R.string.live_voice_notification_wake))
+        assertTrue(enRes.getString(R.string.live_voice_notification_wake).contains("Listening for wake word"))
+        assertTrue(enRes.getString(R.string.live_voice_notification_wake).contains("Mic"))
+        assertTrue(bnRes.getString(R.string.live_voice_notification_wake).contains("ডাকের জন্য শুনছি"))
+        assertTrue(bnRes.getString(R.string.live_voice_notification_wake).contains("মাইক"))
 
         // Floating orb toggle title
         assertEquals("Show floating orb over other apps", enRes.getString(R.string.str_floating_orb_master_title))
@@ -2603,6 +2605,39 @@ class ExampleRobolectricTest {
         assertTrue(enRes.getString(R.string.update_ready_changelog_fmt, "New fix").contains("New fix"))
         assertTrue(bnRes.getString(R.string.update_ready_changelog_fmt, "নতুন ফিক্স").contains("নতুন ফিক্স"))
         assertEquals("UPDATE_PROGRESS", com.example.data.network.UpdateLogStages.STAGE_UPDATE_PROGRESS)
+    }
+
+    @Test
+    fun v266RobolectricBackOrbWakeStringsTest() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val enConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.ENGLISH)
+        }
+        val bnConfig = android.content.res.Configuration(ctx.resources.configuration).apply {
+            setLocale(java.util.Locale.forLanguageTag("bn"))
+        }
+        val enRes = ctx.createConfigurationContext(enConfig).resources
+        val bnRes = ctx.createConfigurationContext(bnConfig).resources
+
+        // Exact required Floating Orb helper text in BN & EN
+        assertEquals("চালু থাকলে অ্যাপের বাইরের ডাকেও অর্ব দেখাবে।", bnRes.getString(R.string.str_floating_orb_toggle_desc))
+        assertEquals("When ON, the orb will also appear on wake words outside the app.", enRes.getString(R.string.str_floating_orb_toggle_desc))
+
+        // Wake notification states both "ডাকের জন্য শুনছি" and clear mic usage status
+        assertTrue(bnRes.getString(R.string.live_voice_notification_wake).contains("ডাকের জন্য শুনছি"))
+        assertTrue(bnRes.getString(R.string.live_voice_notification_wake).contains("মাইক"))
+        assertTrue(enRes.getString(R.string.live_voice_notification_wake).contains("Listening for wake word"))
+        assertTrue(enRes.getString(R.string.live_voice_notification_wake).contains("Mic"))
+
+        // Trigger words format string renders default + custom words cleanly
+        val words = "\"হেই মায়া\", \"মায়া\", \"হেই জারভিস\", \"জারভিস\", \"সোনা\""
+        assertTrue(bnRes.getString(R.string.wake_trigger_words_fmt, words).contains("হেই মায়া"))
+        assertTrue(bnRes.getString(R.string.wake_trigger_words_fmt, words).contains("সোনা"))
+        assertTrue(enRes.getString(R.string.wake_trigger_words_fmt, words).contains("হেই জারভিস"))
+
+        // Mic release status when wake switch is OFF
+        assertTrue(bnRes.getString(R.string.wake_outside_app_status_off).contains("মাইক"))
+        assertTrue(enRes.getString(R.string.wake_outside_app_status_off).contains("released"))
     }
 }
 

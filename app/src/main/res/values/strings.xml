@@ -6,7 +6,7 @@
     <string name="live_voice_notification_title">Jarvis Live Voice</string>
     <string name="live_voice_notification_ready">Microphone ready for background Gemini Live</string>
     <string name="live_voice_notification_active">Gemini Live session active in background</string>
-    <string name="live_voice_notification_wake">Listening for wake word</string>
+    <string name="live_voice_notification_wake">Listening for wake word — Mic active for wake word only</string>
     <string name="live_voice_notification_stop">Stop</string>
     <string name="jarvis_accessibility_lock_label">Jarvis Screen Lock</string>
     <string name="jarvis_accessibility_lock_desc">Lets you lock your phone screen with your verified voice command (\"Lock phone\" / \"ফোন লক করো\"). Does not read screen content.</string>
@@ -448,7 +448,7 @@
     <string name="str_barge_in_paused_voice_check_note">Interrupted by your voice — ongoing reply cancelled</string>
     <string name="str_floating_orb_section">Floating Orb Overlay</string>
     <string name="str_floating_orb_toggle_title">Show floating Jarvis orb</string>
-    <string name="str_floating_orb_toggle_desc">Shows only when Jarvis is actively open in the foreground and unmuted. Turning this off hides the orb everywhere.</string>
+    <string name="str_floating_orb_toggle_desc">When ON, the orb will also appear on wake words outside the app.</string>
     <string name="str_floating_orb_size_title">Orb size</string>
     <string name="str_floating_orb_size_value">%1$d dp</string>
     <string name="str_floating_orb_size_hint">Slide to resize the floating orb (saved automatically).</string>
@@ -1190,8 +1190,9 @@
     <!-- v2.65 Wake Outside App, Update Voice Changelog, Terms & Issue Report -->
     <string name="wake_outside_app_title">Listen for wake word outside the app</string>
     <string name="wake_outside_app_desc">Keeps a low-power foreground listener running so saying your wake word opens Jarvis and starts voice. Requires Microphone and Notification permissions.</string>
-    <string name="wake_outside_app_status_on">Active — notification shows \"Listening for wake word\"</string>
-    <string name="wake_outside_app_status_off">Off — listens only when you tap inside the app</string>
+    <string name="wake_outside_app_status_on">Active — notification shows \"Listening for wake word\" (mic active for wake word only)</string>
+    <string name="wake_outside_app_status_off">Off — microphone is completely released for Maya or other apps</string>
+    <string name="wake_trigger_words_fmt">Trigger words: %1$s</string>
     <string name="update_progress_milestone_fmt">Update download is %1$d percent complete.</string>
     <string name="update_ready_changelog_fmt">Update ready. What changed: %1$s. Tap Install to continue.</string>
     <string name="update_ready_no_changelog">Update downloaded and ready. Tap Install to continue.</string>

@@ -6,7 +6,7 @@
     <string name="live_voice_notification_title">জারভিস লাইভ ভয়েস</string>
     <string name="live_voice_notification_ready">ব্যাকগ্রাউন্ড Gemini Live-এর জন্য মাইক্রোফোন প্রস্তুত</string>
     <string name="live_voice_notification_active">ব্যাকগ্রাউন্ডে Gemini Live সেশন চালু আছে</string>
-    <string name="live_voice_notification_wake">ডাক শুনছি</string>
+    <string name="live_voice_notification_wake">ডাকের জন্য শুনছি • মাইক শুধু ডাক শোনার জন্য চালু</string>
     <string name="live_voice_notification_stop">বন্ধ</string>
     <string name="jarvis_accessibility_lock_label">জারভিস স্ক্রিন লক</string>
     <string name="jarvis_accessibility_lock_desc">যাচাইকৃত ভয়েস কমান্ড (\"Lock phone\" / \"ফোন লক করো\") দিয়ে ফোনের স্ক্রিন লক করতে সাহায্য করে। স্ক্রিনের কোনো লেখা পড়ে না।</string>
@@ -448,7 +448,7 @@
     <string name="str_barge_in_paused_voice_check_note">আপনার কথা শোনা গেছে — চলমান উত্তর বাতিল হয়েছে</string>
     <string name="str_floating_orb_section">ভাসমান অর্ব (ওভারলে)</string>
     <string name="str_floating_orb_toggle_title">ভাসমান জারভিস অর্ব দেখাও</string>
-    <string name="str_floating_orb_toggle_desc">শুধু জার্ভিস সামনে সক্রিয় ও আনমিউট অবস্থায় থাকলে দেখাবে। বন্ধ থাকলে কোথাও দেখাবে না।</string>
+    <string name="str_floating_orb_toggle_desc">চালু থাকলে অ্যাপের বাইরের ডাকেও অর্ব দেখাবে।</string>
     <string name="str_floating_orb_size_title">অর্বের আকার</string>
     <string name="str_floating_orb_size_value">%1$d dp</string>
     <string name="str_floating_orb_size_hint">স্লাইডার টেনে ভাসমান অর্ব ছোট-বড় করুন (স্বয়ংক্রিয়ভাবে সেভ হয়)।</string>
@@ -1190,8 +1190,9 @@
     <!-- v2.65 Wake Outside App, Update Voice Changelog, Terms & Issue Report -->
     <string name="wake_outside_app_title">অ্যাপের বাইরেও ডাক শুনবে</string>
     <string name="wake_outside_app_desc">চালু থাকলে হালকা ব্যাকগ্রাউন্ড সার্ভিস চলে এবং ডাকের শব্দ শুনলেই অ্যাপ খুলে কথা শুরু করে। এর জন্য মাইক ও নোটিফিকেশন অনুমতি লাগবে।</string>
-    <string name="wake_outside_app_status_on">চালু — নোটিফিকেশনে \"ডাক শুনছি\" দেখাবে</string>
-    <string name="wake_outside_app_status_off">বন্ধ — শুধু অ্যাপের ভেতরে ট্যাপ করলে শুনবে</string>
+    <string name="wake_outside_app_status_on">চালু — নোটিফিকেশনে \"ডাকের জন্য শুনছি\" ও মাইক ব্যবহারের অবস্থা দেখাবে</string>
+    <string name="wake_outside_app_status_off">বন্ধ — মাইক সম্পূর্ণ ছাড়া আছে (মায়া বা অন্য অ্যাপ ব্যবহার করতে পারবে)</string>
+    <string name="wake_trigger_words_fmt">যেসব শব্দে চালু হবে: %1$s</string>
     <string name="update_progress_milestone_fmt">আপডেট ডাউনলোড %1$d শতাংশ শেষ হয়েছে।</string>
     <string name="update_ready_changelog_fmt">আপডেট তৈরি। যা বদলেছে: %1$s। ইনস্টল করতে ইনস্টল বাটনে ট্যাপ করুন।</string>
     <string name="update_ready_no_changelog">আপডেট ডাউনলোড হয়েছে এবং তৈরি আছে। ইনস্টল করতে ইনস্টল বাটনে ট্যাপ করুন।</string>
